@@ -8,10 +8,10 @@
 
 | | |
 |---|---|
-| Core file | `gpsp_libretro.so` (aarch64 Linux, dynarec included, 788,544 bytes, stripped) |
-| Version | `v1.1.0-6d362f6-hb5` |
-| md5 | `cc334089028ce9e3051635c8a181df0d` |
-| sha256 | `ac0e595f242171eaa72132a02d56a0db7503f8aaae870e3d9b21d6d8e004dbc1` |
+| Core file | `gpsp_libretro.so` (aarch64 Linux, dynarec included, 788,672 bytes, stripped) |
+| Version | `v1.1.0-6d362f6-hb6` |
+| md5 | `fd30403ef21df2dd50ef7ff042bf824a` |
+| sha256 | `1ebb73364ac4d53d0f2156267dc043832f5a12e669084e0ccddbc8dd7040c1ec` |
 | Upstream | [libretro/gpsp](https://github.com/libretro/gpsp) at commit `6d362f6` (2026-12-14, the latest `master` when this build was made) |
 | License | GPL-2.0-or-later |
 | Tested on | Anbernic RG35XX Pro · KNULLI, Anbernic RG DS Plus |
@@ -23,12 +23,17 @@ This folder holds the documentation and the patches only. No ROMs, BIOS files or
 ## What changed in this build (2026-12)
 
 - The upstream base moved from `5819380` (2026-09) to the latest `master`, `6d362f6` (2026-12-14). Upstream's own fixes come along:
-  - CPU accuracy: user registers in `LDM/STM ^`, r8–r12 banking for FIQ, compare instructions with Rd = PC, and the r3 result of the BIOS `Div` call;
+  - CPU accuracy: user registers in `LDM/STM ^`, r8–r12 banking for FIQ, and compare instructions with Rd = PC;
   - the real-time clock keeps running across a reset and follows the frontend's clock.
 - Upstream also worked on the wireless side in December (packet length checks, 32-entry queues, cleanup when a peer vanishes). Our v3 fixes the same places differently (128-entry queues, a queue-length hint, a 1.2 s time-out). **We kept our queues and waits and took upstream's safety fixes.**
   - Taken over in `0003`: never copy more than the send buffer holds, check the length of a room announcement, zero the bytes after a short packet, and end the link when a peer vanishes without a disconnect notice (after the game has read what is still queued).
 - For that reason the old `0002` (v2) and `0003` (v3) are now one patch, `0002`. What they do is unchanged.
 - The netpacket layout and the version string (`gpSP v1.0`) are unchanged, so older builds (v3, v2, stock) still connect over the wireless link.
+
+### hb6 (2026-12-25)
+
+- **Ruby ↔ Sapphire over the link cable (`mul_poke`):** a player who sat in the trade room waiting for the other one was cut off with a link error after about ten seconds. Fixed in `0004`. FireRed, LeafGreen and Emerald use the wireless mode and were not affected.
+- **Pokémon Éclat Pourpre stopped at a white screen** with the built-in open BIOS. The cause was an upstream change from December (`21aa8dd`), which `0005` takes back.
 
 ## What it does
 
@@ -43,13 +48,13 @@ This build fixes that in four steps:
 1. **v1:** raised the time limit to 1.2 seconds. That got rid of the communication errors, but the **trade room became much slower**, because the in-game leader waited 1.2 seconds for each answer (when the connection was jittery, the leader ran at 0.2 times the guest's speed).
 2. **v2:** went back to the game's own value for the answer wait, and enlarged the packet queue to 128 entries so that late answers aren't thrown away. A disconnect is applied only after the remaining packets have been read.
 3. **v3:** fewer receive calls while waiting, and a backed-up guest queue is allowed to catch up. That cuts **frame drops and sluggishness**.
-4. **hb5 (this build):** v3 as it was, plus the safety fixes upstream made in December and a proper cleanup when a peer vanishes without a word.
+4. **hb5 and hb6 (this build):** v3 as it was, plus the safety fixes upstream made in December and a proper cleanup when a peer vanishes without a word. hb6 adds the two fixes listed above.
 
 The gain is biggest when both devices run v3. Older builds (stock, v1, v2) still connect, even in a mixed pair.
 
 ## What we changed
 
-The patches in this folder touch only `rfu.c` and `cpu_threaded.c`. The "v2" and "v3" groups below are both in `0002`.
+The patches in this folder touch `rfu.c`, `cpu_threaded.c`, `serial_proto.c` and the open BIOS (`bios/`). The "v2" and "v3" groups below are both in `0002`.
 
 - **0001, arm64 Linux cache sync.** `platform_cache_sync` now performs the whole sequence itself: `dc cvau → dsb ish → ic ivau → dsb ish; isb`.
   When built with zig, `__clear_cache` lacks the `DSB ISH`, so a Cortex-A53 read freshly generated dynarec code through the old cache (zeros, which decode as UDF) and died with SIGILL. This build is made with zig, so it needs this patch. It does no harm when built with gcc.
@@ -70,12 +75,18 @@ The patches in this folder touch only `rfu.c` and `cpu_threaded.c`. The "v2" and
   - The bytes after a short leader packet read as zero, not as what the queue slot held before.
   - `rfu_net_disconnect()`: when a peer leaves the netplay session without a disconnect notice, its room is dropped and the link ends, but only after the game has read the packets still in the queue.
   - A room announcement (BROADCAST) shorter than its payload is ignored.
+- **0004, the link-cable mode for Pokémon Gen 3 (hb6).** gpSP feeds the slave slightly faster than one packet per frame, so that it can catch up after a stall. In the trade room the game reads exactly one packet per frame and never catches up, so its own 50-entry queue filled up. Now at most eight non-empty packets run ahead of the frames (`MAX_UNREAD_PACKETS`).
+- **0005, open BIOS (hb6).** `r3` is restored after every BIOS call again. Upstream's `21aa8dd` had stopped that so `Div` could return a value in it, but the other calls then handed the game a broken `r3`. The dynarec computes the `Div` result by itself, so nothing is lost in this build.
 
-Names starting with `hb_` or `HB_`, and the words `hanbang` and `한방`, in the patched code (and the `hb` in the version string `6d362f6-hb5`) are only our marker for "changed here". The comments inside the patched code are in Korean and carry the same marker. We left all of it as it is so that patches, binaries and scripts stay consistent.
+Names starting with `hb_` or `HB_`, and the words `hanbang` and `한방`, in the patched code (and the `hb` in the version string `6d362f6-hb6`) are only our marker for "changed here". The comments inside the patched code are in Korean and carry the same marker. We left all of it as it is so that patches, binaries and scripts stay consistent.
 
 ### How it was checked
 
-- **This build (hb5, base `6d362f6`)**
+- **This build (hb6, base `6d362f6`)**, 2026-12-25
+  - Two RG DS Plus over Wi-Fi: Pokémon Ruby ↔ Sapphire over the link cable (`mul_poke`). Sapphire sat in the trade room for about five minutes while Ruby kept walking around: no link error, and the trade that followed went through to the end.
+  - Two RG35XX Pro over Wi-Fi: Pokémon FireRed (leader) ↔ LeafGreen over the wireless link. More than 100 seconds in the trade room at 0.983× real time, then one full trade on both devices.
+  - A build with the same two fixes started 307 GBA games on an RG DS Plus, Éclat Pourpre among them.
+- **hb5 (base `6d362f6`)**, whose wireless code is the same as in this build
   - Two RG35XX Pro over Wi-Fi (2026-12-25): Pokémon FireRed (leader) ↔ LeafGreen. The group showed up, both players entered the Trade Center, and one full trade completed. While linked for 60 seconds, game time ran at 0.985× real time (59.1 fps) on both devices.
   - Closing the game on one device while linked: the other device did not hang. It showed the game's own communication error screen and went back to the game.
 - **The previous build (hb4, base `5819380`)**, whose queue and wait code is the same as in this build
@@ -98,7 +109,7 @@ These patches add no options. The gpSP options that matter here are:
 | Option | Value | Meaning |
 |---|---|---|
 | `gpsp_serial` | `rfu` | Emulate the GBA Wireless Adapter (set per game, see below). Our fixes live in this mode. |
-| `gpsp_serial` | `mul_poke`, `mul_aw1`, `mul_aw2` | Upstream's link-cable modes (Pokémon Gen 3, Advance Wars 1 and 2). Not changed by us. |
+| `gpsp_serial` | `mul_poke`, `mul_aw1`, `mul_aw2` | Upstream's link-cable modes (Pokémon Gen 3, Advance Wars 1 and 2). We changed one thing in `mul_poke` (`0004`). |
 | `gpsp_serial` | `auto` (default) | Upstream picks a mode from the game. We still set `rfu` per game for the wireless games. |
 | `gpsp_bios` | `official` | Use the official GBA BIOS. This is what the tests were run with. |
 
@@ -152,7 +163,7 @@ git checkout 6d362f608b1ea758062c8a0720f921946229ecf6
 # (a) apply the patches one by one, in order
 for p in $(grep -v '^#' "$CORE/patches/series"); do git apply "$CORE/patches/$p"; done
 # (b) or apply the single combined patch instead (never both)
-# git apply "$CORE/patches/all-in-one/gpsp-rfu-hb5-vs-6d362f6.patch"
+# git apply "$CORE/patches/all-in-one/gpsp-rfu-hb6-vs-6d362f6.patch"
 
 # wrap zig as the C compiler (the path must not contain spaces)
 printf '#!/bin/sh\nexec zig cc -target aarch64-linux-gnu.2.17 "$@"\n' > /tmp/zcc
@@ -160,25 +171,25 @@ printf '#!/bin/sh\nexec zig c++ -target aarch64-linux-gnu.2.17 "$@"\n' > /tmp/zc
 chmod +x /tmp/zcc /tmp/zcxx
 
 make -j8 platform=unix CPU_ARCH=arm64 HAVE_DYNAREC=1 MMAP_JIT_CACHE=1 CC=/tmp/zcc CXX=/tmp/zcxx \
-  SHARED="-shared -s -Wl,--version-script=link.T" GIT_VERSION='"6d362f6-hb5"'
+  SHARED="-shared -s -Wl,--version-script=link.T" GIT_VERSION='"6d362f6-hb6"'
 # result: ./gpsp_libretro.so  (dynarec included, stripped)
 ```
 
 - Building with gcc on aarch64 Linux works too (leave out `CC` and `CXX`), but the bytes will differ, and a gcc build on this base has not been tried.
-- The patches also apply with `patch -p1`.
+- Use `git apply`. `0005` and the combined patch hold a binary diff (`bios/open_gba_bios.bin`), which plain `patch` skips.
 - The Android (arm64) interpreter build was only made on the old base (`4caf7a1`). That binary is not in this folder.
 
 ### Reproducibility
 
 - The upstream tree hash of `6d362f6` is `13b67727c4b099e0edd4559ef215894088081894`.
-- `git apply` in order, `git apply` with the combined patch, and `patch -p1` in order all produce the same tree, `aa57e5d4ce2f2e83a3135bd26dd3dd125238a1f7`, where `rfu.c` has the md5 `99514dba02256001977944cd3af8738c`.
-- Building with the commands above in two separate working folders gave two **byte-identical** `.so` files (sha256 `ac0e595f…`), and that is the file installed on the devices.
+- `git apply` in order and `git apply` with the combined patch produce the same tree, `1d4c774b3f10a08713aafee8b8d14f6f8ae575c8`, where `rfu.c` has the md5 `99514dba02256001977944cd3af8738c`.
+- Building with the commands above in two separate working folders gave two **byte-identical** `.so` files (sha256 `1ebb7336…`), and that is the file installed on the devices.
 - A different zig version (0.17, for example) produces different bytes.
 - The patches and notes for the previous base (`5819380`) are in the repository at the release tag `2026.11.24.2`, and those for the older base (`4caf7a1`) at `2026.11.18`.
 
 ## Patches
 
-Apply them in this order. `patches/series` lists the same order. To apply everything at once, use only `patches/all-in-one/gpsp-rfu-hb5-vs-6d362f6.patch` (using it together with the individual patches would apply the changes twice).
+Apply them in this order. `patches/series` lists the same order. To apply everything at once, use only `patches/all-in-one/gpsp-rfu-hb6-vs-6d362f6.patch` (using it together with the individual patches would apply the changes twice).
 
 Base: libretro/gpsp commit `6d362f608b1ea758062c8a0720f921946229ecf6` (2026-12-14), tree hash `13b67727c4b099e0edd4559ef215894088081894`. Upstream already has the RFU emulation (`rfu.c`) and a netpacket mode. These patches harden it.
 
@@ -187,8 +198,10 @@ Base: libretro/gpsp commit `6d362f608b1ea758062c8a0720f921946229ecf6` (2026-12-1
 | 1 | [`0001-arm64-linux-cache-sync.patch`](patches/0001-arm64-linux-cache-sync.patch) | arm64 Linux cache sync |
 | 2 | [`0002-rfu-wifi-netplay-robustness-v3.patch`](patches/0002-rfu-wifi-netplay-robustness-v3.patch) | Survive Wi-Fi latency and bursts, wait and poll less (the old v2 + v3) |
 | 3 | [`0003-rfu-bounds-and-disconnect-hb5.patch`](patches/0003-rfu-bounds-and-disconnect-hb5.patch) | Upstream's safety fixes and disconnect cleanup, adapted to our queues |
+| 4 | [`0004-serial-poke-slave-queue-hb6.patch`](patches/0004-serial-poke-slave-queue-hb6.patch) | Link-cable mode for Pokémon Gen 3: no link error while waiting in the trade room |
+| 5 | [`0005-bios-restore-r3-after-swi-hb6.patch`](patches/0005-bios-restore-r3-after-swi-hb6.patch) | Open BIOS: restore `r3` after every call (takes back upstream `21aa8dd`) |
 
-- Only the final build with all three patches was made (md5 `cc334089028ce9e3051635c8a181df0d`).
+- Only the final build with all five patches was made (md5 `fd30403ef21df2dd50ef7ff042bf824a`).
 - Each patch header (Subject, Origin, a short summary, then the description) says what was changed and why.
 
 ## Upstream status
@@ -200,9 +213,10 @@ Checked on 2026-12-25, on libretro/gpsp `master` (which is this build's base, `6
   - the four-entry queue dropped packets that arrived in a burst (it is a 32-entry ring now);
   - the link stayed up when a peer vanished without a word.
 - Still there:
-  - Packets from a device that isn't the current peer are accepted. The sender check was split out and sent as [libretro/gpsp#294](https://github.com/libretro/gpsp/pull/294); upstream merged it on 2026-12-25 as [`d3f32e4`](https://github.com/libretro/gpsp/commit/d3f32e4). Our next build will pick it up from there.
+  - Packets from a device that isn't the current peer are accepted. The sender check was split out and sent as [libretro/gpsp#294](https://github.com/libretro/gpsp/pull/294); upstream merged it on 2026-12-25 as [`d3f32e4`](https://github.com/libretro/gpsp/commit/d3f32e4). Our `0002` carries the same check until we move to a newer base.
   - `NET_RFU_DISCONNECT` still erases packets the game hasn't read yet.
   - The time limits are still the game's own values, so Wi-Fi delay is easily mistaken for lost radio signal.
+- The two hb6 fixes (`0004`, `0005`) are new and have not been sent yet.
 - Our 1.2 s time-out and the queue-length hint in the fourth ACK slot are tuned to the Wi-Fi we tested on and touch the protocol, so they were not sent.
 
 ## License

@@ -1,3 +1,37 @@
+diff --git a/bios/open_gba_bios.bin b/bios/open_gba_bios.bin
+index 758eee027f66dcdc1192a7ee7160c2519ae1cd3d..8237f205a9ce292a1ba6786709ccf877115c09d4 100644
+GIT binary patch
+delta 26
+icmZo@U~Fh$oY29`<DmPJ;X(f+ng99^c{WbXwg&)-h6@4!
+
+delta 26
+icmZo@U~Fh$oY29`;-LGI;X(f+ng99^SvF41wg&)+)(Y|f
+
+diff --git a/bios/source/core.s b/bios/source/core.s
+index d281d59..8e20ae3 100644
+--- a/bios/source/core.s
++++ b/bios/source/core.s
+@@ -89,9 +89,8 @@ swi_vector:
+ 	orr r11, r11, #0x1f
+ 	msr cpsr_cf, r11
+ 	
+-	@ We have to now save system-mode lr register as well (and r2; r3 is
+-	@ not restored: Div and DivArm return |quotient| in it)
+-	stmfd sp!, {r2, lr}
++	@ We have to now save system-mode lr register as well
++	stmfd sp!, {r2, r3, lr}
+ 	
+ 	@ Set return address
+ 	adr lr, swi_complete
+@@ -100,7 +99,7 @@ swi_vector:
+ 	
+ swi_complete:
+ 	@ Restore system mode lr
+-	ldmfd sp!, {r2, lr}
++	ldmfd sp!, {r2, r3, lr}
+ 	
+ 	@ Go back to supervisor mode to get back to that stack
+ 	mov r12, #0xD3
 diff --git a/cpu_threaded.c b/cpu_threaded.c
 index 1cca2ee..16df022 100644
 --- a/cpu_threaded.c
@@ -837,3 +871,86 @@ index b7bf329..95f0a0a 100644
          rfu_buf[0] = 0x99660000 | RFU_CMD_RESP_TIMEO;
          rfu_buf[1] = 0x80000000;
          rfu_cnt = 0;
+diff --git a/serial_proto.c b/serial_proto.c
+index 4f1b807..02189f4 100644
+--- a/serial_proto.c
++++ b/serial_proto.c
+@@ -78,6 +78,8 @@ static union {
+     u8 offset;                   // Current frame offset
+     u8 hscnt;                    // Number of handshake tokens sent
+     u8 kacnt;                    // Frames since the last keepalive
++    u8 unread;                   // Packets the game may not have read (slave)
++    u16 nonzero;                 // The games drop packets that are all zeros
+     unsigned frcnt;              // Frame counter for events.
+   } poke;
+ 
+@@ -129,6 +131,14 @@ static union {
+ #define MAX_FRAME_TIMEOUT      240   // After four seconds consider the peer gone.
+ #define KEEPALIVE_FRAMES        60   // Tell our state at least once a second.
+ 
++// The fake master is a bit faster than one packet per frame, so a slave can
++// catch up after a network stall. The games only read one packet per frame
++// from their own queue though (50 entries) and stop with a link error once it
++// is full: ie. Ruby/Sapphire, sitting in the trade room waiting for the other
++// player for ~10 seconds. A real master sends one packet per frame, so let at
++// most this many packets run ahead of the frames.
++#define MAX_UNREAD_PACKETS       8
++
+ // Pokemon protocol constants
+ #define MASTER_HANDSHAKE    0x8FFF
+ #define SLAVE_HANDSHAKE     0xB9A0   // Other games use 0xA6C0 or similar.
+@@ -262,6 +272,10 @@ void serialpoke_frame_update(void) {
+     serialpoke_senddata(serstate.poke.peer[netplay_client_id].state, NULL);
+   }
+ 
++  // The game reads one packet per frame.
++  if (serstate.poke.unread)
++    serstate.poke.unread--;
++
+   for (i = 0; i <= 3; i++) {
+     if (i != netplay_client_id)
+       if (serstate.poke.peer[i].timeout++ >= MAX_FRAME_TIMEOUT)
+@@ -317,6 +331,7 @@ bool serialpoke_update(unsigned cycles) {
+         serstate.poke.checksum = 0;
+         serstate.poke.offset = 0;
+         serstate.poke.hscnt = 0;
++        serstate.poke.unread = 0;
+ 
+         write_ioreg(REG_SIOMULTI0, MASTER_HANDSHAKE);
+         for (i = 1; i <= 3; i++)
+@@ -341,6 +356,10 @@ bool serialpoke_update(unsigned cycles) {
+         }
+ 
+         if (serstate.poke.offset == 0) {
++          // The game has plenty of packets to read: wait for the next frame.
++          if (serstate.poke.unread >= MAX_UNREAD_PACKETS)
++            return false;
++
+           for (i = 0; i <= 3; i++) {
+             if (i == netplay_client_id)
+               serstate.poke.peer[i].count = 1;
+@@ -356,11 +375,15 @@ bool serialpoke_update(unsigned cycles) {
+         else {
+           SERPOKE_FRAME(netplay_client_id)[serstate.poke.offset-1] = nw;
+ 
++          if (serstate.poke.offset == 1)
++            serstate.poke.nonzero = 0;
++
+           for (i = 0; i <= 3; i++) {
+             if (serstate.poke.peer[i].recvd) {
+               u16 w = SERPOKE_FRAME(i)[serstate.poke.offset-1];
+               write_ioreg(REG_SIOMULTI0 + i, w);
+               serstate.poke.checksum += w;
++              serstate.poke.nonzero |= w;
+             }
+             else
+               write_ioreg(REG_SIOMULTI0 + i, 0);
+@@ -380,6 +403,8 @@ bool serialpoke_update(unsigned cycles) {
+             }
+ 
+             serstate.poke.offset = 0;
++            if (serstate.poke.nonzero)
++              serstate.poke.unread++;
+             for (i = 0; i <= 3; i++) {
+               if (serstate.poke.peer[i].recvd && serstate.poke.peer[i].count) {
+                 serstate.poke.peer[i].head = (serstate.poke.peer[i].head + 1) & MAX_QPACK_MASK;

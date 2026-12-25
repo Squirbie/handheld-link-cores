@@ -1,4 +1,6 @@
-# Apply on libretro/gpsp 6d362f608b1ea758062c8a0720f921946229ecf6 in this order (git apply or patch -p1)
+# Apply on libretro/gpsp 6d362f608b1ea758062c8a0720f921946229ecf6 in this order (git apply; 0005 holds a binary diff)
 0001-arm64-linux-cache-sync.patch
 0002-rfu-wifi-netplay-robustness-v3.patch
 0003-rfu-bounds-and-disconnect-hb5.patch
+0004-serial-poke-slave-queue-hb6.patch
+0005-bios-restore-r3-after-swi-hb6.patch

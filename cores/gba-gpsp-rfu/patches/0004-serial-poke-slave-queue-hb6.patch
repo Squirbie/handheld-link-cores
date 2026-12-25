@@ -1,0 +1,94 @@
+Subject: gpSP: serial-poke: do not fill up the game's receive queue on the slave side (hb6)
+Series-Step: 4/5 (gpsp rfu, base 6d362f6)
+Origin: our own fix (link-cable mode mul_poke)
+요약: 포켓몬 루비 · 사파이어 케이블 교환방에서 상대를 기다리며 앉아 있으면 손님 쪽이 통신 오류로 끊기던 것을 고침.
+
+- The fake master that feeds a slave runs about 9% faster than one packet per frame, so that the slave can catch up after a stall.
+- While a script message is open (sitting in the Ruby/Sapphire trade room, waiting for the other player), the game reads exactly
+  one packet per frame and never catches up. Its own 50-entry queue overflowed after about ten seconds: link error on the slave.
+- At most 8 non-empty packets (MAX_UNREAD_PACKETS) may now run ahead of the frames. Empty packets don't count, the games drop them.
+
+---
+diff --git a/serial_proto.c b/serial_proto.c
+index 4f1b807..02189f4 100644
+--- a/serial_proto.c
++++ b/serial_proto.c
+@@ -78,6 +78,8 @@ static union {
+     u8 offset;                   // Current frame offset
+     u8 hscnt;                    // Number of handshake tokens sent
+     u8 kacnt;                    // Frames since the last keepalive
++    u8 unread;                   // Packets the game may not have read (slave)
++    u16 nonzero;                 // The games drop packets that are all zeros
+     unsigned frcnt;              // Frame counter for events.
+   } poke;
+ 
+@@ -129,6 +131,14 @@ static union {
+ #define MAX_FRAME_TIMEOUT      240   // After four seconds consider the peer gone.
+ #define KEEPALIVE_FRAMES        60   // Tell our state at least once a second.
+ 
++// The fake master is a bit faster than one packet per frame, so a slave can
++// catch up after a network stall. The games only read one packet per frame
++// from their own queue though (50 entries) and stop with a link error once it
++// is full: ie. Ruby/Sapphire, sitting in the trade room waiting for the other
++// player for ~10 seconds. A real master sends one packet per frame, so let at
++// most this many packets run ahead of the frames.
++#define MAX_UNREAD_PACKETS       8
++
+ // Pokemon protocol constants
+ #define MASTER_HANDSHAKE    0x8FFF
+ #define SLAVE_HANDSHAKE     0xB9A0   // Other games use 0xA6C0 or similar.
+@@ -262,6 +272,10 @@ void serialpoke_frame_update(void) {
+     serialpoke_senddata(serstate.poke.peer[netplay_client_id].state, NULL);
+   }
+ 
++  // The game reads one packet per frame.
++  if (serstate.poke.unread)
++    serstate.poke.unread--;
++
+   for (i = 0; i <= 3; i++) {
+     if (i != netplay_client_id)
+       if (serstate.poke.peer[i].timeout++ >= MAX_FRAME_TIMEOUT)
+@@ -317,6 +331,7 @@ bool serialpoke_update(unsigned cycles) {
+         serstate.poke.checksum = 0;
+         serstate.poke.offset = 0;
+         serstate.poke.hscnt = 0;
++        serstate.poke.unread = 0;
+ 
+         write_ioreg(REG_SIOMULTI0, MASTER_HANDSHAKE);
+         for (i = 1; i <= 3; i++)
+@@ -341,6 +356,10 @@ bool serialpoke_update(unsigned cycles) {
+         }
+ 
+         if (serstate.poke.offset == 0) {
++          // The game has plenty of packets to read: wait for the next frame.
++          if (serstate.poke.unread >= MAX_UNREAD_PACKETS)
++            return false;
++
+           for (i = 0; i <= 3; i++) {
+             if (i == netplay_client_id)
+               serstate.poke.peer[i].count = 1;
+@@ -356,11 +375,15 @@ bool serialpoke_update(unsigned cycles) {
+         else {
+           SERPOKE_FRAME(netplay_client_id)[serstate.poke.offset-1] = nw;
+ 
++          if (serstate.poke.offset == 1)
++            serstate.poke.nonzero = 0;
++
+           for (i = 0; i <= 3; i++) {
+             if (serstate.poke.peer[i].recvd) {
+               u16 w = SERPOKE_FRAME(i)[serstate.poke.offset-1];
+               write_ioreg(REG_SIOMULTI0 + i, w);
+               serstate.poke.checksum += w;
++              serstate.poke.nonzero |= w;
+             }
+             else
+               write_ioreg(REG_SIOMULTI0 + i, 0);
+@@ -380,6 +403,8 @@ bool serialpoke_update(unsigned cycles) {
+             }
+ 
+             serstate.poke.offset = 0;
++            if (serstate.poke.nonzero)
++              serstate.poke.unread++;
+             for (i = 0; i <= 3; i++) {
+               if (serstate.poke.peer[i].recvd && serstate.poke.peer[i].count) {
+                 serstate.poke.peer[i].head = (serstate.poke.peer[i].head + 1) & MAX_QPACK_MASK;
