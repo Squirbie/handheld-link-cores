@@ -279,7 +279,7 @@ Some folders also include an `all-in-one/` patch against the base commit. Build 
 
 ## Upstream status
 
-These fixes help more people when they live upstream, so on 2026-10-29 we sent them there. Seven have been merged so far (checked on 2026-12-26). The PR texts and the remaining candidates are in [`UPSTREAM.md`](UPSTREAM.md).
+These fixes help more people when they live upstream, so on 2026-10-29 we sent them there. Eight have been merged so far (checked on 2026-12-26). The PR texts and the remaining candidates are in [`UPSTREAM.md`](UPSTREAM.md).
 
 | Upstream | Our base | Upstream commits since | Status |
 |---|---|---|---|

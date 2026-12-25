@@ -180,7 +180,7 @@ pkg_meta() {
     arcade-mame2003-plus)
       M_SYS="Arcade"; M_DESC="save states that keep netplay in sync (replaces the stock core; non-commercial)"
       M_LIBS="mame2003_plus_libretro.so=mame2003_plus_libretro.so!"
-      M_HINT='if it is not the default for arcade: arcade["<ROM file>"].core=mame2003_plus' ;;
+      M_HINT='add arcade.lightgun_map=0 (otherwise L1, R1, B and Y press two buttons at once); if it is not the default for arcade: arcade["<ROM file>"].core=mame2003_plus' ;;
     arcade-fbneo)
       M_SYS="Arcade"; M_DESC="leaner netplay states, fixed input table (replaces the stock core; non-commercial)"
       M_LIBS="fbneo_libretro.so=fbneo_libretro.so!"
