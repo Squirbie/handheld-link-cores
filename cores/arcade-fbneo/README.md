@@ -92,6 +92,37 @@ cd src/burner/libretro && make generate-files && make platform=unix CC=aarch64-l
 - With Clang, add `-mllvm -enable-tail-merge=0 -mllvm -tail-dup-indirect-size=400 -mllvm -tail-dup-pred-size=40000 -mllvm -tail-dup-succ-size=40000 -mllvm -simplifycfg-sink-common=0` for `cpu/e132xs/e132xs.o`. Otherwise it folds all the jumps into one and part of the gain is lost.
 - There is no ready-made file for this patch in the releases. We have not sent it upstream: the maintainers prefer to keep speed work for small boards in separate builds.
 
+## Source patch: faster Jaleco MS32, Namco NA/NB and Taito TC0480SCP games
+
+A second, independent speed patch for the same source, [`0001-faster-ymf271-m37710-tc0480scp-namco.patch`](patches/speed/0001-faster-ymf271-m37710-tc0480scp-namco.patch). Nothing here skips work the game can notice; it only stops doing the same thing twice:
+
+1. **YMF271 (MS32, SPI):** the mix buffer for a whole second was cleared every frame. Now only the part that is about to be used is cleared.
+2. **M37710 (Namco NA-1, NB-1/2, System 11 and 22 sound CPU):** nine timers were counted down after every instruction. Clocks are now added up and taken off when the next timer is due or when something reads them. The interrupt check no longer walks all lines when nothing can fire.
+3. **Namco NB-1/2 and NA-1 layers:** lines without a sprite of the priority being drawn and fully transparent tiles are skipped, fully opaque tiles are copied in one go.
+4. **TC0480SCP (Taito):** each background layer keeps its drawn tilemap, and only tiles that changed are drawn again.
+
+Milliseconds per frame on an H700 at 1.5 GHz (16.7 is full speed), the heavier of attract mode and play:
+
+| Set | Hardware | Stock core of the device | With this patch |
+|---|---|---|---|
+| `gratia` | Jaleco MS32 | 33.7 | 11.0 |
+| `akiss` | Jaleco MS32 | 33.1 | 11.0 |
+| `hayaosi3` | Jaleco MS32 | 35.6 | 12.5 |
+| `machbrkr` | Namco NB-2 | 32.6 | 19.9 |
+| `ptblank` | Namco NB-1 | 28.6 | 18.4 |
+| `gslugrsj` | Namco NB-1 | 27.1 | 16.6 |
+| `exvania` | Namco NA-1 | 16.5 | 10.6 |
+| `opwolf3` | Taito Slapshot | 16.1 | 9.5 |
+| `slapshotj` | Taito Slapshot | 16.8 | 9.7 |
+
+**How it was checked:** built with and without the patch (with the random seed fixed, because the core seeds itself from the clock and two runs of the same build already differ), every MS32, SPI, NA-1, NB-1/2 and TC0480SCP game in our set was run for 2,400 frames with scripted input. Picture and sound were identical in every game. Save states were identical too, except in games with a clock chip, where two runs of the unpatched core differ in the same place.
+
+```sh
+git apply <this folder>/patches/speed/0001-faster-ymf271-m37710-tc0480scp-namco.patch
+```
+
+Made against libretro/FBNeo `a559778`, and it applies with or without the Hyperstone patch. On an older tree the M37710 part may need `m37710.cpp` and `m37710.h` from that commit first. Like that one, it is not in the releases as a ready-made file and has not been sent upstream.
+
 ## Core options
 
 None added or changed. The per-game RetroArch settings we used with it are in step 4 of the install notes below.

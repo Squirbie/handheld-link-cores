@@ -1,0 +1,615 @@
+diff --git a/src/burn/drv/pst90s/d_namcona1.cpp b/src/burn/drv/pst90s/d_namcona1.cpp
+index 2834a65..b5500a3 100644
+--- a/src/burn/drv/pst90s/d_namcona1.cpp
++++ b/src/burn/drv/pst90s/d_namcona1.cpp
+@@ -995,6 +995,8 @@ static void draw_layer(clip_struct clip, INT32 layer, INT32 priority)
+ 			UINT8 *pgfx = DrvGfxRAM + ((data & 0xfff) * 0x40) + ((sy & 7) * 8);
+ 			UINT8 sgfx = (data & 0x8000) ? 0xff : DrvShapeRAM[((data & 0xfff) * 8) + ((sy & 7) ^ 1)];
+ 
++			if (sgfx == 0) continue; // nothing to draw
++
+ 			for (INT32 xx = 0; xx < 8; xx++)
+ 			{
+ 				INT32 xxx = (x + xx) - (sx & 7);
+diff --git a/src/burn/drv/pst90s/d_namconb1.cpp b/src/burn/drv/pst90s/d_namconb1.cpp
+index bd06b97..7bd20fe 100644
+--- a/src/burn/drv/pst90s/d_namconb1.cpp
++++ b/src/burn/drv/pst90s/d_namconb1.cpp
+@@ -44,6 +44,7 @@ static UINT8 DrvRecalc;
+ 
+ static UINT8 *SpritePrio;
+ static UINT16 *SpriteBitmap;
++static UINT32 SpriteLinePri[512]; // sprite priorities drawn on each line
+ 
+ static INT32 *roz_dirty_tile; // 0x10000
+ static UINT16 *roz_bitmap; // (256 * 8) * (256 * 8)
+@@ -1427,6 +1428,7 @@ static void draw_layer_with_masking_by_line(INT32 layer, INT32 color, INT32 line
+ 	color = ((color & 7) * 256) + 0x1000;
+ 
+ 	INT32 sy = (scrolly + line) % sizey_full;
++	const UINT8 pri_val = (priority & 0x1000) ? ((priority * 2) & 0xff) : (priority & 0xff);
+ 
+ 	UINT16 *dst = pTransDraw + (line * nScreenWidth);
+ 	UINT8 *pri = pPrioDraw + (line * nScreenWidth);
+@@ -1448,14 +1450,24 @@ static void draw_layer_with_masking_by_line(INT32 layer, INT32 color, INT32 line
+ 
+ 		INT32 zx = x - (sx & 7);
+ 
++		const UINT8 mask = *msk;
++		if (mask == 0) continue;
++
++		if (mask == 0xff && zx >= min_x && zx + 7 <= max_x)
++		{
++			for (INT32 xx = 0; xx < 8; xx++) dst[zx + xx] = gfx[xx] + color;
++			memset(pri + zx, pri_val, 8);
++			continue;
++		}
++
+ 		for (INT32 xx = 0; xx < 8; xx++, zx++)
+ 		{
+ 			if (zx < min_x || zx > max_x) continue;
+ 
+-			if (*msk & (0x80 >> xx))
++			if (mask & (0x80 >> xx))
+ 			{
+ 				dst[zx] = gfx[xx] + color;
+-				pri[zx] = (priority & 0x1000) ? ((priority * 2) & 0xff) : (priority & 0xff);
++				pri[zx] = pri_val;
+ 			}
+ 		}
+ 	}
+@@ -1545,6 +1557,7 @@ static void zdrawgfxzoom(UINT8 *gfx, INT32 tile_size, UINT32 code, UINT32 color,
+ 			const UINT8 *source = source_base + (y_index>>16) * tile_size;
+ 			UINT16 *dest = SpriteBitmap + y * nScreenWidth;
+ 			UINT8 *pri2 = SpritePrio + y * nScreenWidth;
++			SpriteLinePri[y] |= 1U << (priority & 0x1f);
+ 			INT32 x, x_index = x_index_base;
+ 
+ 			for (x = sx; x < ex; x++)
+@@ -1716,7 +1729,8 @@ static void c355_predraw_sprites()
+ 	UINT16 *m_c355_obj_ram = (UINT16*)DrvSprRAM3;
+ 
+ 	memset(SpritePrio, 0, nScreenWidth * nScreenHeight);
+-	memset(SpriteBitmap, 0xff, nScreenWidth * nScreenHeight * sizeof(UINT32));
++	memset(SpriteBitmap, 0xff, nScreenWidth * nScreenHeight * sizeof(UINT16));
++	memset(SpriteLinePri, 0, sizeof(SpriteLinePri));
+ 
+ 	c355_obj_draw_list(&m_c355_obj_ram[0x02000/2], &m_c355_obj_ram[0x00000/2]);
+ 	c355_obj_draw_list(&m_c355_obj_ram[0x14000/2], &m_c355_obj_ram[0x10000/2]);
+@@ -1725,14 +1739,13 @@ static void c355_predraw_sprites()
+ static void c355_draw_sprite_line(INT32 line, INT32 priority)
+ {
+ 	if (line < min_y || line > max_y) return;
++	if ((SpriteLinePri[line] & (1U << (priority & 0x1f))) == 0) return; // none here
+ 
+ 	UINT16 *src = SpriteBitmap + line * nScreenWidth;
+ 	UINT16 *dest = pTransDraw + line * nScreenWidth;
+ 	UINT8 *pri = SpritePrio + line * nScreenWidth;
+ 
+-	for (INT32 x = 0; x < nScreenWidth; x++) {
+-		if (x < min_x || x > max_x) continue;
+-
++	for (INT32 x = min_x; x <= max_x; x++) {
+ 		if (pri[x] == priority && src[x] != 0xffff) {
+ 			if ((src[x] & 0xff) != 0xff) {
+ 				if (src[x] == 0xffe) { // apply palette offset (shadow palette)
+diff --git a/src/burn/drv/taito/tc0480scp.cpp b/src/burn/drv/taito/tc0480scp.cpp
+index 98874eb..b3f1dfa 100644
+--- a/src/burn/drv/taito/tc0480scp.cpp
++++ b/src/burn/drv/taito/tc0480scp.cpp
+@@ -37,8 +37,6 @@ static const UINT16 TC0480SCPBgPriLookup[8] =
+ 
+ #define PLOTPIXEL(x, po) pPixel[x] = nPalette | pTileData[x] | po;
+ #define PLOTPIXEL_FLIPX(x, a, po) pPixel[x] = nPalette | pTileData[a] | po;
+-#define PLOTPIXEL_MASK(x, mc, po) if (pTileData[x] != mc) {pPixel[x] = nPalette | pTileData[x] | po;}
+-#define PLOTPIXEL_MASK_FLIPX(x, a, mc, po) if (pTileData[a] != mc) {pPixel[x] = nPalette | pTileData[a] | po;}
+ #define CLIPPIXEL(x, sx, mx, a) if ((sx + x) >= 0 && (sx + x) < mx) { a; };
+ 
+ static void RenderTile(UINT16* pDestDraw, INT32 nTileNumber, INT32 StartX, INT32 StartY, INT32 nTilePalette, INT32 nColourDepth, INT32 nPaletteOffset, UINT8 *pTile)
+@@ -161,129 +159,8 @@ static void RenderTile_FlipXY(UINT16* pDestDraw, INT32 nTileNumber, INT32 StartX
+ 	}
+ }
+ 
+-static void RenderTile_Mask(UINT16* pDestDraw, INT32 nTileNumber, INT32 StartX, INT32 StartY, INT32 nTilePalette, INT32 nColourDepth, INT32 nMaskColour, INT32 nPaletteOffset, UINT8 *pTile)
+-{
+-	UINT32 nPalette = nTilePalette << nColourDepth;
+-	pTileData = pTile + (nTileNumber << 8);
+-	
+-	INT32 TileMapWidth = 512;
+-	if (TC0480SCPDblWidth) TileMapWidth = 1024;
+-	
+-	UINT16* pPixel = pDestDraw + (StartY * TileMapWidth) + StartX;
+-
+-	for (INT32 y = 0; y < 16; y++, pPixel += TileMapWidth, pTileData += 16) {
+-		PLOTPIXEL_MASK( 0, nMaskColour, nPaletteOffset);
+-		PLOTPIXEL_MASK( 1, nMaskColour, nPaletteOffset);
+-		PLOTPIXEL_MASK( 2, nMaskColour, nPaletteOffset);
+-		PLOTPIXEL_MASK( 3, nMaskColour, nPaletteOffset);
+-		PLOTPIXEL_MASK( 4, nMaskColour, nPaletteOffset);
+-		PLOTPIXEL_MASK( 5, nMaskColour, nPaletteOffset);
+-		PLOTPIXEL_MASK( 6, nMaskColour, nPaletteOffset);
+-		PLOTPIXEL_MASK( 7, nMaskColour, nPaletteOffset);
+-		PLOTPIXEL_MASK( 8, nMaskColour, nPaletteOffset);
+-		PLOTPIXEL_MASK( 9, nMaskColour, nPaletteOffset);
+-		PLOTPIXEL_MASK(10, nMaskColour, nPaletteOffset);
+-		PLOTPIXEL_MASK(11, nMaskColour, nPaletteOffset);
+-		PLOTPIXEL_MASK(12, nMaskColour, nPaletteOffset);
+-		PLOTPIXEL_MASK(13, nMaskColour, nPaletteOffset);
+-		PLOTPIXEL_MASK(14, nMaskColour, nPaletteOffset);
+-		PLOTPIXEL_MASK(15, nMaskColour, nPaletteOffset);
+-	}
+-}
+-
+-static void RenderTile_Mask_FlipX(UINT16* pDestDraw, INT32 nTileNumber, INT32 StartX, INT32 StartY, INT32 nTilePalette, INT32 nColourDepth, INT32 nMaskColour, INT32 nPaletteOffset, UINT8 *pTile)
+-{
+-	UINT32 nPalette = nTilePalette << nColourDepth;
+-	pTileData = pTile + (nTileNumber << 8);
+-	
+-	INT32 TileMapWidth = 512;
+-	if (TC0480SCPDblWidth) TileMapWidth = 1024;
+-
+-	UINT16* pPixel = pDestDraw + (StartY * TileMapWidth) + StartX;
+-
+-	for (INT32 y = 0; y < 16; y++, pPixel += TileMapWidth, pTileData += 16) {
+-		PLOTPIXEL_MASK_FLIPX(15,  0, nMaskColour, nPaletteOffset);
+-		PLOTPIXEL_MASK_FLIPX(14,  1, nMaskColour, nPaletteOffset);
+-		PLOTPIXEL_MASK_FLIPX(13,  2, nMaskColour, nPaletteOffset);
+-		PLOTPIXEL_MASK_FLIPX(12,  3, nMaskColour, nPaletteOffset);
+-		PLOTPIXEL_MASK_FLIPX(11,  4, nMaskColour, nPaletteOffset);
+-		PLOTPIXEL_MASK_FLIPX(10,  5, nMaskColour, nPaletteOffset);
+-		PLOTPIXEL_MASK_FLIPX( 9,  6, nMaskColour, nPaletteOffset);
+-		PLOTPIXEL_MASK_FLIPX( 8,  7, nMaskColour, nPaletteOffset);
+-		PLOTPIXEL_MASK_FLIPX( 7,  8, nMaskColour, nPaletteOffset);
+-		PLOTPIXEL_MASK_FLIPX( 6,  9, nMaskColour, nPaletteOffset);
+-		PLOTPIXEL_MASK_FLIPX( 5, 10, nMaskColour, nPaletteOffset);
+-		PLOTPIXEL_MASK_FLIPX( 4, 11, nMaskColour, nPaletteOffset);
+-		PLOTPIXEL_MASK_FLIPX( 3, 12, nMaskColour, nPaletteOffset);
+-		PLOTPIXEL_MASK_FLIPX( 2, 13, nMaskColour, nPaletteOffset);
+-		PLOTPIXEL_MASK_FLIPX( 1, 14, nMaskColour, nPaletteOffset);
+-		PLOTPIXEL_MASK_FLIPX( 0, 15, nMaskColour, nPaletteOffset);
+-	}
+-}
+-
+-static void RenderTile_Mask_FlipY(UINT16* pDestDraw, INT32 nTileNumber, INT32 StartX, INT32 StartY, INT32 nTilePalette, INT32 nColourDepth, INT32 nMaskColour, INT32 nPaletteOffset, UINT8 *pTile)
+-{
+-	UINT32 nPalette = nTilePalette << nColourDepth;
+-	pTileData = pTile + (nTileNumber << 8);
+-	
+-	INT32 TileMapWidth = 512;
+-	if (TC0480SCPDblWidth) TileMapWidth = 1024;
+-
+-	UINT16* pPixel = pDestDraw + ((StartY + 15) * TileMapWidth) + StartX;
+-
+-	for (INT32 y = 15; y >= 0; y--, pPixel -= TileMapWidth, pTileData += 16) {
+-		PLOTPIXEL_MASK( 0, nMaskColour, nPaletteOffset);
+-		PLOTPIXEL_MASK( 1, nMaskColour, nPaletteOffset);
+-		PLOTPIXEL_MASK( 2, nMaskColour, nPaletteOffset);
+-		PLOTPIXEL_MASK( 3, nMaskColour, nPaletteOffset);
+-		PLOTPIXEL_MASK( 4, nMaskColour, nPaletteOffset);
+-		PLOTPIXEL_MASK( 5, nMaskColour, nPaletteOffset);
+-		PLOTPIXEL_MASK( 6, nMaskColour, nPaletteOffset);
+-		PLOTPIXEL_MASK( 7, nMaskColour, nPaletteOffset);
+-		PLOTPIXEL_MASK( 8, nMaskColour, nPaletteOffset);
+-		PLOTPIXEL_MASK( 9, nMaskColour, nPaletteOffset);
+-		PLOTPIXEL_MASK(10, nMaskColour, nPaletteOffset);
+-		PLOTPIXEL_MASK(11, nMaskColour, nPaletteOffset);
+-		PLOTPIXEL_MASK(12, nMaskColour, nPaletteOffset);
+-		PLOTPIXEL_MASK(13, nMaskColour, nPaletteOffset);
+-		PLOTPIXEL_MASK(14, nMaskColour, nPaletteOffset);
+-		PLOTPIXEL_MASK(15, nMaskColour, nPaletteOffset);
+-	}
+-}
+-
+-static void RenderTile_Mask_FlipXY(UINT16* pDestDraw, INT32 nTileNumber, INT32 StartX, INT32 StartY, INT32 nTilePalette, INT32 nColourDepth, INT32 nMaskColour, INT32 nPaletteOffset, UINT8 *pTile)
+-{
+-	UINT32 nPalette = nTilePalette << nColourDepth;
+-	pTileData = pTile + (nTileNumber << 8);
+-	
+-	INT32 TileMapWidth = 512;
+-	if (TC0480SCPDblWidth) TileMapWidth = 1024;
+-
+-	UINT16* pPixel = pDestDraw + ((StartY + 15) * TileMapWidth) + StartX;
+-
+-	for (INT32 y = 15; y >= 0; y--, pPixel -= TileMapWidth, pTileData += 16) {
+-		PLOTPIXEL_MASK_FLIPX(15,  0, nMaskColour, nPaletteOffset);
+-		PLOTPIXEL_MASK_FLIPX(14,  1, nMaskColour, nPaletteOffset);
+-		PLOTPIXEL_MASK_FLIPX(13,  2, nMaskColour, nPaletteOffset);
+-		PLOTPIXEL_MASK_FLIPX(12,  3, nMaskColour, nPaletteOffset);
+-		PLOTPIXEL_MASK_FLIPX(11,  4, nMaskColour, nPaletteOffset);
+-		PLOTPIXEL_MASK_FLIPX(10,  5, nMaskColour, nPaletteOffset);
+-		PLOTPIXEL_MASK_FLIPX( 9,  6, nMaskColour, nPaletteOffset);
+-		PLOTPIXEL_MASK_FLIPX( 8,  7, nMaskColour, nPaletteOffset);
+-		PLOTPIXEL_MASK_FLIPX( 7,  8, nMaskColour, nPaletteOffset);
+-		PLOTPIXEL_MASK_FLIPX( 6,  9, nMaskColour, nPaletteOffset);
+-		PLOTPIXEL_MASK_FLIPX( 5, 10, nMaskColour, nPaletteOffset);
+-		PLOTPIXEL_MASK_FLIPX( 4, 11, nMaskColour, nPaletteOffset);
+-		PLOTPIXEL_MASK_FLIPX( 3, 12, nMaskColour, nPaletteOffset);
+-		PLOTPIXEL_MASK_FLIPX( 2, 13, nMaskColour, nPaletteOffset);
+-		PLOTPIXEL_MASK_FLIPX( 1, 14, nMaskColour, nPaletteOffset);
+-		PLOTPIXEL_MASK_FLIPX( 0, 15, nMaskColour, nPaletteOffset);
+-	}
+-}
+-
+ #undef PLOTPIXEL
+ #undef PLOTPIXEL_FLIPX
+-#undef PLOTPIXEL_MASK
+ #undef CLIPPIXEL
+ 
+ void TC0480SCPCtrlWordWrite(INT32 Offset, UINT16 Data)
+@@ -421,13 +298,58 @@ static inline void DrawScanLine(INT32 y, const UINT16 *src, INT32 Transparent, I
+ 	}
+ }
+ 
++// Each background layer keeps its rendered tilemap, only tiles that changed are drawn again.
++// Tiles are always drawn whole: pen 0 is skipped when the line is copied, so one buffer does for
++// opaque and transparent layers.
++#define TC0480SCP_BUFSIZE	(1024 * 512)
++
++static UINT32 TC0480SCPTileCache[4][64 * 32];
++static UINT8 *TC0480SCPCacheSrc[4] = { NULL, NULL, NULL, NULL };
++static INT32 TC0480SCPCacheColumns[4];
++static INT32 TC0480SCPCacheColBase[4];
++
++static UINT16 *TC0480SCPUpdateTilemap(INT32 Layer, const UINT16 *VideoRam, INT32 Columns, UINT8 *pSrc)
++{
++	UINT16 *pBuffer = pTC0480SCPTempDraw + (Layer * TC0480SCP_BUFSIZE);
++	UINT32 *pCache = TC0480SCPTileCache[Layer];
++
++	const bool bAll = TC0480SCPCacheSrc[Layer] != pSrc || TC0480SCPCacheColumns[Layer] != Columns || TC0480SCPCacheColBase[Layer] != TC0480SCPColBase;
++
++	TC0480SCPCacheSrc[Layer] = pSrc;
++	TC0480SCPCacheColumns[Layer] = Columns;
++	TC0480SCPCacheColBase[Layer] = TC0480SCPColBase;
++
++	for (INT32 TileIndex = 0; TileIndex < 32 * Columns; TileIndex++) {
++		INT32 Attr = BURN_ENDIAN_SWAP_INT16(VideoRam[TileIndex * 2]);
++		INT32 Code = BURN_ENDIAN_SWAP_INT16(VideoRam[TileIndex * 2 + 1]);
++		UINT32 Raw = ((UINT32)Attr << 16) | Code;
++
++		if (!bAll && pCache[TileIndex] == Raw) continue;
++		pCache[TileIndex] = Raw;
++
++		Code &= TC0480SCPTilesNum - 1;
++
++		INT32 Colour = (Attr & 0xff) + TC0480SCPColBase;
++		INT32 x = 16 * (TileIndex % Columns);
++		INT32 y = 16 * (TileIndex / Columns);
++
++		switch (Attr & 0xc000) {
++			case 0x0000: RenderTile(pBuffer, Code, x, y, Colour, 4, 0, pSrc); break;
++			case 0x4000: RenderTile_FlipX(pBuffer, Code, x, y, Colour, 4, 0, pSrc); break;
++			case 0x8000: RenderTile_FlipY(pBuffer, Code, x, y, Colour, 4, 0, pSrc); break;
++			case 0xc000: RenderTile_FlipXY(pBuffer, Code, x, y, Colour, 4, 0, pSrc); break;
++		}
++	}
++
++	return pBuffer;
++}
++
+ static void TC0480SCPRenderLayer01(INT32 Layer, INT32 Opaque, UINT8 *pSrc, UINT32 Prio)
+ {
+-	INT32 mx, my, Attr, Code, Colour, x, y, sx, TileIndex = 0, Offset, Flip, xFlip, yFlip, xZoom, yZoom, i, yIndex, ySrcIndex, RowIndex, xIndex, xStep, Columns, WidthMask;
++	INT32 y, sx, xZoom, yZoom, i, yIndex, ySrcIndex, RowIndex, xIndex, xStep, Columns, WidthMask;
+ 	
+ 	UINT16 *Dst16, *Src16;
+ 	UINT16 ScanLine[512];
+-	UINT16 *pSrcTileMap = pTC0480SCPTempDraw;
+ 	
+ 	UINT16 *VideoRam = (UINT16*)TC0480SCPRam + 0x0000;
+ 	UINT16 *ScrollRam = (UINT16*)TC0480SCPRam + 0x2000;
+@@ -457,57 +379,8 @@ static void TC0480SCPRenderLayer01(INT32 Layer, INT32 Opaque, UINT8 *pSrc, UINT3
+ 	xZoom = 0x10000 - (TC0480SCPCtrl[0x08 + Layer] & 0xff00);
+ 	yZoom = 0x10000 - (((TC0480SCPCtrl[0x08 + Layer] & 0xff) - 0x7f) * 512);
+ 	
+-	// Render the tilemap to a buffer
+-	memset(pTC0480SCPTempDraw, 0, 1024 * 512 * sizeof(UINT16));
+-	for (my = 0; my < 32; my++) {
+-		for (mx = 0; mx < Columns; mx++) {
+-			Offset = 2 * TileIndex;
+-			Attr = BURN_ENDIAN_SWAP_INT16(VideoRam[Offset]);
+-			Code = BURN_ENDIAN_SWAP_INT16(VideoRam[Offset + 1]) & (TC0480SCPTilesNum - 1);
+-			Colour = Attr & 0xff;
+-			Flip = (Attr & 0xc000) >> 14;
+-			xFlip = (Flip >> 0) & 0x01;
+-			yFlip = (Flip >> 1) & 0x01;
+-			
+-			Colour += TC0480SCPColBase;
+-		
+-			x = 16 * mx;
+-			y = 16 * my;
+-			
+-			if (Opaque) {
+-				if (xFlip) {
+-					if (yFlip) {
+-						RenderTile_FlipXY(pTC0480SCPTempDraw, Code, x, y, Colour, 4, 0, pSrc);
+-					} else {
+-						RenderTile_FlipX(pTC0480SCPTempDraw, Code, x, y, Colour, 4, 0, pSrc);
+-					}
+-				} else {
+-					if (yFlip) {
+-						RenderTile_FlipY(pTC0480SCPTempDraw, Code, x, y, Colour, 4, 0, pSrc);
+-					} else {
+-						RenderTile(pTC0480SCPTempDraw, Code, x, y, Colour, 4, 0, pSrc);
+-					}
+-				}
+-			} else {
+-				if (xFlip) {
+-					if (yFlip) {
+-						RenderTile_Mask_FlipXY(pTC0480SCPTempDraw, Code, x, y, Colour, 4, 0, 0, pSrc);
+-					} else {
+-						RenderTile_Mask_FlipX(pTC0480SCPTempDraw, Code, x, y, Colour, 4, 0, 0, pSrc);
+-					}
+-				} else {
+-					if (yFlip) {
+-						RenderTile_Mask_FlipY(pTC0480SCPTempDraw, Code, x, y, Colour, 4, 0, 0, pSrc);
+-					} else {
+-						RenderTile_Mask(pTC0480SCPTempDraw, Code, x, y, Colour, 4, 0, 0, pSrc);
+-					}
+-				}				
+-			}
+-			
+-			TileIndex++;
+-		}
+-	}
+-	
++	UINT16 *pSrcTileMap = TC0480SCPUpdateTilemap(Layer, VideoRam, Columns, pSrc);
++
+ 	sx = ((BgScrollX[Layer] + 15 + Layer * 4) << 16) + ((255 - (TC0480SCPCtrl[0x10 + Layer] & 0xff)) << 8);
+ 	sx += (-TC0480SCPXOffset - 15 - Layer * 4) * xZoom;
+ 
+@@ -529,12 +402,12 @@ static void TC0480SCPRenderLayer01(INT32 Layer, INT32 Opaque, UINT8 *pSrc, UINT3
+ 		xStep = xZoom;
+ 
+ 		if (Opaque) {
+-			for (i = 0; i < 512; i++) {
++			for (i = 0; i < nScreenWidth; i++) {
+ 				*Dst16++ = Src16[(xIndex >> 16) & WidthMask];
+ 				xIndex += xStep;
+ 			}
+ 		} else {
+-			for (i = 0; i < 512; i++) {
++			for (i = 0; i < nScreenWidth; i++) {
+ 				INT32 Pix = Src16[(xIndex >> 16) & WidthMask];
+ 				
+ 				if ((Pix & 0x0f) != 0) {
+@@ -559,11 +432,10 @@ static void TC0480SCPRenderLayer01(INT32 Layer, INT32 Opaque, UINT8 *pSrc, UINT3
+ 
+ static void TC0480SCPRenderLayer23(INT32 Layer, INT32 Opaque, UINT8 *pSrc, INT32 Prio)
+ {
+-	INT32 mx, my, Attr, Code, Colour, x, y, sx, TileIndex = 0, Offset, Flip, xFlip, yFlip, xZoom, yZoom, i, yIndex, ySrcIndex, RowIndex, RowZoom, xIndex, xStep, Columns, WidthMask;
++	INT32 y, sx, xZoom, yZoom, i, yIndex, ySrcIndex, RowIndex, RowZoom, xIndex, xStep, Columns, WidthMask;
+ 	
+ 	UINT16 *Dst16, *Src16;
+ 	UINT16 ScanLine[512];
+-	UINT16 *pSrcTileMap = pTC0480SCPTempDraw;
+ 	
+ 	xZoom = 0x10000 - (TC0480SCPCtrl[0x08 + Layer] & 0xff00);
+ 	yZoom = 0x10000 - (((TC0480SCPCtrl[0x08 + Layer] & 0xff) - 0x7f) * 512);
+@@ -601,56 +473,7 @@ static void TC0480SCPRenderLayer23(INT32 Layer, INT32 Opaque, UINT8 *pSrc, INT32
+ 		WidthMask = 0x3ff;
+ 	}
+ 
+-	// Render the tilemap to a buffer
+-	memset(pTC0480SCPTempDraw, 0, 1024 * 512 * sizeof(UINT16));
+-	for (my = 0; my < 32; my++) {
+-		for (mx = 0; mx < Columns; mx++) {
+-			Offset = 2 * TileIndex;
+-			Attr = BURN_ENDIAN_SWAP_INT16(VideoRam[Offset]);
+-			Code = BURN_ENDIAN_SWAP_INT16(VideoRam[Offset + 1]) & (TC0480SCPTilesNum - 1);
+-			Colour = Attr & 0xff;
+-			Flip = (Attr & 0xc000) >> 14;
+-			xFlip = (Flip >> 0) & 0x01;
+-			yFlip = (Flip >> 1) & 0x01;
+-			
+-			Colour += TC0480SCPColBase;
+-	
+-			x = 16 * mx;
+-			y = 16 * my;
+-		
+-			if (Opaque) {
+-				if (xFlip) {
+-					if (yFlip) {
+-						RenderTile_FlipXY(pTC0480SCPTempDraw, Code, x, y, Colour, 4, 0, pSrc);
+-					} else {
+-						RenderTile_FlipX(pTC0480SCPTempDraw, Code, x, y, Colour, 4, 0, pSrc);
+-					}
+-				} else {
+-					if (yFlip) {
+-						RenderTile_FlipY(pTC0480SCPTempDraw, Code, x, y, Colour, 4, 0, pSrc);
+-					} else {
+-						RenderTile(pTC0480SCPTempDraw, Code, x, y, Colour, 4, 0, pSrc);
+-					}
+-				}
+-			} else {
+-				if (xFlip) {
+-					if (yFlip) {
+-						RenderTile_Mask_FlipXY(pTC0480SCPTempDraw, Code, x, y, Colour, 4, 0, 0, pSrc);
+-					} else {
+-						RenderTile_Mask_FlipX(pTC0480SCPTempDraw, Code, x, y, Colour, 4, 0, 0, pSrc);
+-					}
+-				} else {
+-					if (yFlip) {
+-						RenderTile_Mask_FlipY(pTC0480SCPTempDraw, Code, x, y, Colour, 4, 0, 0, pSrc);
+-					} else {
+-						RenderTile_Mask(pTC0480SCPTempDraw, Code, x, y, Colour, 4, 0, 0, pSrc);
+-					}
+-				}				
+-			}
+-			
+-			TileIndex++;
+-		}
+-	}
++	UINT16 *pSrcTileMap = TC0480SCPUpdateTilemap(Layer, VideoRam, Columns, pSrc);
+ 
+ 	sx = ((BgScrollX[Layer] + 15 + Layer * 4) << 16) + ((255 - (TC0480SCPCtrl[0x10 + Layer] & 0xff)) << 8);
+ 	sx += (-TC0480SCPXOffset - 15 - Layer * 4) * xZoom;
+@@ -687,12 +510,12 @@ static void TC0480SCPRenderLayer23(INT32 Layer, INT32 Opaque, UINT8 *pSrc, INT32
+ 		Dst16 = ScanLine;
+ 
+ 		if (Opaque) {
+-			for (i = 0; i < 512; i++) {
++			for (i = 0; i < nScreenWidth; i++) {
+ 				*Dst16++ = Src16[(xIndex >> 16) & WidthMask];
+ 				xIndex += xStep;
+ 			}
+ 		} else	{
+-			for (i = 0; i < 512; i++) {
++			for (i = 0; i < nScreenWidth; i++) {
+ 				INT32 Pix = Src16[(xIndex >> 16) & WidthMask];
+ 					
+ 				if ((Pix & 0x0f) != 0) {
+@@ -881,8 +704,9 @@ void TC0480SCPInit(INT32 nNumTiles, INT32 Pixels, INT32 xOffset, INT32 yOffset,
+ 	TC0480SCPTextXOffset = xTextOffset - TC0480SCPXOffset + 3;
+ 	TC0480SCPTextYOffset = yTextOffset + TC0480SCPYOffset;
+ 	
+-	pTC0480SCPTempDraw = (UINT16*)BurnMalloc(1024 * 512 * sizeof(UINT16));
+-	memset(pTC0480SCPTempDraw, 0, 1024 * 512 * sizeof(UINT16));
++	pTC0480SCPTempDraw = (UINT16*)BurnMalloc(4 * TC0480SCP_BUFSIZE * sizeof(UINT16));
++	memset(pTC0480SCPTempDraw, 0, 4 * TC0480SCP_BUFSIZE * sizeof(UINT16));
++	memset(TC0480SCPCacheSrc, 0, sizeof(TC0480SCPCacheSrc));
+ 	
+ 	TC0480SCPColBase = 0;
+ 	TC0480SCPYVisOffset = VisYOffset;
+diff --git a/src/burn/snd/ymf271.cpp b/src/burn/snd/ymf271.cpp
+index f1034d3..8d6a766 100644
+--- a/src/burn/snd/ymf271.cpp
++++ b/src/burn/snd/ymf271.cpp
+@@ -692,7 +692,7 @@ void ymf271_update(INT16 **buffers, int samples)
+ 	int op;
+ 	INT32 *mixp;
+ 
+-	memset(m_mix_buffer, 0x00, (m_master_clock / 384) * sizeof(INT32));
++	memset(m_mix_buffer, 0x00, samples * 4 * sizeof(INT32)); // 4 channels per sample, nothing past that is read
+ 
+ 	for (j = 0; j < 12; j++)
+ 	{
+diff --git a/src/cpu/m377/m37710.cpp b/src/cpu/m377/m37710.cpp
+index 4cbbefc..ae36bed 100644
+--- a/src/cpu/m377/m37710.cpp
++++ b/src/cpu/m377/m37710.cpp
+@@ -635,6 +635,22 @@ static const char *const m37710_tnames[8] =
+ #undef EXECUTION_MODE
+ 
+ 
++// Clocks are collected in timer_pend and only taken off the timers once the next one is due.
++static INT32 timer_pend = 0; // clocks not yet taken off m377.timers[]
++static INT32 timer_next = 0; // clocks until the first active timer fires (0: work it out again)
++
++// call before touching m377.timers[] from outside m37710_clock_timers()
++static void m377_timers_sync()
++{
++	if (timer_pend) {
++		for (INT32 i = 0; i < (8 + 1); i++) {
++			if (m377.timers[i] > 0) m377.timers[i] -= timer_pend;
++		}
++		timer_pend = 0;
++	}
++	timer_next = 0;
++}
++
+ static void m37710_timer_cb(INT32 param)
+ {
+ 	int which = param;
+@@ -721,6 +737,7 @@ static void m37710_recalc_timer(int timer)
+ 					#endif
+ 					//bprintf(0, _T("Timer %d in timer mode, %d Hz\n"), timer, time);
+ 					//m377.timers[timer]->adjust(time, timer);
++					m377_timers_sync();
+ 					m377.timers[timer] = time;
+ 					m377.reload[timer] = time;
+ 					break;
+@@ -758,6 +775,7 @@ static void m37710_recalc_timer(int timer)
+ 					#endif
+ 					//bprintf(0, _T("Timer %d in timer mode, %d Hz\n"), timer, 1.0 / time);
+ 
++					m377_timers_sync();
+ 					m377.timers[timer] = time;
+ 					m377.reload[timer] = time;
+ 					break;
+@@ -792,6 +810,7 @@ static void m37710_adc_cb()
+ 	}
+ 
+ 	if (m377.m37710_regs[0x1e] & 0x08 || ((m377.m37710_regs[0x1e] & 0x10) && line != (m377.m37710_regs[0x1f] & 0x03) * 2 + 1)) {
++		m377_timers_sync();
+ 		m377.timers[8] = 0x72 * ((m377.m37710_regs[0x1e] & 0x80) ? 2 : 4);
+ 	} else {
+ 		M377SetIRQLine(M37710_LINE_ADC, CPU_IRQSTATUS_HOLD);
+@@ -978,11 +997,13 @@ static void m37710_internal_w(int offset, UINT8 data)
+ 
+ 		case 0x1e: // adc timer
+ 			if (data & 0x40 && ~prevdata & 0x40) {
++				m377_timers_sync();
+ 				m377.timers[8] = 0x72 * ((data & 0x80) ? 2 : 4);
+ 				if (data & 0x10) {
+ 					m377.m37710_regs[offset] &= 0xf8;
+ 				}
+ 			} else if (~data & 0x40) {
++				m377_timers_sync();
+ 				m377.timers[8] = -1; // adc timer OFF
+ 			}
+ 			break;
+@@ -1202,10 +1223,13 @@ static void m37710i_update_irqs()
+ 	int curpri = 0;
+ 
+ 	if (pending == 0) return; // nothing to do
++	if (FLAG_I && (pending >> M37710_LINE_WATCHDOG) == 0) return; // only masked lines are set
+ 
+-	for (curirq = M37710_LINE_MAX - 1; curirq >= 0; curirq--)
++	UINT32 lines = (UINT32)pending & ((1U << M37710_LINE_MAX) - 1);
++	while (lines) // highest line first
+ 	{
+-		if ((pending & (1 << curirq)))
++		curirq = 31 - __builtin_clz(lines);
++		lines &= ~(1U << curirq);
+ 		{
+ 			// this IRQ is set
+ 			if (m37710_irq_levels[curirq])
+@@ -1267,6 +1291,7 @@ void M377Reset()
+ 	int i;
+ 
+ 	/* Reset DINK timers */
++	m377_timers_sync();
+ 	for (i = 0; i < (8 + 1); i++) // #8 is ADC timer! -dink
+ 	{
+ 		m377.timers[i] = -1;
+@@ -1348,6 +1373,12 @@ void M377Reset()
+ 
+ static void m37710_clock_timers(INT32 clkcnt)
+ {
++	if (timer_pend + clkcnt < timer_next) { // nothing fires yet
++		timer_pend += clkcnt;
++		return;
++	}
++	m377_timers_sync();
++
+ 	for (INT32 i = 0; i < (8 + 1); i++) {
+ 		INT32 remaining = clkcnt;
+ 
+@@ -1367,6 +1398,11 @@ static void m37710_clock_timers(INT32 clkcnt)
+ 			m377.timers[i] -= remaining;
+ 		}
+ 	}
++
++	timer_next = 0x3fffffff;
++	for (INT32 i = 0; i < (8 + 1); i++) {
++		if (m377.timers[i] > 0 && m377.timers[i] < timer_next) timer_next = m377.timers[i];
++	}
+ }
+ 
+ static INT32 current_cpu = -1;
+@@ -1490,6 +1526,7 @@ INT32 M377Scan(INT32 nAction)
+ 
+ 	ScanVar(internal_ram, (m377.subtype == M37710) ? 0x800 : 0x200, "M377xx Int.RAM");
+ 
++	m377_timers_sync();
+ 	SCAN_VAR(m377);
+ 
+ 	if (nAction & ACB_WRITE) {
+@@ -1523,6 +1560,7 @@ void M377Init(INT32 cpunum, INT32 cputype)
+ 			bprintf(0, _T("M377Init(%d, %d): Invalid CPUtype (2nd parameter)!\n"), cpunum, cputype);
+ 	}
+ 
++	timer_pend = timer_next = 0;
+ 	memset(&m377, 0, sizeof(m377));
+ 	memset(internal_ram, 0, 0x800);
+ 
