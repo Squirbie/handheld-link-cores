@@ -156,6 +156,6 @@ Base: libretro/gambatte-libretro commit `4041d5a6c474d2d01b4cb1e81324b06b51d0147
 
 Checked on 2026-12-25, on libretro/gambatte-libretro `master` (`c0d68b5`, 114 commits after our base):
 
-- The two small fixes in patch 0001 (the bit shifting in `updateSerial`, and taking the boot ROM out on reset) are sent as [#289](https://github.com/libretro/gambatte-libretro/pull/289), rebased onto the current `master`.
+- Patch 0001 has two small fixes that are not about linking. Taking the boot ROM out on reset is sent as [#289](https://github.com/libretro/gambatte-libretro/pull/289), rebased onto the current `master`. The bit shifting in `updateSerial` is already in upstream through #292, so it is no longer part of that PR.
 - Upstream now has its own link cable and infrared over the frontend's link interface ([#292](https://github.com/libretro/gambatte-libretro/pull/292), 2026-12-14). It is a separate design with its own protocol, so it does not connect to this core. We keep this build because its timing rules were checked game by game on two handhelds over Wi-Fi.
 - The netpacket transport (`hb_netpacket_serial.h`) and the infrared support here are built for these devices, so they are not candidates for upstream.

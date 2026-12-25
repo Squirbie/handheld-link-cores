@@ -13,7 +13,7 @@ Upstream comparison as of 2026-12-25; PR states checked on 2026-12-26.
 | [libretro/beetle-wswan-libretro#105](https://github.com/libretro/beetle-wswan-libretro/pull/105) | Fix non-deterministic savestates (LRAV tail) and guard the V30MZ loop | merged 2026-12-24 |
 | [libretro/beetle-ngp-libretro#121](https://github.com/libretro/beetle-ngp-libretro/pull/121) | Save the Z80 IRQ line, fix flash block merging, restore ROM and flash on load | open |
 | [finalburnneo/FBNeo#2845](https://github.com/finalburnneo/FBNeo/pull/2845) | d_legionna: Grainbow P3/P4 Start on DrvJoy3 bits 8/9 | merged 2026-10-29 |
-| [libretro/gambatte-libretro#289](https://github.com/libretro/gambatte-libretro/pull/289) | Partial serial shift under HAVE_NETWORK; restore the cartridge before re-init on reset | open, rebased 2026-12-25 |
+| [libretro/gambatte-libretro#289](https://github.com/libretro/gambatte-libretro/pull/289) | Restore the cartridge before re-initialising on reset (the partial serial shift fix is already in through #292) | open, rebased 2026-12-25 |
 | [libretro/mame2003-plus-libretro#2177](https://github.com/libretro/mame2003-plus-libretro/pull/2177) | H6280 CPU state; battlera/actfancr HuC6270 and driver state | merged 2026-10-29 |
 | [libretro/mame2003-plus-libretro#2178](https://github.com/libretro/mame2003-plus-libretro/pull/2178) | Leave read-only banks of 1 MiB or more out of the save state | merged 2026-10-29 |
 | [libretro/mame2003-plus-libretro#2261](https://github.com/libretro/mame2003-plus-libretro/pull/2261) | taito_l: `puzznic`'s MCU reply length in entries, not bytes | merged 2026-12-25 as [`ebedfe6`](https://github.com/libretro/mame2003-plus-libretro/commit/ebedfe6d) |
@@ -40,7 +40,7 @@ Prepared but not opened: melonDS DS (its contributing guide asks for PR text wri
 | [`ngp-mednafen-dual`](cores/ngp-mednafen-dual/) | [libretro/beetle-ngp-libretro](https://github.com/libretro/beetle-ngp-libretro) | 4 upstream commits since our base; none touch our files | 1 |
 | [`msx-bluemsx`](cores/msx-bluemsx/) | [libretro/blueMSX-libretro](https://github.com/libretro/blueMSX-libretro) | 110 upstream commits since our base; 32 of our files changed upstream | 1 |
 
-Notes: the MAME 2003-Plus flag-bit fix (our patch 0002, 2026-10-21) landed upstream on 2026-10-24 as [#2131](https://github.com/libretro/mame2003-plus-libretro/pull/2131), and upstream also saved the timer system that month ([#2133](https://github.com/libretro/mame2003-plus-libretro/pull/2133)). Our large patch 0001 overlaps #2133 and is not planned; the five smaller MAME fixes below are still missing upstream.
+Notes: the MAME 2003-Plus flag-bit fix (our patch 0002, 2026-10-21) landed upstream on 2026-10-24 as [#2131](https://github.com/libretro/mame2003-plus-libretro/pull/2131), and upstream also saved the timer system that month ([#2133](https://github.com/libretro/mame2003-plus-libretro/pull/2133)). Our large patch 0001 overlaps #2133 and is not planned; of the five smaller MAME fixes below, two are now merged (#2177 and #2178); the other three (Atari GT, Atari slapstic / display list, Vs. System) are still missing upstream.
 
 ## Arcade — `arcade-mame2003-plus`
 

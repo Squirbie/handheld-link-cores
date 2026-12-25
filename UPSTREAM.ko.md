@@ -4,7 +4,7 @@
 
 원본에 들어가면 모두에게 좋은 버그 고침과, 바로 보낼 PR 글(영어)을 모았어요.
 2026-10-29 에 "보낸 것" 표의 고침을 원본 최신판에 맞춰 다시 떼어 빌드한 뒤 보냈어요. 보낸 것 · 아직인 것 모두 초안은 아래에 남겨요.
-원본과 견준 날: 2026-12-25.
+원본과 견준 날: 2026-12-25 · 보낸 것의 상태를 확인한 날: 2026-12-26.
 
 ## 보낸 것
 
@@ -13,7 +13,7 @@
 | [libretro/beetle-wswan-libretro#105](https://github.com/libretro/beetle-wswan-libretro/pull/105) | LRAV 뒷부분 0 채우기 · V30MZ 멈춤 막기 | 받아들여짐 (12-24) |
 | [libretro/beetle-ngp-libretro#121](https://github.com/libretro/beetle-ngp-libretro/pull/121) | iline · 플래시 블록 합치기 · 불러올 때 롬 · 플래시 | 열려 있음 |
 | [finalburnneo/FBNeo#2845](https://github.com/finalburnneo/FBNeo/pull/2845) | Grainbow P3/P4 START 두 줄 | 받아들여짐 (10-29) |
-| [libretro/gambatte-libretro#289](https://github.com/libretro/gambatte-libretro/pull/289) | 직렬 바이트 밀림 · 부트롬 중 리셋 | 열려 있음 (12-25 새 원본에 맞춤) |
+| [libretro/gambatte-libretro#289](https://github.com/libretro/gambatte-libretro/pull/289) | 부트롬 중 리셋(직렬 바이트 밀기는 #292 로 이미 원본에 들어감) | 열려 있음 (12-25 새 원본에 맞춤) |
 | [libretro/mame2003-plus-libretro#2177](https://github.com/libretro/mame2003-plus-libretro/pull/2177) | H6280 · 배틀 레인저스 화면 칩(최신판 0/300 → 300/300) | 받아들여짐 (10-29) |
 | [libretro/mame2003-plus-libretro#2178](https://github.com/libretro/mame2003-plus-libretro/pull/2178) | 읽기 전용 큰 뱅크 빼기 | 받아들여짐 (10-29) |
 | [libretro/mame2003-plus-libretro#2261](https://github.com/libretro/mame2003-plus-libretro/pull/2261) | `puzznic` 보호 칩 답 길이를 개수로 | 받아들여짐 (12-25, [`ebedfe6`](https://github.com/libretro/mame2003-plus-libretro/commit/ebedfe6d)) |
@@ -40,7 +40,7 @@
 | [`ngp-mednafen-dual`](cores/ngp-mednafen-dual/README.ko.md) | [libretro/beetle-ngp-libretro](https://github.com/libretro/beetle-ngp-libretro) | 우리 바탕 뒤로 원본 커밋 4개 · 우리 파일은 안 바뀜 | 1 |
 | [`msx-bluemsx`](cores/msx-bluemsx/README.ko.md) | [libretro/blueMSX-libretro](https://github.com/libretro/blueMSX-libretro) | 우리 바탕 뒤로 원본 커밋 110개 · 우리 파일 32개가 원본에서 바뀜 | 1 |
 
-메모: MAME 2003-Plus 표시 비트 고침(우리 패치 0002, 2026-10-21)은 원본에 2026-10-24 [#2131](https://github.com/libretro/mame2003-plus-libretro/pull/2131)로 같은 고침이 들어갔고, 같은 달 원본이 타이머 상태도 담았어요([#2133](https://github.com/libretro/mame2003-plus-libretro/pull/2133)). 우리 큰 패치 0001 은 #2133 과 겹쳐 보내지 않고, 아래 MAME 작은 고침 다섯은 원본에 아직 없어요.
+메모: MAME 2003-Plus 표시 비트 고침(우리 패치 0002, 2026-10-21)은 원본에 2026-10-24 [#2131](https://github.com/libretro/mame2003-plus-libretro/pull/2131)로 같은 고침이 들어갔고, 같은 달 원본이 타이머 상태도 담았어요([#2133](https://github.com/libretro/mame2003-plus-libretro/pull/2133)). 우리 큰 패치 0001 은 #2133 과 겹쳐 보내지 않고, 아래 MAME 작은 고침 다섯 가운데 둘은 #2177 · #2178 로 받아들여졌고, 나머지 셋(Atari GT · 아타리 슬랩스틱과 표시 목록 · Vs. System)은 원본에 아직 없어요.
 
 ## 오락실 — `arcade-mame2003-plus`
 
@@ -74,7 +74,7 @@
 
 원본: https://github.com/libretro/gambatte-libretro · 우리 바탕 뒤로 원본 커밋 114개 · 우리 파일 7개가 원본에서 바뀜
 
-- **Fix partial serial shift under HAVE_NETWORK and restore ROM bank 0 before re-initialising on reset** (패치 ['patches/0001-netpacket-link-cable-with-timing-v4bw.patch', 'patches/0002-gbc-infrared-over-netplay-v5ir.patch', 'patches/0003-reply-00-not-ff-to-unheard-byte-v5irh.patch', 'patches/0004-hold-second-byte-to-next-frame-v5irh2.patch', 'patches/0005-infrared-meet-before-led-and-pulse-tail-v5irh3.patch', 'patches/0006-noise-channel-fixes-from-upstream-v5irh4.patch']) — 패치 안에서 떼어 낼 수 있는 원본 버그가 둘 있어요: (1) HAVE_NETWORK 쪽 Memory::updateSerial 이 바이트가 오가는 도중 SB/SC/IF 를 읽으면 비트를 맨 위부터 또 밀어 넣어 값이 돌아감(0x20 → 0x08), (2) 부트롬이 매핑된 동안 GB::reset() 하면 부트롬이 카트리지 백업이 되어 흰 화면. 둘 다 몇 줄이고 전송 방식과 상관없으며, 웹으로 확인한 원본 master 에도 두 곳이 그대로예요(master 는 reset 이 full_init(false) 로 바뀌어 다시 맞춰야 해요). 넷패킷 전송 계층 자체는 우리 기기용 큰 기능이라 후보가 아니에요.
+- **Fix partial serial shift under HAVE_NETWORK and restore ROM bank 0 before re-initialising on reset** (패치 ['patches/0001-netpacket-link-cable-with-timing-v4bw.patch', 'patches/0002-gbc-infrared-over-netplay-v5ir.patch', 'patches/0003-reply-00-not-ff-to-unheard-byte-v5irh.patch', 'patches/0004-hold-second-byte-to-next-frame-v5irh2.patch', 'patches/0005-infrared-meet-before-led-and-pulse-tail-v5irh3.patch', 'patches/0006-noise-channel-fixes-from-upstream-v5irh4.patch']) — 패치 안에서 떼어 낼 수 있는 원본 버그가 둘 있어요: (1) HAVE_NETWORK 쪽 Memory::updateSerial 이 바이트가 오가는 도중 SB/SC/IF 를 읽으면 비트를 맨 위부터 또 밀어 넣어 값이 돌아감(0x20 → 0x08), (2) 부트롬이 매핑된 동안 GB::reset() 하면 부트롬이 카트리지 백업이 되어 흰 화면. 둘 다 몇 줄이고 전송 방식과 상관없어요. (1)은 #292 로 원본에 이미 들어갔고, (2)는 #289 로 보내 답을 기다리고 있어요. 넷패킷 전송 계층 자체는 우리 기기용 큰 기능이라 후보가 아니에요.
 
 ## 원더스완 — `wswan-mednafen-dual`
 

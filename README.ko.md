@@ -288,10 +288,10 @@ make platform=unix
 | Beetle NeoPop | `139fe34` | 4(우리 파일은 안 바뀜) | 열려 있음: [libretro/beetle-ngp-libretro#121](https://github.com/libretro/beetle-ngp-libretro/pull/121) |
 | FBNeo | v1.0.0.03 | 4,157 | 소스 두 줄로 받아들여짐: [finalburnneo/FBNeo#2845](https://github.com/finalburnneo/FBNeo/pull/2845) |
 | DSperate | v3.0.3 | 411 | IPC FIFO 박자 받아들여짐: [beebono/DSperate#34](https://github.com/beebono/DSperate/pull/34) |
-| gambatte | `4041d5a` | 114 | 열려 있음: [libretro/gambatte-libretro#289](https://github.com/libretro/gambatte-libretro/pull/289) |
+| gambatte | `4041d5a` | 114 | 열려 있음: [libretro/gambatte-libretro#289](https://github.com/libretro/gambatte-libretro/pull/289)(부트롬 중 리셋). 직렬 바이트 밀기 고침은 [#292](https://github.com/libretro/gambatte-libretro/pull/292)로 원본에 이미 들어갔어요 |
 | gpSP | `6d362f6` | 0 | 받아들여짐(12-25, 보낸 기기 확인 — 길이 검사는 12월에 원본이 스스로 넣음): [libretro/gpsp#294](https://github.com/libretro/gpsp/pull/294) · 케이블 통신 박자: [#314](https://github.com/libretro/gpsp/pull/314) |
 | blueMSX | `572c918` | 110 | 닫음 — 같은 버그 둘을 원본이 스스로 고침([libretro/blueMSX-libretro#212](https://github.com/libretro/blueMSX-libretro/pull/212)) — 상태 저장 전체 고침은 아직 |
-| MAME 2003-Plus | `61305d6` | 615 | 표시 비트 고침은 원본에 2026-10-24 들어감([#2131](https://github.com/libretro/mame2003-plus-libretro/pull/2131)). 받아들여짐: [#2177](https://github.com/libretro/mame2003-plus-libretro/pull/2177)(H6280 · 배틀 레인저스 — 최신판에서 다시 재 봄: 0/300 → 300/300) · [#2178](https://github.com/libretro/mame2003-plus-libretro/pull/2178)(읽기 전용 뱅크). 열려 있음: [#2261](https://github.com/libretro/mame2003-plus-libretro/pull/2261)(`puzznic` 이 배열 밖을 읽던 것). 아타리 · Vs. 시스템은 최신판에 맞춰 더 손봐야 해요 |
+| MAME 2003-Plus | `61305d6` | 615 | 표시 비트 고침은 원본에 2026-10-24 들어감([#2131](https://github.com/libretro/mame2003-plus-libretro/pull/2131)). 받아들여짐: [#2177](https://github.com/libretro/mame2003-plus-libretro/pull/2177)(H6280 · 배틀 레인저스 — 최신판에서 다시 재 봄: 0/300 → 300/300) · [#2178](https://github.com/libretro/mame2003-plus-libretro/pull/2178)(읽기 전용 뱅크) · [#2261](https://github.com/libretro/mame2003-plus-libretro/pull/2261)(`puzznic` 이 배열 밖을 읽던 것). 아타리 · Vs. 시스템은 최신판에 맞춰 더 손봐야 해요 |
 | FCEUmm | `63643ba` | 새로 씀 | 열려 있음: [libretro/libretro-fceumm#670](https://github.com/libretro/libretro-fceumm/pull/670)(매퍼 176 작업용 램, 새 코드에 맞춘 것). 다른 두 매퍼는 원본이 새로 썼어요 |
 | mGBA Dual · GG Dual · DOSBox Pure · 마작 패드 | — | — | 보낼 것 아님 — 우리 구성 전용이거나 원본이 그 코드를 새로 씀 |
 

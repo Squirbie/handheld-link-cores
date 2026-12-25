@@ -156,6 +156,6 @@ make -B -j2 platform=unix CC=gcc CXX=g++ 'GIT_VERSION="-4041d5a-hb-v5irh4"'
 
 2026-12-25에 확인한 libretro/gambatte-libretro `master`(`c0d68b5`, 우리 바탕 뒤로 커밋 114개)의 모습이에요.
 
-- 패치 0001 안의 작은 고침 둘(`updateSerial`의 비트 밀기, 리셋 때 부트롬 걷어 내기)은 [#289](https://github.com/libretro/gambatte-libretro/pull/289)로 보냈고, 지금 `master`에 맞게 다시 얹어 뒀어요.
+- 패치 0001 에는 통신과 상관없는 작은 고침이 둘 있어요. 리셋 때 부트롬을 걷어 내는 것은 [#289](https://github.com/libretro/gambatte-libretro/pull/289)로 보냈고, 지금 `master`에 맞게 다시 얹어 뒀어요. `updateSerial`의 비트 밀기는 #292로 원본에 이미 들어가서 그 PR에서는 뺐어요.
 - 원본에도 통신 케이블 · 적외선이 따로 들어갔어요([#292](https://github.com/libretro/gambatte-libretro/pull/292), 2026-12-14). 설계와 규약이 달라서 이 코어와는 서로 붙지 않아요. 이 코어는 기기 두 대의 와이파이에서 게임마다 시간을 맞춰 확인한 것이라 그대로 유지해요.
 - 넷패킷 전송 계층(`hb_netpacket_serial.h`)과 적외선은 이 기기들을 위한 큰 기능이라 보낼 후보가 아니에요.
