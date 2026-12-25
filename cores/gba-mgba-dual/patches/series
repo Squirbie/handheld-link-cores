@@ -18,3 +18,4 @@
 0017-dual-zero-current-samples-in-link-states.patch
 0018-dual-pair-game-different-rom-for-2p.patch
 0019-dual-singlepak-2p-without-cartridge.patch
+0020-gba-audio-rescale-fifo-dma-source-offset.patch

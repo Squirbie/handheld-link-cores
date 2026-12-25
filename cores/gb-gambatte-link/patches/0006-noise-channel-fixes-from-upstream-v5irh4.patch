@@ -1,0 +1,35 @@
+Subject: sound: noise channel fixes from upstream (Magnemite cry, long silent stretches) (v5irh4)
+Series-Step: 6/6 (gambatte link v5irh4)
+Origin: upstream libretro/gambatte-libretro commits 0092232a (andymcca, #275, 2025-09-18) and 2cce2be5 (LibretroAdmin, 2026-12-14), taken as is
+요약: 본가 소리 고침 두 개 — 잡음 채널 박자를 NR43 을 쓸 때 다시 맞춤(코일 울음소리 등), 오래 쉬었던 잡음 채널이 같은 소리로 이어짐. 통신 코드는 그대로.
+
+Both touch only the noise channel (libgambatte/src/sound/channel4.cpp). The link and infrared code is unchanged, the link
+protocol is still gambatte-hb-link-6, and v5irh3 save states load.
+
+---
+diff --git a/libgambatte/src/sound/channel4.cpp b/libgambatte/src/sound/channel4.cpp
+index abd610e..ec22f26 100644
+--- a/libgambatte/src/sound/channel4.cpp
++++ b/libgambatte/src/sound/channel4.cpp
+@@ -59,8 +59,11 @@ void Channel4::Lfsr::updateBackupCounter(unsigned long const cc) {
+ 				unsigned const xored = ((reg_ ^ reg_ >> 1) << (7 - periods)) & 0x7F;
+ 				reg_ = (reg_ >> periods & ~(0x80 - (0x80 >> periods))) | xored | xored << 8;
+ 			} else {
+-				while (periods > 15) {
+-					reg_ = reg_ ^ reg_ >> 1;
++				// Fifteen steps replace every bit: bit i becomes bit i ^ bit i+1,
++				// and bit 14 also takes the first new bit, bit 0 ^ bit 1.
++				while (periods >= 15) {
++					unsigned const xored = reg_ ^ reg_ >> 1;
++					reg_ = (xored ^ (xored & 1) << 14) & 0x7FFF;
+ 					periods -= 15;
+ 				}
+ 
+@@ -92,6 +95,7 @@ inline void Channel4::Lfsr::event() {
+ void Channel4::Lfsr::nr3Change(unsigned newNr3, unsigned long cc) {
+ 	updateBackupCounter(cc);
+ 	nr3_ = newNr3;
++	counter_ = cc;
+ }
+ 
+ void Channel4::Lfsr::nr4Init(unsigned long cc) {

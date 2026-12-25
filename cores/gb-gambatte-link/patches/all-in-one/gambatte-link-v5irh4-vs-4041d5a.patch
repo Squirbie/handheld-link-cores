@@ -1,12 +1,12 @@
-Subject: Gambatte link cable + infrared over RetroArch netplay, all five patches in one (v5irh3)
-Series-Step: all-in-one (gambatte link v5irh3)
-Origin: hanbang (this project); apply to libretro/gambatte-libretro 4041d5a6c474d2d01b4cb1e81324b06b51d0147b (tree a28a8644a1c4)
-요약: 0001 ~ 0005 를 차례로 얹은 결과와 바이트까지 같은 한 덩어리 패치. 개별 패치와 함께 쓰지 말 것(둘 중 하나만).
+Subject: Gambatte link cable + infrared over RetroArch netplay, all six patches in one (v5irh4)
+Series-Step: all-in-one (gambatte link v5irh4)
+Origin: hanbang (this project) + two upstream commits; apply to libretro/gambatte-libretro 4041d5a6c474d2d01b4cb1e81324b06b51d0147b (tree a28a8644a1c4)
+요약: 0001 ~ 0006 을 차례로 얹은 결과와 바이트까지 같은 한 덩어리 패치. 개별 패치와 함께 쓰지 말 것(둘 중 하나만).
 
 ---
 diff --git a/libgambatte/libretro/hb_netpacket_serial.h b/libgambatte/libretro/hb_netpacket_serial.h
 new file mode 100644
-index 000000000000..5d57b2303cc7
+index 0000000..5d57b23
 --- /dev/null
 +++ b/libgambatte/libretro/hb_netpacket_serial.h
 @@ -0,0 +1,1048 @@
@@ -1059,7 +1059,7 @@ index 000000000000..5d57b2303cc7
 +
 +#endif
 diff --git a/libgambatte/libretro/libretro.cpp b/libgambatte/libretro/libretro.cpp
-index 1c4471c517b6..da822e3ecb4d 100644
+index 1c4471c..da822e3 100644
 --- a/libgambatte/libretro/libretro.cpp
 +++ b/libgambatte/libretro/libretro.cpp
 @@ -10,6 +10,7 @@
@@ -1331,7 +1331,7 @@ index 1c4471c517b6..da822e3ecb4d 100644
     if (frames_count < expected_frames) // Detect frame dupes.
     {
 diff --git a/libgambatte/libretro/libretro_core_options.h b/libgambatte/libretro/libretro_core_options.h
-index 7cbeea0229a4..675fbe944a24 100644
+index 7cbeea0..675fbe9 100644
 --- a/libgambatte/libretro/libretro_core_options.h
 +++ b/libgambatte/libretro/libretro_core_options.h
 @@ -835,6 +835,21 @@ struct retro_core_option_v2_definition option_defs_us[] = {
@@ -1357,7 +1357,7 @@ index 7cbeea0229a4..675fbe944a24 100644
        "gambatte_show_gb_link_settings",
        "Show Game Link Settings",
 diff --git a/libgambatte/src/gambatte-memory.cpp b/libgambatte/src/gambatte-memory.cpp
-index e4c3435e5f23..6acf7e13dfb8 100644
+index e4c3435..6acf7e1 100644
 --- a/libgambatte/src/gambatte-memory.cpp
 +++ b/libgambatte/src/gambatte-memory.cpp
 @@ -34,6 +34,8 @@ Memory::Memory(Interrupter const &interrupter) :
@@ -1497,7 +1497,7 @@ index e4c3435e5f23..6acf7e13dfb8 100644
  		return;
  	case 0x68:
 diff --git a/libgambatte/src/gambatte-memory.h b/libgambatte/src/gambatte-memory.h
-index b9257188a04f..93d66c64512e 100644
+index b925718..93d66c6 100644
 --- a/libgambatte/src/gambatte-memory.h
 +++ b/libgambatte/src/gambatte-memory.h
 @@ -147,6 +147,8 @@ private:
@@ -1510,7 +1510,7 @@ index b9257188a04f..93d66c64512e 100644
  	InputGetter *getInput_;
  	unsigned long divLastUpdate_;
 diff --git a/libgambatte/src/gambatte.cpp b/libgambatte/src/gambatte.cpp
-index bef0bf2cd5f4..ad1607f40029 100644
+index bef0bf2..ad1607f 100644
 --- a/libgambatte/src/gambatte.cpp
 +++ b/libgambatte/src/gambatte.cpp
 @@ -80,6 +80,12 @@ void GB::Priv::full_init() {
@@ -1527,7 +1527,7 @@ index bef0bf2cd5f4..ad1607f40029 100644
  }
  
 diff --git a/libgambatte/src/serial_io.h b/libgambatte/src/serial_io.h
-index ad94255072f5..d50075b59a59 100644
+index ad94255..d50075b 100644
 --- a/libgambatte/src/serial_io.h
 +++ b/libgambatte/src/serial_io.h
 @@ -28,6 +28,19 @@ class SerialIO
@@ -1550,3 +1550,29 @@ index ad94255072f5..d50075b59a59 100644
  };
  
  }
+diff --git a/libgambatte/src/sound/channel4.cpp b/libgambatte/src/sound/channel4.cpp
+index abd610e..ec22f26 100644
+--- a/libgambatte/src/sound/channel4.cpp
++++ b/libgambatte/src/sound/channel4.cpp
+@@ -59,8 +59,11 @@ void Channel4::Lfsr::updateBackupCounter(unsigned long const cc) {
+ 				unsigned const xored = ((reg_ ^ reg_ >> 1) << (7 - periods)) & 0x7F;
+ 				reg_ = (reg_ >> periods & ~(0x80 - (0x80 >> periods))) | xored | xored << 8;
+ 			} else {
+-				while (periods > 15) {
+-					reg_ = reg_ ^ reg_ >> 1;
++				// Fifteen steps replace every bit: bit i becomes bit i ^ bit i+1,
++				// and bit 14 also takes the first new bit, bit 0 ^ bit 1.
++				while (periods >= 15) {
++					unsigned const xored = reg_ ^ reg_ >> 1;
++					reg_ = (xored ^ (xored & 1) << 14) & 0x7FFF;
+ 					periods -= 15;
+ 				}
+ 
+@@ -92,6 +95,7 @@ inline void Channel4::Lfsr::event() {
+ void Channel4::Lfsr::nr3Change(unsigned newNr3, unsigned long cc) {
+ 	updateBackupCounter(cc);
+ 	nr3_ = newNr3;
++	counter_ = cc;
+ }
+ 
+ void Channel4::Lfsr::nr4Init(unsigned long cc) {

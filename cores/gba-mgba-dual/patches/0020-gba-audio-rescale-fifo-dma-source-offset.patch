@@ -1,0 +1,43 @@
+Subject: gba/audio: rescale the FIFO DMA source offset to 32-bit width
+Series-Step: 20/20 (mgba_dual 1.6-os5)
+Origin: upstream libretro/mgba commit 31223bd5b1a213c771ee03d263b8aec6d59fb8cb (Ryan McClelland, 2026-09-04); version label by hanbang (this project)
+요약: 본가 소리 고침 — 소리용 DMA 를 32비트로 바꿀 때 원본 주소가 건너뛰는 폭도 4로 맞춤. 16비트로 적어 둔 게임(패미컴 미니 · 클래식 NES 시리즈)의 소리가 지지직거리지 않음. 판 글자 1.6-os5.
+
+The base commit of this series (7a12d6d4) caches the DMA source offset when CNT_HI is written. A sound FIFO DMA is always
+forced to 32-bit, but a game that programmed it as 16-bit kept an offset of 2, so every second sample was read twice.
+This affects the Famicom Mini / Classic NES Series games. Upstream fixed it after our base; the fix is taken as is.
+Save states of 1.6-os4 load in 1.6-os5.
+
+---
+diff --git a/src/gba/audio.c b/src/gba/audio.c
+index a0e668058..82d1becfa 100644
+--- a/src/gba/audio.c
++++ b/src/gba/audio.c
+@@ -106,6 +106,14 @@ void GBAAudioScheduleFifoDma(struct GBAAudio* audio, int number, struct GBADMA*
+ 	info->reg = GBADMARegisterSetDestControl(info->reg, GBA_DMA_FIXED);
+ 	info->reg = GBADMARegisterSetWidth(info->reg, 1);
+ 	info->destOffset = 0;
++	// The width was just forced to 32-bit, but sourceOffset was cached at CNT_HI
++	// write time from the width the game programmed. Rescale it, keeping the
++	// direction the source control selected.
++	if (info->sourceOffset > 0) {
++		info->sourceOffset = 4;
++	} else if (info->sourceOffset < 0) {
++		info->sourceOffset = -4;
++	}
+ 	switch (info->dest) {
+ 	case GBA_BASE_IO | GBA_REG_FIFO_A_LO:
+ 		audio->chA.dmaSource = number;
+diff --git a/src/platform/libretro/dual/libretro_dual.c b/src/platform/libretro/dual/libretro_dual.c
+index dff2a791b..853d0897f 100644
+--- a/src/platform/libretro/dual/libretro_dual.c
++++ b/src/platform/libretro/dual/libretro_dual.c
+@@ -68,7 +68,7 @@
+  * 바이오스를 못 쓰면(파일 없음 · use_bios 꺼짐) 2P 를 팩으로 켜고 기록만 남김. 그때만 상태 판 칸에
+  * DUAL_STATE_NOCART16 — 1.5 이하 · 팩 있는 2P 와는 서로 거절(몰래 어긋나지 않게). 2P 에 팩이 없으니
+  * 손님 세이브는 넣지 않고(받음 확인만) · 2P 칸(.p2.srm) · 손님 되쓰기도 없음. 옵션이 꺼져 있으면(기본) 1.5 와 바이트까지 같음. */
+-#define DUAL_VERSION "1.6-os4"
++#define DUAL_VERSION "1.6-os5"
+ #define DUAL_WIDTH GBA_VIDEO_HORIZONTAL_PIXELS
+ #define DUAL_HEIGHT GBA_VIDEO_VERTICAL_PIXELS
+ #define DUAL_AUDIO_CHUNK 1024

@@ -1,0 +1,92 @@
+Subject: gpSP: RFU: bounds checks and clean disconnect from upstream 1694cae, on the 128-packet queues (hb5)
+Series-Step: 3/3 (gpsp rfu, base 6d362f6)
+Origin: libretro/gpsp 1694cae and b5f667c, adapted to the queues of patch 2
+요약: 원본이 12월에 넣은 안전 고침(보내기 칸 길이 제한 · 방 알림 길이 검사 · 패킷 뒤 빈 바이트 0 · 상대가 말없이 사라졌을 때 정리)을 우리 패킷 줄에 맞춰 옮김.
+
+- never copy more than the TX buffer holds when the game sends more words than the hardware allows.
+- the bytes after a short host packet read as zero, not as what the queue slot held before (b5f667c).
+- rfu_net_disconnect(): when a peer leaves the netplay session without an RFU DISCONNECT, its room is dropped and the link ends,
+  but only after the game has read the packets that are still queued.
+- a BROADCAST shorter than its payload is ignored.
+
+---
+diff --git a/rfu.c b/rfu.c
+index 7353bdf..95f0a0a 100644
+--- a/rfu.c
++++ b/rfu.c
+@@ -542,12 +542,14 @@ static s32 rfu_process_command() {
+     if (rfu_state == RFU_STATE_HOST) {
+       // Read data to be sent into the TX buffer
+       rfu_tx_buf.blen = rfu_buf[0] & 0x7F;
+-      memcpy(rfu_tx_buf.buf, &rfu_buf[1], (rfu_plen - 1)*sizeof(u32));
++      memcpy(rfu_tx_buf.buf, &rfu_buf[1],
++             MIN(rfu_plen - 1, sizeof(rfu_tx_buf.buf) / sizeof(u32)) * sizeof(u32));
+     }
+     else if (rfu_state == RFU_STATE_CLIENT) {
+       // Same as above, but the header encoding is funny
+       rfu_tx_buf.blen = (rfu_buf[0] >> (8 + rfu_client.clnum * 5)) & 0x1F;
+-      memcpy(rfu_tx_buf.buf, &rfu_buf[1], (rfu_plen - 1)*sizeof(u32));
++      memcpy(rfu_tx_buf.buf, &rfu_buf[1],
++             MIN(rfu_plen - 1, sizeof(rfu_tx_buf.buf) / sizeof(u32)) * sizeof(u32));
+     }
+ 
+     /* fallthrough */
+@@ -620,6 +622,10 @@ static s32 rfu_process_command() {
+       for (j = 0; j < (dlen + 3) / 4; j++)
+         rfu_buf[cnt++] = leupack32(&rfu_client.pkts[head].hdata[j*4]);
+ 
++      // (Bytes past the packet are zero, not whatever the slot held before)
++      if (dlen & 3)
++        rfu_buf[cnt - 1] &= 0xFFFFFFFFu >> (8 * (4 - (dlen & 3)));
++
+       // Move to the next packet
+       if (rfu_client.qcount) {
+         rfu_client.qhead = (head + 1) % RFU_QUEUE_LEN;
+@@ -858,6 +864,38 @@ void rfu_frame_update() {
+   }
+ }
+ 
++// Handle peer disconnect, or full session stop when client_id < 0.
++// 상대가 끊음 알림 없이 사라져도(넷플레이가 끝남) 줄에 남은 패킷은 게임이 다 읽은 뒤에 끊는다.
++void rfu_net_disconnect(int client_id) {
++  u32 i;
++  if (client_id < 0)
++    memset(rfu_peer_bcst, 0, sizeof(rfu_peer_bcst));
++  else if (client_id < MAX_RFU_PEERS)
++    rfu_peer_bcst[client_id].valid = 0;
++
++  if (rfu_state == RFU_STATE_CLIENT || rfu_state == RFU_STATE_CONNECTING) {
++    if (client_id < 0 || client_id == rfu_client.host_id) {
++      if (rfu_state == RFU_STATE_CLIENT && rfu_client.qcount)
++        rfu_client.disc_pending = 1;
++      else {
++        memset(&rfu_client, 0, sizeof(rfu_client));
++        rfu_state = RFU_STATE_IDLE;
++      }
++    }
++  }
++  else if (rfu_state == RFU_STATE_HOST) {
++    for (i = 0; i < 4; i++) {
++      if (rfu_host.clients[i].devid &&
++          (client_id < 0 || rfu_host.clients[i].client_id == client_id)) {
++        if (rfu_host.clients[i].qcount)
++          rfu_host.clients[i].disc_pending = 1;
++        else
++          memset(&rfu_host.clients[i], 0, sizeof(rfu_host.clients[i]));
++      }
++    }
++  }
++}
++
+ void rfu_net_receive(const void* buf, size_t len, uint16_t client_id) {
+   // RFU1 header, just some minor sanity check really.
+   if (len >= 12 && upack32((const u8*)buf) == NET_RFU_HEADER) {
+@@ -871,7 +909,7 @@ void rfu_net_receive(const void* buf, size_t len, uint16_t client_id) {
+     case NET_RFU_BROADCAST:
+       // Fill the broadcast slot for the peer
+       RFU_DEBUG_LOG("Got broadcast (client: #%d devID: %02x)\n", client_id, hdata);
+-      if (client_id < MAX_RFU_PEERS) {
++      if (client_id < MAX_RFU_PEERS && len >= 12 + 6 * 4) {
+         rfu_peer_bcst[client_id].device_id = hdata;
+         rfu_peer_bcst[client_id].valid = 1;
+         rfu_peer_bcst[client_id].ttl = 0xff;

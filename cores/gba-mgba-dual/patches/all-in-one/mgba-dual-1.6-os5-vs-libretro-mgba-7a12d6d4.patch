@@ -1,11 +1,11 @@
-Subject: mGBA Dual 1.6-os4, all nineteen patches in one
-Series-Step: all-in-one (mgba_dual 1.6-os4)
+Subject: mGBA Dual 1.6-os5, all twenty patches in one
+Series-Step: all-in-one (mgba_dual 1.6-os5)
 Origin: hanbang (this project) + tangobattle/mgba commits; apply to libretro/mgba 7a12d6d4b9acb14c0ae62c9166b6a2f3d08007f6 (tree 8ccf4fd1929a)
-요약: 개별 패치 열아홉 개를 차례로 얹은 결과와 같은 한 덩어리 패치. 개별 패치와 함께 쓰지 말 것(둘 중 하나만).
+요약: 개별 패치 스무 개를 차례로 얹은 결과와 같은 한 덩어리 패치. 개별 패치와 함께 쓰지 말 것(둘 중 하나만).
 
 ---
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 9d528e790ed3..1b8e2b6e1ab4 100644
+index 9d528e790..1b8e2b6e1 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -1029,6 +1029,19 @@ if(BUILD_LIBRETRO)
@@ -39,7 +39,7 @@ index 9d528e790ed3..1b8e2b6e1ab4 100644
  	# _GNU_SOURCE; newlib toolchains hide POSIX declarations under strict c11
  	set_target_properties(${BINARY_NAME}_libretro PROPERTIES PREFIX "" C_EXTENSIONS ON COMPILE_DEFINITIONS "__LIBRETRO__;_GNU_SOURCE;${LIBRETRO_COLOR_DEFINES};DISABLE_THREADING;MGBA_STANDALONE;${OS_DEFINES};${FUNCTION_DEFINES};ENABLE_VFS;ENABLE_DIRECTORIES;MINIMAL_CORE=2;${LIBRETRO_EXTRA_DEFINES}")
 diff --git a/include/mgba/internal/gb/serialize.h b/include/mgba/internal/gb/serialize.h
-index 72fe9c436834..1c7ee7e273a5 100644
+index 72fe9c436..1c7ee7e27 100644
 --- a/include/mgba/internal/gb/serialize.h
 +++ b/include/mgba/internal/gb/serialize.h
 @@ -211,33 +211,105 @@ DECL_BIT(GBSerializedAudioFlags, Ch1SweepEnabled, 25);
@@ -152,7 +152,7 @@ index 72fe9c436834..1c7ee7e273a5 100644
  	} ch3;
  	struct {
 diff --git a/include/mgba/internal/gba/serialize.h b/include/mgba/internal/gba/serialize.h
-index 0192cd90ffee..80c5521df6a4 100644
+index 0192cd90f..80c5521df 100644
 --- a/include/mgba/internal/gba/serialize.h
 +++ b/include/mgba/internal/gba/serialize.h
 @@ -112,9 +112,11 @@ mLOG_DECLARE_CATEGORY(GBA_STATE);
@@ -194,7 +194,7 @@ index 0192cd90ffee..80c5521df6a4 100644
  		GBASerializedVideoFlags flags;
  		uint32_t frameCounter;
 diff --git a/include/mgba/internal/gba/sio/lockstep.h b/include/mgba/internal/gba/sio/lockstep.h
-index 0053e6b94b75..60c52edba101 100644
+index 0053e6b94..60c52edba 100644
 --- a/include/mgba/internal/gba/sio/lockstep.h
 +++ b/include/mgba/internal/gba/sio/lockstep.h
 @@ -45,6 +45,9 @@ struct GBASIOLockstepCoordinator {
@@ -208,7 +208,7 @@ index 0053e6b94b75..60c52edba101 100644
  
  struct GBASIOLockstepEvent {
 diff --git a/src/gb/audio.c b/src/gb/audio.c
-index 6a97d8beab5a..0cda89222b6e 100644
+index 6a97d8bea..0cda89222 100644
 --- a/src/gb/audio.c
 +++ b/src/gb/audio.c
 @@ -996,6 +996,7 @@ void GBAudioPSGSerialize(const struct GBAudio* audio, struct GBSerializedPSGStat
@@ -388,10 +388,25 @@ index 6a97d8beab5a..0cda89222b6e 100644
  
  void GBAudioSerialize(const struct GBAudio* audio, struct GBSerializedState* state) {
 diff --git a/src/gba/audio.c b/src/gba/audio.c
-index 1e913554ff9b..a0e668058c52 100644
+index 1e913554f..82d1becfa 100644
 --- a/src/gba/audio.c
 +++ b/src/gba/audio.c
-@@ -443,7 +443,11 @@ void GBAAudioSerialize(const struct GBAAudio* audio, struct GBASerializedState*
+@@ -106,6 +106,14 @@ void GBAAudioScheduleFifoDma(struct GBAAudio* audio, int number, struct GBADMA*
+ 	info->reg = GBADMARegisterSetDestControl(info->reg, GBA_DMA_FIXED);
+ 	info->reg = GBADMARegisterSetWidth(info->reg, 1);
+ 	info->destOffset = 0;
++	// The width was just forced to 32-bit, but sourceOffset was cached at CNT_HI
++	// write time from the width the game programmed. Rescale it, keeping the
++	// direction the source control selected.
++	if (info->sourceOffset > 0) {
++		info->sourceOffset = 4;
++	} else if (info->sourceOffset < 0) {
++		info->sourceOffset = -4;
++	}
+ 	switch (info->dest) {
+ 	case GBA_BASE_IO | GBA_REG_FIFO_A_LO:
+ 		audio->chA.dmaSource = number;
+@@ -443,7 +451,11 @@ void GBAAudioSerialize(const struct GBAAudio* audio, struct GBASerializedState*
  		STORE_16(audio->currentSamples[i].left, 0, &state->currentSamples[i].left);
  		STORE_16(audio->currentSamples[i].right, 0, &state->currentSamples[i].right);
  	}
@@ -404,7 +419,7 @@ index 1e913554ff9b..a0e668058c52 100644
  
  	int readA = audio->chA.fifoRead;
  	int readB = audio->chB.fifoRead;
-@@ -495,15 +499,12 @@ void GBAAudioSerialize(const struct GBAAudio* audio, struct GBASerializedState*
+@@ -495,15 +507,12 @@ void GBAAudioSerialize(const struct GBAAudio* audio, struct GBASerializedState*
  void GBAAudioDeserialize(struct GBAAudio* audio, const struct GBASerializedState* state) {
  	GBAudioPSGDeserialize(&audio->psg, &state->audio.psg, &state->audio.flags);
  
@@ -426,7 +441,7 @@ index 1e913554ff9b..a0e668058c52 100644
  
  	LOAD_32(audio->chA.internalSample, 0, &state->audio.internalA);
  	LOAD_32(audio->chB.internalSample, 0, &state->audio.internalB);
-@@ -516,6 +517,7 @@ void GBAAudioDeserialize(struct GBAAudio* audio, const struct GBASerializedState
+@@ -516,6 +525,7 @@ void GBAAudioDeserialize(struct GBAAudio* audio, const struct GBASerializedState
  		LOAD_16(audio->currentSamples[i].right, 0, &state->currentSamples[i].right);
  	}
  	LOAD_32(audio->lastSample, 0, &state->audio.lastSample);
@@ -435,7 +450,7 @@ index 1e913554ff9b..a0e668058c52 100644
  	int readA = 0;
  	int readB = 0;
 diff --git a/src/gba/cart/gpio.c b/src/gba/cart/gpio.c
-index f714cf85828a..35b6f97fc2e4 100644
+index f714cf858..35b6f97fc 100644
 --- a/src/gba/cart/gpio.c
 +++ b/src/gba/cart/gpio.c
 @@ -496,6 +496,15 @@ void GBAHardwareSerialize(const struct GBACartridgeHardware* hw, struct GBASeria
@@ -487,7 +502,7 @@ index f714cf85828a..35b6f97fc2e4 100644
  	}
  }
 diff --git a/src/gba/io.c b/src/gba/io.c
-index 658036e4c56d..02b2fcd12278 100644
+index 658036e4c..02b2fcd12 100644
 --- a/src/gba/io.c
 +++ b/src/gba/io.c
 @@ -214,7 +214,7 @@ static const int _isRSpecialRegister[GBA_REG(INTERNAL_MAX)] = {
@@ -548,7 +563,7 @@ index 658036e4c56d..02b2fcd12278 100644
  	LOAD_32(gba->bus, 0, &state->bus);
  	GBADMADeserialize(gba, state);
 diff --git a/src/gba/serialize.c b/src/gba/serialize.c
-index a307a51e751f..b799698b280f 100644
+index a307a51e7..b799698b2 100644
 --- a/src/gba/serialize.c
 +++ b/src/gba/serialize.c
 @@ -25,11 +25,29 @@ struct GBABundledState {
@@ -595,7 +610,7 @@ index a307a51e751f..b799698b280f 100644
  		int j;
  		for (j = 0; j < 7; ++j) {
 diff --git a/src/gba/sio.c b/src/gba/sio.c
-index 22b79675e796..d89d375ede34 100644
+index 22b79675e..d89d375ed 100644
 --- a/src/gba/sio.c
 +++ b/src/gba/sio.c
 @@ -163,6 +163,7 @@ void GBASIOWriteSIOCNT(struct GBASIO* sio, uint16_t value) {
@@ -665,7 +680,7 @@ index 22b79675e796..d89d375ede34 100644
  
  uint16_t GBASIOWriteRegister(struct GBASIO* sio, uint32_t address, uint16_t value) {
 diff --git a/src/gba/sio/lockstep.c b/src/gba/sio/lockstep.c
-index 74492ec0a2ec..2952ccb80bde 100644
+index 74492ec0a..2952ccb80 100644
 --- a/src/gba/sio/lockstep.c
 +++ b/src/gba/sio/lockstep.c
 @@ -28,6 +28,7 @@ DECL_BITS(GBASIOLockstepSerializedFlags, Player0Mode, 10, 3);
@@ -976,7 +991,7 @@ index 74492ec0a2ec..2952ccb80bde 100644
  
  void GBASIOLockstepCoordinatorWaitOnPlayers(struct GBASIOLockstepCoordinator* coordinator, struct GBASIOLockstepPlayer* player) {
 diff --git a/src/gba/video.c b/src/gba/video.c
-index 28f072ec0b88..1a5f719d20ea 100644
+index 28f072ec0..1a5f719d2 100644
 --- a/src/gba/video.c
 +++ b/src/gba/video.c
 @@ -35,7 +35,7 @@ static void GBAVideoDummyRendererPutPixels(struct GBAVideoRenderer* renderer, si
@@ -1098,7 +1113,7 @@ index 28f072ec0b88..1a5f719d20ea 100644
  		// This field was moved in v7
 diff --git a/src/platform/libretro/dual/hb_ownsave.h b/src/platform/libretro/dual/hb_ownsave.h
 new file mode 100644
-index 000000000000..97082443012c
+index 000000000..2fe3e12ff
 --- /dev/null
 +++ b/src/platform/libretro/dual/hb_ownsave.h
 @@ -0,0 +1,729 @@
@@ -1833,7 +1848,7 @@ index 000000000000..97082443012c
 +#endif
 diff --git a/src/platform/libretro/dual/hb_romfile.h b/src/platform/libretro/dual/hb_romfile.h
 new file mode 100644
-index 000000000000..0eca9ab82721
+index 000000000..5e15d5cd0
 --- /dev/null
 +++ b/src/platform/libretro/dual/hb_romfile.h
 @@ -0,0 +1,204 @@
@@ -2043,7 +2058,7 @@ index 000000000000..0eca9ab82721
 +#endif
 diff --git a/src/platform/libretro/dual/hb_storage.h b/src/platform/libretro/dual/hb_storage.h
 new file mode 100644
-index 000000000000..f80a082a4eee
+index 000000000..c2df7ea1c
 --- /dev/null
 +++ b/src/platform/libretro/dual/hb_storage.h
 @@ -0,0 +1,217 @@
@@ -2266,7 +2281,7 @@ index 000000000000..f80a082a4eee
 +#endif
 diff --git a/src/platform/libretro/dual/libretro_dual.c b/src/platform/libretro/dual/libretro_dual.c
 new file mode 100644
-index 000000000000..dff2a791bcee
+index 000000000..853d0897f
 --- /dev/null
 +++ b/src/platform/libretro/dual/libretro_dual.c
 @@ -0,0 +1,1709 @@
@@ -2340,7 +2355,7 @@ index 000000000000..dff2a791bcee
 + * 바이오스를 못 쓰면(파일 없음 · use_bios 꺼짐) 2P 를 팩으로 켜고 기록만 남김. 그때만 상태 판 칸에
 + * DUAL_STATE_NOCART16 — 1.5 이하 · 팩 있는 2P 와는 서로 거절(몰래 어긋나지 않게). 2P 에 팩이 없으니
 + * 손님 세이브는 넣지 않고(받음 확인만) · 2P 칸(.p2.srm) · 손님 되쓰기도 없음. 옵션이 꺼져 있으면(기본) 1.5 와 바이트까지 같음. */
-+#define DUAL_VERSION "1.6-os4"
++#define DUAL_VERSION "1.6-os5"
 +#define DUAL_WIDTH GBA_VIDEO_HORIZONTAL_PIXELS
 +#define DUAL_HEIGHT GBA_VIDEO_VERTICAL_PIXELS
 +#define DUAL_AUDIO_CHUNK 1024

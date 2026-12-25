@@ -9,8 +9,8 @@
 | | |
 |---|---|
 | 코어 파일 | `mgba_dual_libretro.so` (aarch64 리눅스, 1,248,696바이트, strip 됨) |
-| 버전 | `1.6-os4 (mGBA 7a12d6d4)` (`os4`는 '각자 자기 세이브 4판'이라는 뜻의 이름표) |
-| md5 | `df34be2b181f863497fa749d04d5c1c0` |
+| 버전 | `1.6-os5 (mGBA 7a12d6d4)` (`os`는 '각자 자기 세이브'라는 뜻의 이름표) |
+| md5 | `23fc5f431cca63db41f092152b467bc3` |
 | 원본 | [libretro/mgba](https://github.com/libretro/mgba) 커밋 `7a12d6d` + [tangobattle/mgba](https://github.com/tangobattle/mgba)의 커밋 다섯 개 |
 | 라이선스 | MPL-2.0 |
 | 시험한 기기 | Anbernic RG35XX Pro · KNULLI |
@@ -34,7 +34,7 @@ GBA에는 **통신 케이블로 둘이 하는 게임**(젤다 4개의 검, 유�
 - **싱글팩 게임.** 팩 하나로 여럿이 하는 게임(봄버맨 스토리 · 매지컬 퀘스트 · 샨테)은 손님 GBA를 **팩 없이 진짜 바이오스로** 켜서 방장의 프로그램을 받게 해요(1.6부터).
 - **혼자 켜는 옵션**(`mgba_dual_link=off`), 게임 중에도 바꿀 수 있는 1P / 2P 화면 선택 파일.
 
-두 기기가 **같은 판(1.6-os4)** 이어야 해요. 판이 다르면 상태 불러오기를 거절해서(몰래 어긋나지 않게) '불러오기 실패 · 어긋남' 알림만 떠요.
+두 기기가 **같은 판(1.6-os5)** 이어야 해요. 판이 다르면 상태 불러오기를 거절해서(몰래 어긋나지 않게) '불러오기 실패 · 어긋남' 알림만 떠요.
 
 ## 무엇을 고쳤나
 
@@ -58,6 +58,7 @@ GBA에는 **통신 케이블로 둘이 하는 게임**(젤다 4개의 검, 유�
 - **1.6 단계(싱글팩):** 하네스 18/18(봄버맨 스토리 · 매지컬 퀘스트 · 샨테). 실제 RetroArch 1.22.2 넷플레이에서 어긋남 0, 되감기 8,700번 · 실제 RetroArch 상태 2,700번에서 불일치 0. 옵션이 꺼져 있으면 1.5와 장마다 지문이 같아요(27,492장).
 - **1.5 단계(짝 게임):** 봄버맨 블루 ↔ 레드, 록맨 EXE 5 블루스 ↔ 컬로넬이 대전 시작 · 칩 고르기까지 갔어요. 짝이 아니면 1.4.1과 바이트까지 같아요(22,899장).
 - **1.4 단계(링크 박자, 시각차 하네스):** 젤다 4개의 검 361/361 · 유희왕 2006 346/361 · KOF EX2 161/161(통과 / 전체). 되감기 전체 비교 26,250번에서 불일치 0(GBA와 원더스완 합계).
+- **기기 두 대(2026-12-25, 와이파이):** 마리오 카트 어드밴스 다카트리지 2인 그랑프리. 두 화면이 각자 1P · 2P 시점으로 같은 경주를 달렸고, 초당 58.7프레임으로 앞 판(1.6-os4)과 같았어요. 게임 안 화면 갱신이 초당 51장쯤인 것은 게임이 스스로 거르는 것으로, 두 판이 똑같아요.
 - **한계:** 대부분 맥 · 가상 머신 하네스와 가상 머신 안의 실제 RetroArch 시험이에요. 기기 와이파이 위의 긴 시험과 모든 게임의 통신 메뉴는 보지 않았어요.
 
 ## 코어 옵션
@@ -132,7 +133,7 @@ git checkout 7a12d6d4b9acb14c0ae62c9166b6a2f3d08007f6
 # (가) 개별 패치를 차례대로
 for p in $(grep -v '^#' "$CORE/patches/series"); do git apply "$CORE/patches/$p"; done
 # (나) 또는 한 덩어리(둘 다 하지 마세요)
-# git apply "$CORE/patches/all-in-one/mgba-dual-1.6-os4-vs-libretro-mgba-7a12d6d4.patch"
+# git apply "$CORE/patches/all-in-one/mgba-dual-1.6-os5-vs-libretro-mgba-7a12d6d4.patch"
 
 cmake -S . -B build -DLIBMGBA_ONLY=ON -DBUILD_LIBRETRO=ON -DLIBRETRO_DUAL=ON -DM_CORE_GB=OFF \
       -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS=-mcpu=cortex-a53
@@ -142,19 +143,19 @@ strip --strip-unneeded build/mgba_dual_libretro.so
 
 - `-mcpu=cortex-a53`은 RG35XX Pro(H700)용이에요. 다른 CPU에서는 빼거나 바꾸세요.
 - 패치는 `patch -p1`로도 얹혀요.
-- 컴파일러가 다르면 바이트까지 같은 .so는 안 나와요. 판 글자(`1.6-os4 (mGBA 7a12d6d4)`)로 확인하세요.
+- 컴파일러가 다르면 바이트까지 같은 .so는 안 나와요. 판 글자(`1.6-os5 (mGBA 7a12d6d4)`)로 확인하세요.
 
 ### 다시 만들 수 있는지
 
 - 원본 트리 해시 `8ccf4fd1929aafd9211b19d6dec771a33f43299a`가 GitHub의 값과 같아요. 나중에 말투를 고친 코드 주석 몇 줄을 빼면, 패치를 얹은 소스가 기록된 빌드 소스와 같아요. 패치 0001 ~ 0009를 얹으면 빌드에 쓴 개발 가지의 트리와 같고, 중간 단계 결과는 파일 지문이 같아요(1.3-os4 단계의 `libretro_dual.c` · `sio.c` · `lockstep.h`, 1.5 · 1.6 단계의 `libretro_dual.c` · `hb_ownsave.h`).
 - git apply 차례 · git apply 한 덩어리 · patch -p1 차례, 세 방식 모두 같은 트리가 나와요.
-- **못 한 것:** 이 폴더를 만들 때 코어를 **다시 컴파일하지 않았어요**. 그래서 바이트까지 같은 .so가 나오는지는 확인하지 못했고, 대신 단계별 소스 파일 지문과 .so 안의 판 글자(`1.6-os4 (mGBA 7a12d6d4)`)를 확인했어요.
+- 1.6-os5의 .so는 기록된 1.6-os4 빌드 소스에 패치 0020을 얹어 만들었어요. 앞 단계들을 바이트까지 같게 다시 만드는 것은 확인하지 못했어요.
 - 최종 소스 트리 통째의 사본이 남아 있지 않아서(개발 때 빌드용 가상 머신 안에만 있었어요), 바뀐 파일의 지문으로 대조했어요.
 - 순정 mGBA 최신판으로 옮기는 일은 하지 않았어요.
 
 ## 패치
 
-이 순서대로 얹어요. `patches/series`에 같은 순서가 적혀 있어요. 한 덩어리로 쓰려면 `patches/all-in-one/mgba-dual-1.6-os4-vs-libretro-mgba-7a12d6d4.patch` 하나만 쓰세요(개별 패치와 같이 쓰면 두 번 얹혀요).
+이 순서대로 얹어요. `patches/series`에 같은 순서가 적혀 있어요. 한 덩어리로 쓰려면 `patches/all-in-one/mgba-dual-1.6-os5-vs-libretro-mgba-7a12d6d4.patch` 하나만 쓰세요(개별 패치와 같이 쓰면 두 번 얹혀요).
 
 기준: libretro/mgba 커밋 `7a12d6d4b9acb14c0ae62c9166b6a2f3d08007f6`(2026-09-16, "Libretro: Disable debug logging noise"), 트리 해시 `8ccf4fd1929aafd9211b19d6dec771a33f43299a`.
 
@@ -189,14 +190,15 @@ strip --strip-unneeded build/mgba_dual_libretro.so
 | 17 | [`0017-dual-zero-current-samples-in-link-states.patch`](patches/0017-dual-zero-current-samples-in-link-states.patch) | 출력용 소리 샘플 수 0 | 1.4.1-os4, md5 `2af4a20c` |
 | 18 | [`0018-dual-pair-game-different-rom-for-2p.patch`](patches/0018-dual-pair-game-different-rom-for-2p.patch) | 짝 게임 | 1.5-os4, md5 `2119a22f` |
 | 19 | [`0019-dual-singlepak-2p-without-cartridge.patch`](patches/0019-dual-singlepak-2p-without-cartridge.patch) | 싱글팩 | 1.6-os4, md5 `df34be2b` |
+| 20 | [`0020-gba-audio-rescale-fifo-dma-source-offset.patch`](patches/0020-gba-audio-rescale-fifo-dma-source-offset.patch) | 소리 DMA를 16비트로 잡는 게임(패미컴 미니 · 클래식 NES 시리즈)의 소리, 원본에서 가져옴 | 1.6-os5, md5 `23fc5f43` |
 
 - 각 패치 머리말(`Subject` · `Origin` · 짧은 요약 · 설명)에 무엇을 왜 바꿨는지 있어요.
-- md5는 그 단계에서 만든 .so의 앞 8자리예요. `1.6-os4` 앞 판들의 값은 개발 기록에서 가져온 값이고, 최종판만 이 폴더의 대상 파일과 같아요.
+- md5는 그 단계에서 만든 .so의 앞 8자리예요. `1.6-os5` 앞 판들의 값은 개발 기록에서 가져온 값이고, 최종판만 이 폴더의 대상 파일과 같아요.
 - 개발 때의 패치 하나는 기기에 넣지 않은 판이라 뺐어요(2P 세이브가 없으면 1P 세이브를 복사하는 실험). 위 번호는 기기에 들어간 순서를 따라요.
 
 ## 원본에 보내기
 
-- 확인하지 않은 것: libretro/mgba `master`가 기준 커밋(`7a12d6d`) 뒤에 어떻게 움직였는지.
+- 2026-12-25에 확인: 기준 커밋(`7a12d6d`) 뒤의 고침 가운데 이 코어에 필요한 것은 소리 DMA 고침 `31223bd` 하나이고, 여기서는 패치 0020이에요.
 - **원본에 보낼 만한가요? 아니요.** 원본에 보낼 만한 독립 버그 고침이 아니에요. 핵심(0001 ~ 0005)은 tangobattle/mgba의 협력식 lockstep 코드이고, 나머지 고침은 그 코드와 새 앞단(`mgba_dual`) 위에서만 뜻이 있어요.
   각자 세이브 · 짝 게임 · 싱글팩은 KNULLI 도우미 스크립트에 기대는 기능이고, 상태 형식의 예약 칸(VRAM 경합 마스크 등)을 써서 순정 mGBA와 상태가 호환되지 않아요.
 - 굳이 제안한다면 tangobattle/mgba 쪽에 링크 박자(SD 선 · 시작 비트 0) 고침(패치 0010 · 0016) 정도예요.

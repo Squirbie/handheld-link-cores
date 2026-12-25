@@ -1,0 +1,846 @@
+Subject: gpSP: RFU: survive Wi-Fi netplay latency and wait less (v3)
+Series-Step: 2/3 (gpsp rfu, base 6d362f6)
+Origin: hanbang (this project); 0002 (v2) and 0003 (v3) of the 5819380 series, merged into one patch
+요약: 와이파이 지연 · 몰아 오기에 끊기지 않게(시간 제한 1.2초 · 패킷 줄 128칸 · 밀린 손님 기다리기) 하고, 기다리는 동안의 받기 호출과 기다림을 줄임.
+
+The v2 and v3 steps are unchanged in behaviour. They are one patch here because upstream rewrote the same lines between
+5819380 and 6d362f6 (1694cae "harden packet bounds, handle disconnects, pace queues", e6ea218 "keep the packet queues as
+rings", b5f667c and 3b36df8), so the two steps no longer apply one after the other.
+- a peer is lost after 1.2 s without news (RFU_NET_TIMEOUT_CYCLES); the leader's wait for an answer keeps the game's value,
+  capped at 1/360 s (RFU_RESP_CAP_CYCLES).
+- the receive queues hold 128 packets (RFU_QUEUE_LEN) in place of upstream's shorter rings, and empty packets are not queued.
+- a client game gets one packet per frame (RFU_CLIENT_PER_FRAME), two while it is two or more behind (RFU_CLIENT_CATCHUP_Q).
+- the leader waits up to 1.2 s for a client that is behind (RFU_PIPE_MAX, RFU_PEER_Q_MAX); clients report their queue
+  length in the unused fourth word of the ACK.
+- while waiting, netpacket_poll_receive() is called once per 1/8 frame (RFU_POLL_CYCLES).
+- a DISCONNECT takes effect after the game has read the packets that came before it.
+Wire format and version string are unchanged, so older builds of this core and the stock core still connect.
+
+---
+diff --git a/rfu.c b/rfu.c
+index b7bf329..7353bdf 100644
+--- a/rfu.c
++++ b/rfu.c
+@@ -19,32 +19,6 @@
+ 
+ #include "common.h"
+ 
+-// Per-peer packet queue depth, sized for TCP bursts without dropping frames.
+-// The queues are rings (a power of two): packets are written once, where
+-// they arrive, and read in place.
+-#define RFU_PKT_QUEUE_SIZE 32
+-#define RFU_PKT_QUEUE_MASK (RFU_PKT_QUEUE_SIZE - 1)
+-
+-// If a client's queue stays at or above RFU_PKT_STALE_MIN across
+-// RFU_PKT_STALE_READS reads, drop empty (all-zero payload) frames to drain
+-// standing latency without skipping numbered command packets.
+-#define RFU_PKT_STALE_READS 15
+-#define RFU_PKT_STALE_MIN    2
+-
+-// Pace host packets to one per frame on clients (matching real hardware so
+-// clients do not drop button input under bursts), allowing a second read per
+-// frame when the backlog exceeds RFU_CLIENT_BACKLOG.
+-#define RFU_CLIENT_BACKLOG   4
+-
+-// Let up to RFU_HOST_SLACK late answers queue before waiting (up to
+-// RFU_HOST_WAIT_FRAMES) for a steadily responding client.
+-#define RFU_HOST_SLACK       4
+-#define RFU_HOST_STEADY_MIN  14
+-#define RFU_HOST_WAIT_FRAMES 10
+-
+-// Poll the network every ~0.24ms during wait events rather than every event.
+-#define RFU_POLL_CYCLES    4096
+-
+ // Debug print logic:
+ #ifdef RFU_DEBUG
+   #define RFU_DEBUG_LOG(...) printf(__VA_ARGS__)
+@@ -59,15 +33,72 @@
+ #define RFU_DEF_TIMEOUT              32   // Expressed as frames (~533ms)
+ #define RFU_DEF_RTXMAX                4   // Up to 4 transmissions per send
+ 
++// ---- 한방 v2: 와이파이 넷플레이용 조정 (10/11) ----
++// 게임은 무선 어댑터가 몇 ms 안에 답하는 것을 기준으로 짜여 있다. 넷플레이는 왕복에
++// 수십~수백 ms 가 걸리고 가끔 0.5초씩 멈추기도 한다. 그래서:
++// 1) 끊김 판단: 아무 소식 없이 1.2초가 지나야 '시간 초과'로 본다(v1 과 같음).
++#define RFU_NET_TIMEOUT_CYCLES (16777216 * 6 / 5)  // 1.2초
++// 2) 리더가 방금 보낸 것의 답을 기다리는 시간: 게임이 정한 값 그대로(약 11ms, 순정과 같음).
++//    v1 은 1.2초까지 기다려서 리더 게임이 와이파이 왕복만큼 매번 멈췄다(느려진 원인).
++//    v2 는 늦게 온 답을 버리지 않고 줄에 남겨 다음 차례에 읽히므로 오래 기다릴 까닭이 없다.
++//    10/11 시험(파이어레드 교환, 리더÷손님 속도): 11ms 1.00 · 2프레임 0.96~0.98 · 3프레임 0.77.
++//    0 이면 게임 값만 쓰고, 값을 주면 그보다 짧게는 안 기다린다(사이클 단위, 1프레임=279620).
++#ifndef RFU_RESP_WAIT_CYCLES
++#define RFU_RESP_WAIT_CYCLES 0
++#endif
++// 3) 받은 패킷 줄: 순정 4칸은 와이파이가 잠깐 막혔다 풀리며 한꺼번에 오면 넘쳐서 패킷을
++//    버렸다(10/6 통신 에러의 원인). 패킷마다 게임 장면 하나가 실려 있어 하나도 버리면 안 된다.
++#define RFU_QUEUE_LEN               128   // 약 2초 분량
++// 4) 손님 게임에는 리더 패킷을 한 프레임에 1개씩만 넘긴다. 실제 어댑터도 리더 프레임마다
++//    1개씩 받는다. 한꺼번에 십여 개를 넘기면 게임 안의 받기 줄이 넘쳐 통신 에러가 난다.
++#define RFU_CLIENT_PER_FRAME          1
++// 5) 리더가 보낸 패킷 중 손님 어댑터의 '받았음'(ACK)이 아직 안 온 것이 이보다 많으면
++//    (= 와이파이가 지금 크게 늦음) '응답 없음'으로 넘기지 않고 답을 기다린다(최대 1.2초).
++//    이렇게 해야 밀린 패킷이 끝없이 쌓이지 않는다(쌓인 만큼 조작이 늦게 먹음).
++#define RFU_PIPE_MAX                 12   // 약 200ms 분량
++// 6) (10/12 검수) 손님 게임은 리더 패킷을 한 프레임에 1개씩만 읽는다. 기기마다 화면 속도가 조금
++//    다르면(예: 59.7장과 60장) 리더가 손님보다 빨라서 손님 줄이 끝없이 늘어난다. 맥 하네스에서
++//    손님을 1% 느리게 하고 교환방에 3분 머무니 줄이 65개(1초 넘게 늦음)까지 늘었고, 나갈 때
++//    통신 에러 화면이 났다. 그래서 v2 손님은 '받았음'(ACK)의 빈 넷째 칸에 자기 줄 길이를 실어
++//    보내고, 리더는 줄이 이보다 긴 손님의 다음 패킷이 아직 안 왔으면 그 패킷을 기다린다(최대 1.2초).
++//    다른 손님 패킷이 와 있어도 기다린다(세 대일 때 느린 손님 하나만 밀리지 않게).
++//    순정·v1 은 넷째 칸을 0 으로 보내고 읽지도 않으므로 섞여도 그대로 붙는다.
++//    10/12 시험(리더÷손님 속도, 20~300ms+0.5초 멈춤): 기준 6 은 0.57, 10 은 0.64(고치기 전 0.65~0.72).
++//    깨끗한 와이파이·20~60ms 에서는 손님 줄이 10 을 안 넘어서 1.00 그대로.
++//    손님이 1% 느리거나 10초마다 0.3초 멈출 때 손님 줄은 14~20 에서 멈춘다(고치기 전: 계속 늘어 128 에서 버림).
++#ifndef RFU_PEER_Q_MAX
++#define RFU_PEER_Q_MAX               10   // 약 170ms 분량
++#endif
++#define RFU_QINFO_TAG        0x51000000   // 넷째 칸 표시('Q'). 0 이면 줄 길이 정보 없음
++// ---- 한방 v3 (10/25): 기다림 줄이기 ----
++// 7) 기다리는 동안 레트로아크 받기(poll)를 CPU 이벤트마다(프레임당 수백 번) 부르지 않고
++//    이 사이클마다 한 번(+기다림 시작 때 한 번)만 부른다. 한 프레임의 에뮬은 실제로 몇 ms 안에
++//    끝나서, 그 안에 새 패킷이 올 일은 거의 없다. 수백 번 부르면 기기 CPU 만 쓴다.
++#ifndef RFU_POLL_CYCLES
++#define RFU_POLL_CYCLES   (16777216 / 60 / 8)   // 1/8 프레임
++#endif
++// 8) 리더가 손님 답이 줄에 없을 때 '응답 없음'으로 넘기기 전 기다리는 에뮬 시간의 상한.
++//    0 이면 게임 값 그대로(v2). 실제 시간으로는 이 기다림 동안 답이 올 수 없으므로(에뮬이 실제보다
++//    수십 배 빨리 돎) 기다린 만큼 게임만 멈춘다.
++#ifndef RFU_RESP_CAP_CYCLES
++#define RFU_RESP_CAP_CYCLES (16777216 / 60 / 6)   // 약 2.8ms (게임 값이 더 짧으면 게임 값)
++#endif
++// 9) 손님 줄이 이만큼 밀려 있으면 한 프레임에 2개까지 넘겨 따라잡는다(0 이면 늘 1개, v2).
++//    v2 는 한 번 밀린 줄이 안 빠져서(들어오는 만큼만 나감) 손님이 늘 몇 프레임 늦었다.
++//    10/25 VM 시험: 깨끗한 연결에서 두 쪽 줄 합 4.5 → 1.2 프레임, 흔들림에서 리더가 붙잡힌 시간 절반.
++#ifndef RFU_CLIENT_CATCHUP_Q
++#define RFU_CLIENT_CATCHUP_Q 2
++#endif
++
+ 
+ // Unpacks big endian integers used for signaling
+ static inline u32 upack32(const u8 *ptr) {
+-  return ptr[3] | (ptr[2] << 8) | (ptr[1] << 16) | ((u32)ptr[0] << 24);
++  return ptr[3] | (ptr[2] << 8) | (ptr[1] << 16) | (ptr[0] << 24);
+ }
+ 
+ // Unpacks payload data, which is little-endian
+ static inline u32 leupack32(const u8 *ptr) {
+-  return ptr[0] | (ptr[1] << 8) | (ptr[2] << 16) | ((u32)ptr[3] << 24);
++  return ptr[0] | (ptr[1] << 8) | (ptr[2] << 16) | (ptr[3] << 24);
+ }
+ 
+ // The following commands, names and bit fields are not a 100% known.
+@@ -146,8 +177,6 @@ static u32 rfu_comstate, rfu_cnt, rfu_state;
+ static u32 rfu_buf[255];
+ static u8 rfu_cmd, rfu_plen;
+ static u32 rfu_timeout_cycles, rfu_resp_timeout;
+-static u32 rfu_late_cycles;   // How long the host may still wait for a client
+-static u32 rfu_poll_cycles;
+ static u8 rfu_timeout, rfu_rtx_max;
+ 
+ static struct {
+@@ -163,17 +192,16 @@ static struct {
+     u16 client_id;   // libretro client ID
+     u16 devid;       // Host-assigned device ID
+     u16 clttl;       // Client TTL (to check for disconnects)
+-    u8 qmin;         // Shortest queue during the last reads...
+-    u8 qreads;       // ...(how many)
+-    u8 qowed;        // Empty packets that may still be skipped
+-    u16 recent;      // A bit per read (newest lowest): an answer was there
+-    u8 slack;        // Late answers let queue up (RFU_HOST_SLACK)
+-    u8 qhead;        // Ring position of the oldest packet
+-    u8 qcount;       // Packets queued
++    u16 qhead;       // 줄의 맨 앞 (돌림 줄)
++    u16 qcount;      // 줄에 있는 패킷 수
++    u32 sent;        // 이 손님에게 보낸 패킷 수
++    u32 acked;       // 그중 손님 어댑터가 받았다고 알려 온 수
++    u32 disc_pending;// 손님이 끊었지만 줄에 남은 패킷을 다 읽은 뒤 자리를 비움
++    u32 peer_q;      // 손님이 마지막 ACK 에 실어 보낸 손님 쪽 줄 길이 (v2 손님만)
+     struct {
+       u32 datalen;   // Byte count of data waiting to be polled.
+       u8  data[16];  // Data received from client.
+-    } pkts[RFU_PKT_QUEUE_SIZE];
++    } pkts[RFU_QUEUE_LEN];
+   } clients[4];      // Connected clients IDs (zero means empty slot).
+ } rfu_host;
+ 
+@@ -181,30 +209,28 @@ static struct {
+   u16 devid;         // Device ID assigned to the client (by the host?)
+   u16 clnum;         // Client number (0 to 3)
+   u16 host_id;       // Client ID for the host device.
+-  u8 frame_reads;    // Host packets the game read this frame.
+-  u8 qhead;          // Ring position of the oldest packet
+-  u8 qcount;         // Packets queued
++  u16 qhead;         // 줄의 맨 앞 (돌림 줄)
++  u16 qcount;        // 줄에 있는 패킷 수
++  u16 disc_pending;  // 리더가 끊었지만 줄에 남은 패킷을 다 넘긴 뒤 끊음
+   // Store host received packets
+   struct {
+     u16 hblen;       // Bytes received from the host.
+     u8 hdata[128];   // Data received from the host (accumulated).
+-  } pkts[RFU_PKT_QUEUE_SIZE];
++  } pkts[RFU_QUEUE_LEN];
+ } rfu_client;
+ 
+-// The n-th queued packet (0 is the oldest)
+-#define rfu_host_pkt(c, n) \
+-  (rfu_host.clients[c].pkts[(rfu_host.clients[c].qhead + (n)) & RFU_PKT_QUEUE_MASK])
+-#define rfu_client_pkt(n) \
+-  (rfu_client.pkts[(rfu_client.qhead + (n)) & RFU_PKT_QUEUE_MASK])
+-
+-// Byte count of the oldest queued packet (0 with none)
+-static inline u32 rfu_host_front_len(u32 c) {
+-  return rfu_host.clients[c].qcount ? rfu_host_pkt(c, 0).datalen : 0;
+-}
++// 이번 프레임에 손님 게임에 넘긴 리더 패킷 수
++static u32 rfu_client_events;
++static u32 rfu_poll_acc;     // v3: 지난 받기 뒤 흐른 사이클
+ 
+-static inline u32 rfu_client_front_len(void) {
+-  return rfu_client.qcount ? rfu_client_pkt(0).hblen : 0;
+-}
++#ifdef HB_STATS
++struct hb_rfu_stats_t { u32 waits, wait_cycles, ev_data, ev_noresp, ev_timeout, ev_disc, hold_cycles,
++                        recv_cmds, send_cmds, hq, cq, peerq, state, unacked; };
++struct hb_rfu_stats_t hb_rfu_stats;
++#define HBS(x) do { x; } while (0)
++#else
++#define HBS(x) do { } while (0)
++#endif
+ 
+ typedef struct {
+   u8 valid;
+@@ -233,16 +259,20 @@ static t_client_broadcast rfu_peer_bcst[MAX_RFU_PEERS];
+ void netpacket_send(uint16_t client_id, const void *buf, size_t len);
+ void netpacket_poll_receive();
+ 
+-static void rfu_net_send_cmd(int client_id, u32 ptype, u32 h) {
++static void rfu_net_send_cmd_x(int client_id, u32 ptype, u32 h, u32 extra) {
+   u32 pkt[4] = {
+     netorder32(NET_RFU_HEADER),  // RFU1 header
+     netorder32(ptype),           // Message type
+     netorder32(h),               // Header word
+-    0
++    netorder32(extra)            // 순정은 늘 0. v2 손님 ACK 만 여기에 줄 길이를 실음
+   };
+   netpacket_send(client_id, pkt, 16);
+ }
+ 
++static void rfu_net_send_cmd(int client_id, u32 ptype, u32 h) {
++  rfu_net_send_cmd_x(client_id, ptype, h, 0);
++}
++
+ static void rfu_net_send_bcast(u32 ptype, u32 h, const u32 *pload) {
+   u32 i;
+   u32 pkt[9] = {
+@@ -288,7 +318,6 @@ void rfu_reset() {
+   rfu_comstate = RFU_COMSTATE_RESET;
+   rfu_timeout_cycles = 0;
+   rfu_resp_timeout = 0;
+-  rfu_late_cycles = 0;
+   rfu_timeout = RFU_DEF_TIMEOUT;
+   rfu_rtx_max = RFU_DEF_RTXMAX;
+   memset(&rfu_host, 0, sizeof(rfu_host));
+@@ -314,46 +343,6 @@ static u16 new_devid() {
+   }
+ }
+ 
+-// Client slot `c` is about to be read: skips stale empty packets in its
+-// queue (see RFU_PKT_STALE_READS).
+-static void rfu_host_skip_stale(u32 c) {
+-  u32 n = rfu_host.clients[c].qcount, j;
+-
+-  if (!rfu_host.clients[c].qreads || n < rfu_host.clients[c].qmin)
+-    rfu_host.clients[c].qmin = n;
+-  if (++rfu_host.clients[c].qreads >= RFU_PKT_STALE_READS) {
+-    rfu_host.clients[c].qreads = 0;
+-    rfu_host.clients[c].qowed = 0;
+-    if (rfu_host.clients[c].qmin >= RFU_PKT_STALE_MIN)
+-      rfu_host.clients[c].qowed = rfu_host.clients[c].qmin - 1;
+-  }
+-
+-  j = 0;
+-  while (rfu_host.clients[c].qowed && j + 1 < n) {
+-    const u32 len = MIN(16, rfu_host_pkt(c, j).datalen);
+-    bool empty = len > 2;
+-    u32 k;
+-    for (k = 2; k < len && empty; k++)
+-      if (rfu_host_pkt(c, j).data[k])
+-        empty = false;
+-    if (!empty) {
+-      j++;
+-      continue;
+-    }
+-    RFU_DEBUG_LOG("Host skips a stale empty packet (client slot %d)\n", c);
+-    if (rfu_host.clients[c].slack)
+-      rfu_host.clients[c].slack--;
+-    // The packets before it move up one place (usually none: the oldest
+-    // packet is the stale one) and the ring starts one later.
+-    for (k = j; k; k--)
+-      rfu_host_pkt(c, k) = rfu_host_pkt(c, k - 1);
+-    rfu_host.clients[c].qhead = (rfu_host.clients[c].qhead + 1) & RFU_PKT_QUEUE_MASK;
+-    rfu_host.clients[c].qcount--;
+-    rfu_host.clients[c].qowed--;
+-    n--;
+-  }
+-}
+-
+ // We have received a command in full (with a potential payload), process it
+ // and return the return command code (plus some payload too?).
+ static s32 rfu_process_command() {
+@@ -467,9 +456,17 @@ static s32 rfu_process_command() {
+     // clients, it will return to idle state (I think!).
+     if (rfu_state == RFU_STATE_HOST) {
+       for (i = 0; i < 4; i++)
+-        if (rfu_host.clients[i].devid)
++        if (rfu_host.clients[i].devid && !rfu_host.clients[i].disc_pending)
+           return 0;     // We stay in the host mode.
+ 
++      // v2: 남은 자리가 모두 '끊고 나갔지만 줄이 남은' 자리뿐이면, 게임이 이제 그만 받겠다고
++      // 했으니 비우고 순정처럼 쉬는 상태로 감(유니온룸처럼 리더↔손님을 바꾸는 흐름에서
++      // 리더 상태에 남아 다음 접속이 거절되지 않게)
++      for (i = 0; i < 4; i++)
++        if (rfu_host.clients[i].devid) {
++          RFU_DEBUG_LOG("HOST_STOP clears pending slot %d (q=%d)\n", i, rfu_host.clients[i].qcount);
++          memset(&rfu_host.clients[i], 0, sizeof(rfu_host.clients[i]));
++        }
+       rfu_state = RFU_STATE_IDLE;
+     }
+ 
+@@ -499,7 +496,6 @@ static s32 rfu_process_command() {
+ 
+           // Send a request to the host to connect
+           rfu_net_send_cmd(i, NET_RFU_CONNECT_REQ, reqid);
+-          rfu_client.host_id = i;
+           rfu_state = RFU_STATE_CONNECTING;
+           RFU_DEBUG_LOG("Requesting connection to client %d (%x)\n", i, reqid);
+           return 0;
+@@ -539,21 +535,19 @@ static s32 rfu_process_command() {
+ 
+   case RFU_CMD_SEND_DATAW:
+   case RFU_CMD_SEND_DATA:
++    HBS(hb_rfu_stats.send_cmds++);
+     if (!rfu_plen)
+       return 0;
+ 
+     if (rfu_state == RFU_STATE_HOST) {
+       // Read data to be sent into the TX buffer
+       rfu_tx_buf.blen = rfu_buf[0] & 0x7F;
+-      // (The command length comes from the game: never past the buffer)
+-      memcpy(rfu_tx_buf.buf, &rfu_buf[1],
+-             MIN(rfu_plen - 1, sizeof(rfu_tx_buf.buf) / sizeof(u32)) * sizeof(u32));
++      memcpy(rfu_tx_buf.buf, &rfu_buf[1], (rfu_plen - 1)*sizeof(u32));
+     }
+     else if (rfu_state == RFU_STATE_CLIENT) {
+       // Same as above, but the header encoding is funny
+       rfu_tx_buf.blen = (rfu_buf[0] >> (8 + rfu_client.clnum * 5)) & 0x1F;
+-      memcpy(rfu_tx_buf.buf, &rfu_buf[1],
+-             MIN(rfu_plen - 1, sizeof(rfu_tx_buf.buf) / sizeof(u32)) * sizeof(u32));
++      memcpy(rfu_tx_buf.buf, &rfu_buf[1], (rfu_plen - 1)*sizeof(u32));
+     }
+ 
+     /* fallthrough */
+@@ -564,9 +558,11 @@ static s32 rfu_process_command() {
+                     rfu_tx_buf.blen, rfu_plen - 1);
+       if (rfu_tx_buf.blen <= 90) {
+         for (i = 0; i < 4; i++)
+-          if (rfu_host.clients[i].devid)
++          if (rfu_host.clients[i].devid && !rfu_host.clients[i].disc_pending) {
+             rfu_net_send_data(rfu_host.clients[i].client_id,
+               NET_RFU_HOST_SEND, rfu_tx_buf.blen, rfu_tx_buf.buf, rfu_tx_buf.blen);
++            rfu_host.clients[i].sent++;
++          }
+       }
+     }
+     else if (rfu_state == RFU_STATE_CLIENT) {
+@@ -585,55 +581,55 @@ static s32 rfu_process_command() {
+     break;
+ 
+   case RFU_CMD_RECV_DATA:
++    HBS(hb_rfu_stats.recv_cmds++);
+     if (rfu_state == RFU_STATE_HOST) {
+-      // Receive data from clients: their packets go back to back, as
+-      // little-endian words, straight from the queues into rfu_buf.
+-      u32 cnt = 1, bufbytes = 0;
+-      rfu_buf[0] = 0;   // Header contains byte counts as a bitfield.
++      // Receive data from clients
++      u32 cnt = 0, bufbytes = 0;
++      u8 tmpbuf[16*4] = {0};
++      rfu_buf[cnt++] = 0;   // Header contains byte counts as a bitfield.
+       for (i = 0; i < 4; i++) {
+-        u32 dlen;
+-        if (rfu_host.clients[i].devid)
+-          rfu_host_skip_stale(i);
+-        dlen = MIN(16, rfu_host_front_len(i));
+-        if (rfu_host.clients[i].devid)
+-          rfu_host.clients[i].recent = (rfu_host.clients[i].recent << 1) | (dlen != 0);
++        u32 head = rfu_host.clients[i].qhead;
++        u32 dlen = rfu_host.clients[i].qcount ?
++                   MIN(16, rfu_host.clients[i].pkts[head].datalen) : 0;
+         if (rfu_host.clients[i].devid && dlen != 0) {
+-          const u8 *pdata = rfu_host_pkt(i, 0).data;
+           RFU_DEBUG_LOG("Host reads data from client buffer (%d bytes)\n", dlen);
+-          for (j = 0; j < dlen; j++, bufbytes++) {
+-            u32 *word = &rfu_buf[1 + bufbytes / 4];
+-            if (!(bufbytes & 3))
+-              *word = 0;
+-            *word |= (u32)pdata[j] << (8 * (bufbytes & 3));
+-          }
++          // Accumulate into temp buffer
++          memcpy(&tmpbuf[bufbytes], &rfu_host.clients[i].pkts[head].data[0], dlen);
++          bufbytes += dlen;
+           // Update byte count header for this client
+           rfu_buf[0] |= dlen << (8 + i * 5);
+           // Discard front packet
+-          rfu_host.clients[i].qhead = (rfu_host.clients[i].qhead + 1) & RFU_PKT_QUEUE_MASK;
++          rfu_host.clients[i].qhead = (head + 1) % RFU_QUEUE_LEN;
+           rfu_host.clients[i].qcount--;
++          // 끊고 나간 손님: 남은 패킷을 다 읽었으면 이제 자리를 비움
++          if (!rfu_host.clients[i].qcount && rfu_host.clients[i].disc_pending)
++            memset(&rfu_host.clients[i], 0, sizeof(rfu_host.clients[i]));
+         }
+       }
+-      return cnt + (bufbytes + 3) / 4;
++      // Copy data into words into the RFU buffer.
++      for (i = 0; i < (bufbytes + 3) / 4; i++)
++        rfu_buf[cnt++] = leupack32(&tmpbuf[i*4]);
++      return cnt;
+     }
+     else if (rfu_state == RFU_STATE_CLIENT) {
+       u32 cnt = 0;
+-      u32 dlen = rfu_client_front_len();
+-      if (dlen)
+-        rfu_client.frame_reads++;
++      u32 head = rfu_client.qhead;
++      u32 dlen = rfu_client.qcount ? rfu_client.pkts[head].hblen : 0;
+       RFU_DEBUG_LOG("Client reads data from host buffer (%d bytes)\n", dlen);
+       rfu_buf[cnt++] = dlen;   // Header contains byte count.
+       for (j = 0; j < (dlen + 3) / 4; j++)
+-        rfu_buf[cnt++] = leupack32(&rfu_client_pkt(0).hdata[j*4]);
+-
+-      // (Bytes past the packet are zero, not whatever the slot held before)
+-      if (dlen & 3)
+-        rfu_buf[cnt - 1] &= 0xFFFFFFFFu >> (8 * (4 - (dlen & 3)));
++        rfu_buf[cnt++] = leupack32(&rfu_client.pkts[head].hdata[j*4]);
+ 
+       // Move to the next packet
+-      if (dlen) {
+-        rfu_client.qhead = (rfu_client.qhead + 1) & RFU_PKT_QUEUE_MASK;
++      if (rfu_client.qcount) {
++        rfu_client.qhead = (head + 1) % RFU_QUEUE_LEN;
+         rfu_client.qcount--;
+       }
++      // 리더가 끊었으면, 끊기 전에 온 패킷을 다 넘긴 지금 끊음
++      if (!rfu_client.qcount && rfu_client.disc_pending) {
++        memset(&rfu_client, 0, sizeof(rfu_client));
++        rfu_state = RFU_STATE_IDLE;
++      }
+       return cnt;
+     }
+     break;
+@@ -668,49 +664,50 @@ static s32 rfu_process_command() {
+   return 0;
+ }
+ 
+-// A client that answers steadily and has not answered this time yet.
+-static bool rfu_host_client_late(u32 c) {
+-  u32 bits = rfu_host.clients[c].recent, n = 0;
+-  if (!rfu_host.clients[c].devid || rfu_host_front_len(c))
+-    return false;
+-  for (; bits; bits &= bits - 1)
+-    n++;
+-  return n >= RFU_HOST_STEADY_MIN;
+-}
+-
+-// True while the host waits for the late answer of a steady client.
+-static bool rfu_host_late() {
+-  u32 i;
+-  if (!rfu_late_cycles)
+-    return false;
+-  for (i = 0; i < 4; i++)
+-    if (rfu_host_client_late(i) && rfu_host.clients[i].slack >= RFU_HOST_SLACK)
+-      return true;
+-  return false;
+-}
+-
+ // Returns true if a Wait event can finish due to new data being available.
+ static bool rfu_data_avail() {
+   if (rfu_state == RFU_STATE_CLIENT) {
+-    if (!rfu_client_front_len())
+-      return false;
+-    if (!rfu_client.frame_reads)
++    // 손님: 이번 프레임 몫(1개)을 아직 안 넘겼을 때만
++    if (rfu_client.qcount && (rfu_client_events < RFU_CLIENT_PER_FRAME ||
++        (RFU_CLIENT_CATCHUP_Q && rfu_client.qcount >= RFU_CLIENT_CATCHUP_Q &&
++         rfu_client_events < RFU_CLIENT_PER_FRAME + 1)))
+       return true;
+-    return rfu_client.frame_reads < 2 && rfu_client.qcount > RFU_CLIENT_BACKLOG;
+   }
+   else if (rfu_state == RFU_STATE_HOST) {
+-    // Returns true if any data from any client is available (and no steady
+-    // client is still to answer, while the host may wait for it).
++    // Returns true if any data from any client is available.
+     u32 i;
+-    bool any = false;
+     for (i = 0; i < 4; i++)
+-      if (rfu_host.clients[i].devid && rfu_host_front_len(i))
+-        any = true;
+-    return any && !rfu_host_late();
++      if (rfu_host.clients[i].devid && rfu_host.clients[i].qcount)
++        return true;
+   }
+   return false;
+ }
+ 
++// 리더: 어떤 손님에게 '받았음'이 안 온 패킷이 RFU_PIPE_MAX 개보다 많으면 참.
++// 한 번도 '받았음'이 안 온 자리는 빼고 봄 (손님 게임이 접속을 포기한 뒤 늦게 잡힌 자리:
++// 답이 영영 안 오니 기다려 봐야 4초 동안 느려지기만 함).
++static bool rfu_net_backlogged() {
++  u32 i;
++  for (i = 0; i < 4; i++)
++    if (rfu_host.clients[i].devid && !rfu_host.clients[i].disc_pending &&
++        rfu_host.clients[i].acked &&
++        rfu_host.clients[i].sent - rfu_host.clients[i].acked > RFU_PIPE_MAX)
++      return true;
++  return false;
++}
++
++// 리더: 줄이 RFU_PEER_Q_MAX 개보다 길다고 알려 온 손님(= 리더보다 느린 손님)의 패킷이
++// 지금 리더 줄에 없으면 참. 이때 리더는 그 손님 패킷이 올 때까지 기다림(최대 1.2초).
++static bool rfu_net_wait_peer() {
++  u32 i;
++  for (i = 0; i < 4; i++)
++    if (rfu_host.clients[i].devid && !rfu_host.clients[i].disc_pending &&
++        rfu_host.clients[i].acked && !rfu_host.clients[i].qcount &&
++        rfu_host.clients[i].peer_q > RFU_PEER_Q_MAX)
++      return true;
++  return false;
++}
++
+ // Called whenever the game flips the SIOCNT:Start bit to transmit a value.
+ // We simulate the reception and response of said value (over the SPI bus).
+ u32 rfu_transfer(u32 sent_value) {
+@@ -782,12 +779,12 @@ u32 rfu_transfer(u32 sent_value) {
+     // and reverse the clock roles (the RFU becomes master).
+     if (rfu_cmd == RFU_CMD_WAIT || rfu_cmd == RFU_CMD_RTX_WAIT || rfu_cmd == RFU_CMD_SEND_DATAW) {
+       rfu_comstate = RFU_COMSTATE_WAITEVENT;
+-      rfu_poll_cycles = RFU_POLL_CYCLES;   // Have a look right away
+-      rfu_timeout_cycles = rfu_timeout * (16777216 / 60);  // Frames to cycles
+-      rfu_resp_timeout = rfu_rtx_max * (16777216 / 60 / 6);  // RFU "frame" to cycles
+-      rfu_late_cycles = RFU_HOST_WAIT_FRAMES * (16777216 / 60);
+-      if (rfu_late_cycles >= rfu_timeout_cycles)
+-        rfu_late_cycles = rfu_timeout_cycles ? rfu_timeout_cycles - 1 : 0;
++      HBS(hb_rfu_stats.waits++);
++      rfu_timeout_cycles = MAX(rfu_timeout * (16777216 / 60), RFU_NET_TIMEOUT_CYCLES);
++      rfu_resp_timeout = MAX(rfu_rtx_max * (16777216 / 60 / 6), RFU_RESP_WAIT_CYCLES);
++      if (RFU_RESP_CAP_CYCLES)
++        rfu_resp_timeout = MIN(rfu_resp_timeout, RFU_RESP_CAP_CYCLES);
++      rfu_poll_acc = RFU_POLL_CYCLES;   // 기다림 시작: 바로 한 번 받음
+     } else {
+       rfu_comstate = rfu_plen ? RFU_COMSTATE_RESPDAT : RFU_COMSTATE_WAITCMD;
+     }
+@@ -823,7 +820,10 @@ u32 rfu_transfer(u32 sent_value) {
+ 
+ // Gets called every frame for basic device updates.
+ void rfu_frame_update() {
+-  rfu_client.frame_reads = 0;
++  HBS(hb_rfu_stats.hq = rfu_host.clients[0].qcount; hb_rfu_stats.cq = rfu_client.qcount;
++      hb_rfu_stats.peerq = rfu_host.clients[0].peer_q; hb_rfu_stats.state = rfu_state;
++      hb_rfu_stats.unacked = rfu_host.clients[0].sent - rfu_host.clients[0].acked);
++  rfu_client_events = 0;   // 손님: 새 프레임이니 다시 1개 넘길 수 있음
+   // If device is in reset state, do nothing really.
+   if (rfu_comstate != RFU_COMSTATE_RESET) {
+     u32 i;
+@@ -858,32 +858,6 @@ void rfu_frame_update() {
+   }
+ }
+ 
+-// Handle peer disconnect, or full session stop when client_id < 0.
+-void rfu_net_disconnect(int client_id) {
+-  u32 i;
+-  if (client_id < 0)
+-    memset(rfu_peer_bcst, 0, sizeof(rfu_peer_bcst));
+-  else if (client_id < MAX_RFU_PEERS)
+-    rfu_peer_bcst[client_id].valid = 0;
+-
+-  if (rfu_state == RFU_STATE_CLIENT || rfu_state == RFU_STATE_CONNECTING) {
+-    if (client_id < 0 || client_id == rfu_client.host_id) {
+-      RFU_DEBUG_LOG("Host is gone, disconnecting\n");
+-      memset(&rfu_client, 0, sizeof(rfu_client));
+-      rfu_state = RFU_STATE_IDLE;
+-    }
+-  }
+-  else if (rfu_state == RFU_STATE_HOST) {
+-    for (i = 0; i < 4; i++) {
+-      if (rfu_host.clients[i].devid &&
+-          (client_id < 0 || rfu_host.clients[i].client_id == client_id)) {
+-        RFU_DEBUG_LOG("Client slot %d is gone, disconnecting\n", i);
+-        memset(&rfu_host.clients[i], 0, sizeof(rfu_host.clients[i]));
+-      }
+-    }
+-  }
+-}
+-
+ void rfu_net_receive(const void* buf, size_t len, uint16_t client_id) {
+   // RFU1 header, just some minor sanity check really.
+   if (len >= 12 && upack32((const u8*)buf) == NET_RFU_HEADER) {
+@@ -897,7 +871,7 @@ void rfu_net_receive(const void* buf, size_t len, uint16_t client_id) {
+     case NET_RFU_BROADCAST:
+       // Fill the broadcast slot for the peer
+       RFU_DEBUG_LOG("Got broadcast (client: #%d devID: %02x)\n", client_id, hdata);
+-      if (client_id < MAX_RFU_PEERS && len >= 12 + 6 * 4) {
++      if (client_id < MAX_RFU_PEERS) {
+         rfu_peer_bcst[client_id].device_id = hdata;
+         rfu_peer_bcst[client_id].valid = 1;
+         rfu_peer_bcst[client_id].ttl = 0xff;
+@@ -913,6 +887,11 @@ void rfu_net_receive(const void* buf, size_t len, uint16_t client_id) {
+         for (i = 0; i < 4; i++)
+           if (rfu_host.clients[i].devid &&
+               rfu_host.clients[i].client_id == client_id) {
++            if (rfu_host.clients[i].disc_pending) {
++              // 끊고 나간 뒤 남은 패킷을 기다리던 자리: 새로 접속하니 비움
++              memset(&rfu_host.clients[i], 0, sizeof(rfu_host.clients[i]));
++              continue;
++            }
+ 
+             RFU_DEBUG_LOG("Connection request ignored: already connected!\n");
+             return;
+@@ -961,40 +940,60 @@ void rfu_net_receive(const void* buf, size_t len, uint16_t client_id) {
+       break;
+ 
+     case NET_RFU_DISCONNECT:
++      // 끊음 알림은 그 전에 보낸 패킷들 뒤에 온다(TCP 순서). 줄에 남은 것이 있으면
++      // 게임이 그것을 다 읽은 뒤에 끊는다. 바로 지우면 게임이 마지막 인사를 못 받아
++      // '통신 에러'가 날 수 있다.
+       if (rfu_state == RFU_STATE_HOST) {
+         // Clear the client from the list
+         u32 clnum = (hdata >> 16) & 0x3;
+         u16 cldid = hdata & 0xffff;
+-        if (rfu_host.clients[clnum].devid == cldid)
+-          memset(&rfu_host.clients[clnum], 0, sizeof(rfu_host.clients[clnum]));
++        if (rfu_host.clients[clnum].devid == cldid &&
++            rfu_host.clients[clnum].client_id == client_id) {
++          if (rfu_host.clients[clnum].qcount)
++            rfu_host.clients[clnum].disc_pending = 1;
++          else
++            memset(&rfu_host.clients[clnum], 0, sizeof(rfu_host.clients[clnum]));
++        }
+       }
+-      else if (rfu_state == RFU_STATE_CLIENT) {
+-        // Go back to idle state!
+-        memset(&rfu_client, 0, sizeof(rfu_client));
+-        rfu_state = RFU_STATE_IDLE;
++      else if (rfu_state == RFU_STATE_CLIENT && client_id == rfu_client.host_id) {
++        // Go back to idle state! (내 리더가 보낸 끊음만. 세 대 이상일 때 다른 기기가 늦게 보낸
++        // 끊음으로 지금 리더와의 연결이 끊기지 않게)
++        if (rfu_client.qcount)
++          rfu_client.disc_pending = 1;
++        else {
++          memset(&rfu_client, 0, sizeof(rfu_client));
++          rfu_state = RFU_STATE_IDLE;
++        }
+       }
+       break;
+ 
+     case NET_RFU_HOST_SEND:
+       // Only possible if we are a client
+-      if (rfu_state == RFU_STATE_CLIENT) {
++      // (내 리더가 보낸 것만 받음. 세 대 이상일 때 예전에 접속하려던 다른 리더가 늦게 보낸 패킷이
++      //  지금 리더의 줄에 섞이면 게임이 엉뚱한 데이터를 받음)
++      if (rfu_state == RFU_STATE_CLIENT && client_id == rfu_client.host_id) {
+         u32 blen = hdata & 0x7f;
+         if (len >= blen + 12) {
+-          // ACK the reception (so they know we are alive!)
+-          rfu_net_send_cmd(client_id, NET_RFU_CLIENT_ACK,
+-                           rfu_client.devid | (rfu_client.clnum << 16));
+-          // Receive data from the host. Queue que packet if possible
+-          // (an empty one carries nothing to queue)
+-          if (rfu_client.qcount < RFU_PKT_QUEUE_SIZE) {
+-            if (blen) {
+-              memcpy(&rfu_client_pkt(rfu_client.qcount).hdata, payl, blen);
+-              rfu_client_pkt(rfu_client.qcount).hblen = blen;
++          u32 i;
++          // Receive data from the host. Queue the packet (빈 패킷은 실을 것이 없어 안 넣음)
++          if (blen) {
++            if (rfu_client.qcount < RFU_QUEUE_LEN) {
++              i = (rfu_client.qhead + rfu_client.qcount) % RFU_QUEUE_LEN;
++              memcpy(&rfu_client.pkts[i].hdata, payl, blen);
++              rfu_client.pkts[i].hblen = blen;
+               rfu_client.qcount++;
+-              RFU_DEBUG_LOG("Recv host packet (%d bytes) Q[#%d]\n", blen, rfu_client.qcount - 1);
++              i = rfu_client.qcount - 1;
++              RFU_DEBUG_LOG("Recv host packet (%d bytes) Q[#%d]\n", blen, i);
++            } else {
++              RFU_DEBUG_LOG("Client dropped a host packet\n");
+             }
+-            return;
+           }
+-          RFU_DEBUG_LOG("Client dropped a host packet\n");
++          // ACK the reception (so they know we are alive!)
++          // 넷째 칸에 지금 줄 길이를 실음(리더가 너무 앞서 나가지 않게). 순정·v1 리더는 안 읽음.
++          rfu_net_send_cmd_x(client_id, NET_RFU_CLIENT_ACK,
++                             rfu_client.devid | (rfu_client.clnum << 16),
++                             RFU_QINFO_TAG | MIN(rfu_client.qcount, 0xffff));
++          return;
+         }
+       }
+       break;
+@@ -1002,31 +1001,29 @@ void rfu_net_receive(const void* buf, size_t len, uint16_t client_id) {
+     case NET_RFU_CLIENT_SEND:
+       // Only available when we are hosting
+       if (rfu_state == RFU_STATE_HOST) {
++        u32 i;
+         u16 cdevid = hdata & 0xffff;
+         u32 clid = (hdata >> 16) & 0x3;
+         u32 blen = hdata >> 24;
+ 
+-        // Validate the slot with device ID (and the size: the packet says
+-        // it, and a client never sends more than 16 bytes)
+-        if (cdevid && rfu_host.clients[clid].devid == cdevid &&
+-            blen <= sizeof(rfu_host.clients[clid].pkts[0].data) &&
+-            len >= blen + 12) {
++        // Validate the slot with device ID (손님 패킷은 16바이트까지라 크기도 확인)
++        if (rfu_host.clients[clid].devid == cdevid && rfu_host.clients[clid].client_id == client_id &&
++            blen <= 16 && len >= blen + 12) {
+           rfu_host.clients[clid].clttl = 0;   // Account for packet reception
+-          // (an empty packet carries nothing to queue)
+-          if (rfu_host.clients[clid].qcount < RFU_PKT_QUEUE_SIZE) {
+-            if (blen) {
+-              const u32 q = rfu_host.clients[clid].qcount;
+-              memcpy(rfu_host_pkt(clid, q).data, payl, blen);
+-              rfu_host_pkt(clid, q).datalen = blen;
+-              rfu_host.clients[clid].qcount++;
+-              RFU_DEBUG_LOG("Recv client packet (%d bytes) Q[#%d]\n", blen, q);
+-            }
++          if (!blen)
++            return;   // 빈 패킷은 실을 것이 없어 안 넣음 (순정도 같은 결과)
++          if (rfu_host.clients[clid].qcount < RFU_QUEUE_LEN) {
++            i = (rfu_host.clients[clid].qhead + rfu_host.clients[clid].qcount) % RFU_QUEUE_LEN;
++            memcpy(rfu_host.clients[clid].pkts[i].data, payl, blen);
++            rfu_host.clients[clid].pkts[i].datalen = blen;
++            rfu_host.clients[clid].qcount++;
++            i = rfu_host.clients[clid].qcount - 1;
++            RFU_DEBUG_LOG("Recv client packet (%d bytes) Q[#%d]\n", blen, i);
+             return;
+           }
+           RFU_DEBUG_LOG("Host dropped a client packet\n");
+         }
+       }
+-      break;
+ 
+     case NET_RFU_CLIENT_ACK:
+       // Should only happen when hosting
+@@ -1034,10 +1031,22 @@ void rfu_net_receive(const void* buf, size_t len, uint16_t client_id) {
+         u32 devid = hdata & 0xffff;
+         u32 clid = (hdata >> 16) & 0x3;
+ 
+-        if (devid && rfu_host.clients[clid].devid == devid)
++        if (rfu_host.clients[clid].devid == devid &&
++            rfu_host.clients[clid].client_id == client_id) {
+           rfu_host.clients[clid].clttl = 0;   // Account for packet reception
++          // '받았음' 세기 (CLIENT_SEND 가 여기로 흘러 들어온 경우는 빼고)
++          if (ptype == NET_RFU_CLIENT_ACK) {
++            if (rfu_host.clients[clid].acked < rfu_host.clients[clid].sent)
++              rfu_host.clients[clid].acked++;
++            // v2 손님이 넷째 칸에 실어 보낸 손님 쪽 줄 길이
++            if (len >= 16) {
++              u32 extra = upack32(&buf8[12]);
++              if ((extra & 0xff000000) == RFU_QINFO_TAG)
++                rfu_host.clients[clid].peer_q = extra & 0xffff;
++            }
++          }
++        }
+       }
+-      break;
+     };
+   } else {
+     RFU_DEBUG_LOG("Drop malformed packet\n");
+@@ -1047,6 +1056,8 @@ void rfu_net_receive(const void* buf, size_t len, uint16_t client_id) {
+ // Account for consumed cycles and return if a serial IRQ should be raised.
+ bool rfu_update(unsigned cycles) {
+   if (rfu_comstate == RFU_COMSTATE_WAITEVENT) {
++    HBS(hb_rfu_stats.wait_cycles += cycles);
++    HBS(if (rfu_state == RFU_STATE_HOST && !rfu_resp_timeout && (rfu_net_backlogged() || rfu_net_wait_peer())) hb_rfu_stats.hold_cycles += cycles);
+     /* Force receive packets so that we can perhaps abort the wait.
+      * This helps minimize latency (otherwise we need to wait a full
+      * frame!).
+@@ -1058,16 +1069,16 @@ bool rfu_update(unsigned cycles) {
+      * rfu_peer_bcst[] and other rfu_* globals.  All reads below must
+      * re-fetch these globals after this point - do NOT cache rfu_state
+      * etc. into a local across this call. */
+-    rfu_poll_cycles += cycles;
+-    if (rfu_poll_cycles >= RFU_POLL_CYCLES) {
+-      rfu_poll_cycles = 0;
++    // 한방 v3: 받기는 1/8 프레임마다(+기다림 시작 때 한 번)만
++    rfu_poll_acc += cycles;
++    if (rfu_poll_acc >= RFU_POLL_CYCLES) {
++      rfu_poll_acc = 0;
+       netpacket_poll_receive();
+     }
+ 
+     // Check if we are running our of time to respond.
+     rfu_timeout_cycles -= MIN(cycles, rfu_timeout_cycles);
+     rfu_resp_timeout   -= MIN(cycles, rfu_resp_timeout);
+-    rfu_late_cycles    -= MIN(cycles, rfu_late_cycles);
+ 
+     // Wait for GBA to go into slave mode before finishing the wait!
+     if ((read_ioreg(REG_SIOCNT) & 0x1) == 0) {
+@@ -1080,34 +1091,50 @@ bool rfu_update(unsigned cycles) {
+         rfu_plen = 3;
+         rfu_comstate = RFU_COMSTATE_WAITRESP;
+         RFU_DEBUG_LOG("Wait command resp: disconnect\n");
++        HBS(hb_rfu_stats.ev_disc++);
+       }
+-      else if (rfu_data_avail()) {
++      else if ((rfu_state != RFU_STATE_HOST || !rfu_net_wait_peer() || !rfu_timeout_cycles) &&
++               rfu_data_avail()) {
+         // Some event is available!
++        HBS(hb_rfu_stats.ev_data++);
++        // (v2 리더: 느린 손님의 패킷을 기다리는 중이면 다른 손님 패킷이 있어도 아직 안 알림)
+         rfu_buf[0] = 0x99660000 | RFU_CMD_RESP_DATA;
+         rfu_buf[1] = 0x80000000;
+         rfu_cnt = 0;
+         rfu_plen = 2;
+         rfu_comstate = RFU_COMSTATE_WAITRESP;
++        if (rfu_state == RFU_STATE_CLIENT)
++          rfu_client_events++;
++        if (rfu_state == RFU_STATE_HOST && !rfu_timeout_cycles) {
++          // 1.2초를 기다려도 느린 손님 패킷이 안 왔음: 줄 길이 정보는 오래된 것이니 지움
++          u32 k;
++          for (k = 0; k < 4; k++)
++            rfu_host.clients[k].peer_q = 0;
++        }
+       }
+-      else if (rfu_state == RFU_STATE_HOST && !rfu_resp_timeout && !rfu_host_late()) {
++      else if (rfu_state == RFU_STATE_HOST &&
++               ((!rfu_resp_timeout && !rfu_net_backlogged() && !rfu_net_wait_peer()) ||
++                !rfu_timeout_cycles)) {
+         // We "retransmitted" the message N times (not really, but the equivalent
+         // time has elapsed) and we simulate a lack of client response.
++        HBS(hb_rfu_stats.ev_noresp++);
++        // (v2: 와이파이가 크게 밀려 있거나 느린 손님을 기다리면 1.2초까지 더 기다린 뒤 여기로 옴)
++        if (!rfu_timeout_cycles) {
++          // 1.2초 동안 아무 답이 없었음: 손님 줄 길이 정보는 오래된 것이니 지움
++          u32 k;
++          for (k = 0; k < 4; k++)
++            rfu_host.clients[k].peer_q = 0;
++        }
+         rfu_buf[0] = 0x99660000 | RFU_CMD_RESP_DATA | (1 << 8);
+         rfu_buf[1] = 0x00000F0F;  // TODO: just using 4 slots for now
+         rfu_buf[2] = 0x80000000;
+         rfu_cnt = 0;
+         rfu_plen = 3;
+-        // The late answers of steady clients will queue up (RFU_HOST_SLACK).
+-        {
+-          u32 i;
+-          for (i = 0; i < 4; i++)
+-            if (rfu_host_client_late(i) && rfu_host.clients[i].slack < 255)
+-              rfu_host.clients[i].slack++;
+-        }
+         rfu_comstate = RFU_COMSTATE_WAITRESP;
+       }
+       else if (!rfu_timeout_cycles) {
+         // We ran out of time, just return an "error" code
++        HBS(hb_rfu_stats.ev_timeout++);
+         rfu_buf[0] = 0x99660000 | RFU_CMD_RESP_TIMEO;
+         rfu_buf[1] = 0x80000000;
+         rfu_cnt = 0;

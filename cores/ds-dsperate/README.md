@@ -15,6 +15,15 @@
 | License | GPL-3.0 (same as upstream) |
 | Tested on | Two Anbernic RG35XX Pro (H700) units · KNULLI |
 
+## Upstream has most of this now (2026-12)
+
+DSperate's author brought the link-play layers of this build into upstream DSperate, with credit: the LAN timing, the packet throttle, reading every queued frame per poll, the socket-aware idle wait, the "horizon", three-console sessions and solo hosting. They are in **v4.3.0 (2026-12-06) and later**. For most setups the [upstream release](https://github.com/beebono/DSperate/releases) is the better place to start.
+
+This folder stays on 3.0.3 because our two devices still use it:
+
+- it carries parts that are ours only (the L2 pop-up screen, room groups, the launcher files in `glue/`);
+- on our RG35XX Pro, with a real firmware dump, the official v4.6.0 build stays on a white screen in the Korean Super Mario 64 DS, and this build doesn't. Without a firmware dump both start fine (checked on 2026-12-25).
+
 ## What it does
 
 DSperate is a standalone DS emulator rather than a RetroArch core. Its link-play packet format is the same as melonDS's, so it can also connect to melonDS. This build is for playing DS wireless games on two handhelds over Wi-Fi (or over a direct device-to-device link):

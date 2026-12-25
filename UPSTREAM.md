@@ -4,21 +4,21 @@
 
 Bug fixes from this repository that would help everyone if they lived upstream, with ready-to-send PR texts.
 On 2026-10-29 the fixes listed under "Sent" were re-extracted against the latest upstream, built and sent. All drafts, sent or not, are kept below for reference.
-Upstream comparison as of 2026-10-29.
+Upstream comparison as of 2026-12-25.
 
 ## Sent
 
-| PR | What |
-|---|---|
-| [libretro/beetle-wswan-libretro#105](https://github.com/libretro/beetle-wswan-libretro/pull/105) | Fix non-deterministic savestates (LRAV tail) and guard the V30MZ loop |
-| [libretro/beetle-ngp-libretro#121](https://github.com/libretro/beetle-ngp-libretro/pull/121) | Save the Z80 IRQ line, fix flash block merging, restore ROM and flash on load |
-| [finalburnneo/FBNeo#2845](https://github.com/finalburnneo/FBNeo/pull/2845) | d_legionna: Grainbow P3/P4 Start on DrvJoy3 bits 8/9 |
-| [libretro/gambatte-libretro#289](https://github.com/libretro/gambatte-libretro/pull/289) | Partial serial shift under HAVE_NETWORK; restore the cartridge before re-init on reset |
-| [libretro/mame2003-plus-libretro#2177](https://github.com/libretro/mame2003-plus-libretro/pull/2177) | H6280 CPU state; battlera/actfancr HuC6270 and driver state |
-| [libretro/mame2003-plus-libretro#2178](https://github.com/libretro/mame2003-plus-libretro/pull/2178) | Leave read-only banks of 1 MiB or more out of the save state |
-| [libretro/blueMSX-libretro#212](https://github.com/libretro/blueMSX-libretro/pull/212) | Save cartridge SRAM/flash on unload; WD2793 track-position tags |
-| [libretro/gpsp#294](https://github.com/libretro/gpsp/pull/294) | RFU: validate packet sizes and senders (out-of-bounds write, missing break) |
-| [beebono/DSperate#34](https://github.com/beebono/DSperate/pull/34) | Deliver ARM9 IPC FIFO words to the ARM7 at their send time |
+| PR | What | State |
+|---|---|---|
+| [libretro/beetle-wswan-libretro#105](https://github.com/libretro/beetle-wswan-libretro/pull/105) | Fix non-deterministic savestates (LRAV tail) and guard the V30MZ loop | merged 2026-12-24 |
+| [libretro/beetle-ngp-libretro#121](https://github.com/libretro/beetle-ngp-libretro/pull/121) | Save the Z80 IRQ line, fix flash block merging, restore ROM and flash on load | open |
+| [finalburnneo/FBNeo#2845](https://github.com/finalburnneo/FBNeo/pull/2845) | d_legionna: Grainbow P3/P4 Start on DrvJoy3 bits 8/9 | merged 2026-10-29 |
+| [libretro/gambatte-libretro#289](https://github.com/libretro/gambatte-libretro/pull/289) | Partial serial shift under HAVE_NETWORK; restore the cartridge before re-init on reset | open, rebased 2026-12-25 |
+| [libretro/mame2003-plus-libretro#2177](https://github.com/libretro/mame2003-plus-libretro/pull/2177) | H6280 CPU state; battlera/actfancr HuC6270 and driver state | merged 2026-10-29 |
+| [libretro/mame2003-plus-libretro#2178](https://github.com/libretro/mame2003-plus-libretro/pull/2178) | Leave read-only banks of 1 MiB or more out of the save state | merged 2026-10-29 |
+| [libretro/blueMSX-libretro#212](https://github.com/libretro/blueMSX-libretro/pull/212) | Save cartridge SRAM/flash on unload; WD2793 track-position tags | closed 2026-12-25: upstream fixed the same bugs itself |
+| [libretro/gpsp#294](https://github.com/libretro/gpsp/pull/294) | RFU: validate packet sizes and senders (out-of-bounds write, missing break) | open, rebased 2026-12-25 (sender check only; upstream added the length checks itself) |
+| [beebono/DSperate#34](https://github.com/beebono/DSperate/pull/34) | Deliver ARM9 IPC FIFO words to the ARM7 at their send time | merged 2026-10-29 |
 
 Prepared but not opened: melonDS DS (its contributing guide asks for PR text written by a person) — branch [`netpacket-wallclock-timeout`](https://github.com/Squirbie/melonds-ds/tree/netpacket-wallclock-timeout).
 
@@ -26,21 +26,20 @@ Prepared but not opened: melonDS DS (its contributing guide asks for PR text wri
 
 | Package | Upstream | State | PRs drafted |
 |---|---|---|---|
-| [`arcade-mame2003-plus`](cores/arcade-mame2003-plus/) | [libretro/mame2003-plus-libretro](https://github.com/libretro/mame2003-plus-libretro) | 460 upstream commits since our base; 5 of our files changed upstream | 5 |
-| [`arcade-fbneo`](cores/arcade-fbneo/) | [libretro/FBNeo](https://github.com/libretro/FBNeo) | 3389 upstream commits since our base; none touch our files | 1 |
+| [`arcade-mame2003-plus`](cores/arcade-mame2003-plus/) | [libretro/mame2003-plus-libretro](https://github.com/libretro/mame2003-plus-libretro) | 615 upstream commits since our base; 6 of our files changed upstream | 5 |
+| [`arcade-fbneo`](cores/arcade-fbneo/) | [libretro/FBNeo](https://github.com/libretro/FBNeo) | 4157 upstream commits since our base; none touch our files | 1 |
 | [`ds-melonds-ds`](cores/ds-melonds-ds/) | [JesseTG/melonds-ds](https://github.com/JesseTG/melonds-ds) | upstream unchanged since our base | 1 |
-| [`ds-dsperate`](cores/ds-dsperate/) | [beebono/DSperate](https://github.com/beebono/DSperate) | 46 upstream commits since our base; 1 of our files changed upstream | 1 |
-| [`gb-gambatte-link`](cores/gb-gambatte-link/) | [libretro/gambatte-libretro](https://github.com/libretro/gambatte-libretro) | 87 upstream commits since our base; 5 of our files changed upstream | 1 |
-| [`gba-gpsp-rfu`](cores/gba-gpsp-rfu/) | [libretro/gpsp](https://github.com/libretro/gpsp) | 0 upstream commits since our base (moved onto upstream master `5819380` on 2026-11-19) | 1 |
+| [`ds-dsperate`](cores/ds-dsperate/) | [beebono/DSperate](https://github.com/beebono/DSperate) | 411 upstream commits since our base; 1 of our files changed upstream | 1 |
+| [`gb-gambatte-link`](cores/gb-gambatte-link/) | [libretro/gambatte-libretro](https://github.com/libretro/gambatte-libretro) | 114 upstream commits since our base; 7 of our files changed upstream | 1 |
 | [`wswan-mednafen-dual`](cores/wswan-mednafen-dual/) | [libretro/beetle-wswan-libretro](https://github.com/libretro/beetle-wswan-libretro) | upstream unchanged since our base | 1 |
 | [`ngp-mednafen-dual`](cores/ngp-mednafen-dual/) | [libretro/beetle-ngp-libretro](https://github.com/libretro/beetle-ngp-libretro) | 4 upstream commits since our base; none touch our files | 1 |
-| [`msx-bluemsx`](cores/msx-bluemsx/) | [libretro/blueMSX-libretro](https://github.com/libretro/blueMSX-libretro) | 101 upstream commits since our base; 32 of our files changed upstream | 1 |
+| [`msx-bluemsx`](cores/msx-bluemsx/) | [libretro/blueMSX-libretro](https://github.com/libretro/blueMSX-libretro) | 110 upstream commits since our base; 32 of our files changed upstream | 1 |
 
 Notes: the MAME 2003-Plus flag-bit fix (our patch 0002, 2026-10-21) landed upstream on 2026-10-24 as [#2131](https://github.com/libretro/mame2003-plus-libretro/pull/2131), and upstream also saved the timer system that month ([#2133](https://github.com/libretro/mame2003-plus-libretro/pull/2133)). Our large patch 0001 overlaps #2133 and is not planned; the five smaller MAME fixes below are still missing upstream.
 
 ## Arcade — `arcade-mame2003-plus`
 
-Upstream: https://github.com/libretro/mame2003-plus-libretro · 460 upstream commits since our base; 5 of our files changed upstream
+Upstream: https://github.com/libretro/mame2003-plus-libretro · 615 upstream commits since our base; 6 of our files changed upstream
 
 ### H6280: register CPU state; battlera/actfancr: save HuC6270 VDC and driver state (netplay, rewind)
 
@@ -153,7 +152,7 @@ Written against 61305d60; needs a re-test on current master.
 
 ## Arcade — `arcade-fbneo`
 
-Upstream: https://github.com/libretro/FBNeo · 3389 upstream commits since our base; none touch our files
+Upstream: https://github.com/libretro/FBNeo · 4157 upstream commits since our base; none touch our files
 
 ### d_legionna: map Grainbow P3/P4 Start to DrvJoy3 bits 8/9 (they aliased P2 Up/Down)
 
@@ -219,7 +218,7 @@ The patch is written against v1.4.0 (f394adba) and touches `src/libretro/net/mp.
 
 ## Nintendo DS — `ds-dsperate`
 
-Upstream: https://github.com/beebono/DSperate · 46 upstream commits since our base; 1 of our files changed upstream
+Upstream: https://github.com/beebono/DSperate · 411 upstream commits since our base; 1 of our files changed upstream
 
 ### Deliver ARM9 IPC FIFO words to the ARM7 at their send time (fixes boot-time white screens, e.g. with a generated firmware)
 
@@ -253,11 +252,11 @@ The change lives in `src/core/io/io.{cpp,h}` and `src/core/sched/scheduler.cpp` 
 
 ## Game Boy / Color — `gb-gambatte-link`
 
-Upstream: https://github.com/libretro/gambatte-libretro · 87 upstream commits since our base; 5 of our files changed upstream
+Upstream: https://github.com/libretro/gambatte-libretro · 114 upstream commits since our base; 7 of our files changed upstream
 
 ### Fix partial serial shift under HAVE_NETWORK and restore ROM bank 0 before re-initialising on reset
 
-Patches: ['patches/0001-netpacket-link-cable-with-timing-v4bw.patch', 'patches/0002-gbc-infrared-over-netplay-v5ir.patch', 'patches/0003-reply-00-not-ff-to-unheard-byte-v5irh.patch', 'patches/0004-hold-second-byte-to-next-frame-v5irh2.patch', 'patches/0005-infrared-meet-before-led-and-pulse-tail-v5irh3.patch']
+Patches: ['patches/0001-netpacket-link-cable-with-timing-v4bw.patch', 'patches/0002-gbc-infrared-over-netplay-v5ir.patch', 'patches/0003-reply-00-not-ff-to-unheard-byte-v5irh.patch', 'patches/0004-hold-second-byte-to-next-frame-v5irh2.patch', 'patches/0005-infrared-meet-before-led-and-pulse-tail-v5irh3.patch', 'patches/0006-noise-channel-fixes-from-upstream-v5irh4.patch']
 
 ```markdown
 Two small, independent fixes in the emulation core, found while putting a different serial transport (RetroArch netpacket) on top of SerialIO. Happy to split this into two PRs. They are written against 4041d5a; both spots look unchanged on master, so I would rebase before sending (GB::reset() now calls full_init(false)).
@@ -269,26 +268,6 @@ Both the completion path and the partial path shift in `serialize_value_ >> (8 -
 full_init() calls bootloader.reset()/load(), and load() copies the first 0x100/0x900 bytes of ROM bank 0 into rombackup before overlaying the boot ROM. If reset() runs before the FF50 write, bank 0 already contains the boot ROM, so after FF50 the cartridge head never comes back (white screen with a CGB boot ROM; found with a CGB game that was restarted while the logo was still spinning). Calling bootloader.call_FF50() first (it only acts while the boot ROM is mapped and in use) restores the cartridge before it is snapshotted.
 
 Testing: (1) found and checked with a two-instance harness over netplay (Yu-Gi-Oh! Duel Monsters link handshake); (2) a restart during the CGB logo of three beatmania GB titles went from a white screen to 54/54 passing harness runs. Not tested on real hardware.
-```
-
-## Game Boy Advance — `gba-gpsp-rfu`
-
-Upstream: https://github.com/libretro/gpsp · 0 upstream commits since our base (moved onto upstream master `5819380` on 2026-11-19)
-
-### RFU: survive netplay latency and bursts (ring queues, 1.2 s no-news time-out), bound client packet length, drain queued data before DISCONNECT, accept only the current peer
-
-Patches: ['patches/0001-arm64-linux-cache-sync.patch', 'patches/0002-rfu-wifi-netplay-robustness-v2.patch', 'patches/0003-rfu-less-waiting-v3.patch']
-
-```markdown
-Netplay over Wi-Fi exposes several weak spots in the RFU emulation. This PR is the part I believe is plain bug fixing or robustness work; the tuning-heavy parts of my local patches (extra back-pressure constants, an ACK queue-length hint, fewer receive polls) are left out and can be proposed separately.
-
-1) Time-outs are in emulated RF time. rfu_timeout (32 frames, ~533 ms) and rfu_resp_timeout (~11 ms) come from the radio, but a netplay round trip takes tens to hundreds of ms and sometimes stalls for half a second. After such a stall the leader reports "no response", the game takes it for RF packet loss and ends in a link error. Use at least 1.2 s for the "no news at all" time-out (RFU_NET_TIMEOUT_CYCLES) and keep late answers instead of dropping them.
-2) Packet queues overflow and drop data. rfu_host.clients[].pkts[] and rfu_client.pkts[] hold four entries and are shifted with memmove. When the Wi-Fi releases a burst, entries beyond the fourth are dropped ("Client dropped a host packet" / "Host dropped a client packet") and the game, which expects every RF packet, ends in a link error (after about five minutes of trading in our case). Use 128-entry ring queues and do not queue empty packets.
-3) Out-of-bounds copy from the network. NET_RFU_CLIENT_SEND copies `blen = hdata >> 24` (0..255) bytes into a 16-byte slot and reads that many bytes from the packet without checking the packet length. Check `blen <= 16 && len >= blen + 12`.
-4) DISCONNECT discards unread data. The slot is cleared immediately, so packets that arrived before it and were not yet read by the game are lost and the game misses the last greeting. Mark the slot pending and drop it once its queue is drained.
-5) Packets from other peers. HOST_SEND / CLIENT_SEND / ACK are accepted from any client_id; with three or more peers a late packet from a previous leader can end up in the current queue. Accept them only from the current host / client slot.
-
-Testing: two RetroArch 1.22.2 instances (Korean FireRed / LeafGreen, Direct Corner -> Trade Center trades, plus Colosseum battles). (a) Stock core: with 20-300 ms of injected jitter plus 2% 500 ms stalls per direction, FireRed shows the link error during the first walk after entering the room. (b) With the full local patch set (these fixes plus the tuning parts), a seven-minute session under tc netem (delay 50 ms +-30 ms, 1% loss) ended without link errors, and solo play is frame-identical to stock over 3300 frames. I have not run the trimmed subset on its own, and only the FireRed / LeafGreen / Emerald pairs have been tried.
 ```
 
 ## WonderSwan — `wswan-mednafen-dual`
@@ -337,7 +316,7 @@ Each change is small and does not alter normal single-player behaviour.
 
 ## MSX — `msx-bluemsx`
 
-Upstream: https://github.com/libretro/blueMSX-libretro · 101 upstream commits since our base; 32 of our files changed upstream
+Upstream: https://github.com/libretro/blueMSX-libretro · 110 upstream commits since our base; 32 of our files changed upstream
 
 ### Save battery-backed SRAM/flash on unload, fix the WD2793 state tag typo, and make savestates complete and byte-stable
 
@@ -372,6 +351,7 @@ Testing: a headless harness ran 8 games (MSX1, MSX2, one disk game) for 3600 fra
 
 - `arcade-mahjong-pad` — setup-specific feature or no stand-alone upstream fix; see the package README.
 - `gba-mgba-dual` — setup-specific feature or no stand-alone upstream fix; see the package README.
+- `gba-gpsp-rfu` — setup-specific feature or no stand-alone upstream fix; see the package README.
 - `gg-genesisplusgx-dual` — setup-specific feature or no stand-alone upstream fix; see the package README.
 - `nes-fceumm-mapper14` — setup-specific feature or no stand-alone upstream fix; see the package README.
 - `dos-dosbox-pure-ipx` — setup-specific feature or no stand-alone upstream fix; see the package README.

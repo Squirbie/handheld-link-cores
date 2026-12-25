@@ -9,8 +9,8 @@
 | | |
 |---|---|
 | Core file | `gambatte_libretro.so` (aarch64 Linux, 4,367,384 bytes) |
-| Version | `v0.5.0-netlink-4041d5a-hb-v5irh3` (link protocol `gambatte-hb-link-6`; called v5irh3 in the patch names) |
-| md5 | `8c0eb89d9c157eda094b293a4aa0b976` |
+| Version | `v0.5.0-netlink-4041d5a-hb-v5irh4` (link protocol `gambatte-hb-link-6`; called v5irh4 in the patch names) |
+| md5 | `6f8f87ffaa681219e250b6baf4342ab7` |
 | Upstream | [libretro/gambatte-libretro](https://github.com/libretro/gambatte-libretro) at commit `4041d5a` |
 | License | GPL-2.0-only |
 | Tested on | Anbernic RG35XX Pro · KNULLI |
@@ -53,13 +53,16 @@ Upstream gambatte-libretro supports link play only through a direct TCP connecti
 4. **Answering `00` when bytes cross or the peer isn't listening**, like a real cable (`FF` only when there is no Game Boy at all): Hamster Paradise Ham Race.
 5. **Pokémon Card GB 2:** the second byte used to arrive in the same frame, before the receiver had read the first one, and overwrote it. When the sender's gap is a frame or more, the second byte is now held until the receiver's next frame has run half a tick (240 Hz).
 6. **Boku no Camp-jou:** when a listening peer exists, the two sides meet just before the LED turns on (the hello pulse used to be missed), and the tail of a long pulse lingers only if the reader saw it lit two times or fewer (it used to stretch short bit lengths).
+7. **Noise channel sound (v5irh4, 2026-12-25).** Two upstream fixes made after our base commit are carried over: the noise timer is re-aligned when NR43 is written (cries such as Magnemite's in the Pokémon games), and the 15-bit noise pattern continues correctly after fifteen or more silent periods. The link and infrared code is the same as in v5irh3, and v5irh3 states load.
 
-Names starting with `hb_` or `HB_`, and the word `hanbang`, in the patched code and in the version string (`-hb-v5irh3`) are only our marker for "changed here". We left them as they are so that patches, binaries and scripts stay consistent.
+Names starting with `hb_` or `HB_`, and the word `hanbang`, in the patched code and in the version string (`-hb-v5irh4`) are only our marker for "changed here". We left them as they are so that patches, binaries and scripts stay consistent.
 
 ### How it was checked
 
-- The final `.so` contains every marker string that the patches add (`hb-v5irh3`, `ir-tx-meet`, `hold2f`, `crossQ-00`, `unarmed00`, `ir-stop-timeout`, `gambatte-hb-link-6`) and none of the previous build's `crossQ-ff` and `unarmedFF`.
+- The final `.so` contains every marker string that the patches add (`hb-v5irh4`, `ir-tx-meet`, `hold2f`, `crossQ-00`, `unarmed00`, `ir-stop-timeout`, `gambatte-hb-link-6`) and none of the previous build's `crossQ-ff` and `unarmedFF`.
 - Regression check at v5irh3 (same results as the previous build, v5irh2): Mystery Gift 4/4, Card Pop! 1/1, Pinball score send 3/3, and Tetris DX, Card GB 2 and Monster Capsule unchanged. Boku no Camp-jou trades: 6/6 in a virtual machine and 2/2 with the device build. On the devices, two Pokémon Pinball units started, the score transferred, and nothing froze.
+- v5irh4 changes only the noise channel. v5irh3 was first rebuilt from these patches and came out byte-identical to the released file, then the two sound fixes were added. The same games showed the same screens in both builds, and a v5irh3 state loaded.
+- Two devices over Wi-Fi (2026-12-25): a 2PLAYER match in Tetris started and ran with the same pieces on both.
 - Limits: long runs over the devices' Wi-Fi, three or more players, and sound were not checked.
 
 ## Core options
@@ -113,26 +116,26 @@ git checkout 4041d5a6c474d2d01b4cb1e81324b06b51d0147b
 # (a) apply the patches one by one, in order
 for p in $(grep -v '^#' "$CORE/patches/series"); do git apply "$CORE/patches/$p"; done
 # (b) or apply the single combined patch instead (never both)
-# git apply "$CORE/patches/all-in-one/gambatte-link-v5irh3-vs-4041d5a.patch"
+# git apply "$CORE/patches/all-in-one/gambatte-link-v5irh4-vs-4041d5a.patch"
 
-make -B -j2 platform=unix CC=gcc CXX=g++ 'GIT_VERSION="-4041d5a-hb-v5irh3"'
+make -B -j2 platform=unix CC=gcc CXX=g++ 'GIT_VERSION="-4041d5a-hb-v5irh4"'
 # result: ./gambatte_libretro.so  (the unstripped file is what went onto the devices)
 ```
 
 - `platform=unix` turns on `HAVE_NETWORK=1`, which these patches need in order to compile.
-- `GIT_VERSION` sets the version text shown in the core info (`v0.5.0-netlink-4041d5a-hb-v5irh3`). Any other text works the same way.
+- `GIT_VERSION` sets the version text shown in the core info (`v0.5.0-netlink-4041d5a-hb-v5irh4`). Any other text works the same way.
 - The patches also apply with `patch -p1`.
 - A different compiler will not produce a byte-identical `.so`. To confirm the behavior is the same, use the version string inside the core and the checks under "How it was checked".
 
 ### Reproducibility
 
-- The upstream tree hash `a28a8644a1c4987b8407251547d3960b9422710a` matches GitHub's. Applying the patches in order gives a tree that matches the recorded final build source file by file. `git apply` in order, `git apply` with the combined patch, and `patch -p1` in order all produce the same tree: `f295e043e76a3096753490d3f501f379d2220b21`.
-- **Not done:** the core was not recompiled when this folder was put together, so a byte-identical `.so` has not been confirmed. What was checked is that the source tree matches the record and that the marker strings are in the `.so`.
-- Moving to the latest upstream `master` has not been done. The base is the 2024-02 commit `4041d5a`.
+- The upstream tree hash `a28a8644a1c4987b8407251547d3960b9422710a` matches GitHub's. Applying the patches in order gives a tree that matches the recorded final build source file by file. `git apply` in order, `git apply` with the combined patch, and `patch -p1` in order all produce the same tree: `ed66cd4f2de5cda92788d9b4f925509d9ef65015`.
+- With the same compiler (GCC in an aarch64 Linux VM), rebuilding v5irh3 from these patches gave a byte-identical `.so`.
+- Moving to the latest upstream `master` has not been done (see Upstream status). The base is the 2024-02 commit `4041d5a`.
 
 ## Patches
 
-Apply them in this order. `patches/series` lists the same order. To apply everything at once, use only `patches/all-in-one/gambatte-link-v5irh3-vs-4041d5a.patch` (using it together with the individual patches would apply the changes twice).
+Apply them in this order. `patches/series` lists the same order. To apply everything at once, use only `patches/all-in-one/gambatte-link-v5irh4-vs-4041d5a.patch` (using it together with the individual patches would apply the changes twice).
 
 Base: libretro/gambatte-libretro commit `4041d5a6c474d2d01b4cb1e81324b06b51d0147b` (2024-02-23, "Fetch translations & Recreate libretro_core_options_intl.h"), tree hash `a28a8644a1c4987b8407251547d3960b9422710a`.
 
@@ -143,25 +146,16 @@ Base: libretro/gambatte-libretro commit `4041d5a6c474d2d01b4cb1e81324b06b51d0147
 | 3 | [`0003-reply-00-not-ff-to-unheard-byte-v5irh.patch`](patches/0003-reply-00-not-ff-to-unheard-byte-v5irh.patch) | Answer `00` to a peer that isn't listening | v5irh, md5 `2aa5548406d69c9f32f4bef5b13a72fa` |
 | 4 | [`0004-hold-second-byte-to-next-frame-v5irh2.patch`](patches/0004-hold-second-byte-to-next-frame-v5irh2.patch) | Pokémon Card GB 2 handshake | v5irh2, md5 `ccf076adc253367aa2ec04b8c8ec954d` |
 | 5 | [`0005-infrared-meet-before-led-and-pulse-tail-v5irh3.patch`](patches/0005-infrared-meet-before-led-and-pulse-tail-v5irh3.patch) | Boku no Camp-jou infrared | v5irh3, md5 `8c0eb89d9c157eda094b293a4aa0b976` |
+| 6 | [`0006-noise-channel-fixes-from-upstream-v5irh4.patch`](patches/0006-noise-channel-fixes-from-upstream-v5irh4.patch) | Two noise channel fixes from upstream | v5irh4, md5 `6f8f87ffaa681219e250b6baf4342ab7` |
 
 - Each patch header (Subject, Origin, a short summary, then the description) says what was changed and why.
 - The md5 values are those of the `.so` built at that step. They come from our development log, and only the final build matches the file described here.
-- Version history (all 2026): v2 to v3j (Oct 15: byte slips, timing compensation, Beach Volleyball, Pokémon Card GB) → v4bm (Oct 15: beatmania) → v4bt to v4bv (Oct 18–19: restart during the boot ROM) → v4bw (Oct 21: Bikkuri Nekketsu Shin Kiroku, Monster Capsule GB) → v5ir (Oct 26: infrared) → v5irh → v5irh2 → v5irh3 (Oct 26). Everything up to v4bw is inside patch 0001.
+- Version history (all 2026): v2 to v3j (Oct 15: byte slips, timing compensation, Beach Volleyball, Pokémon Card GB) → v4bm (Oct 15: beatmania) → v4bt to v4bv (Oct 18–19: restart during the boot ROM) → v4bw (Oct 21: Bikkuri Nekketsu Shin Kiroku, Monster Capsule GB) → v5ir (Oct 26: infrared) → v5irh → v5irh2 → v5irh3 (Oct 26) → v5irh4 (Dec 25: two upstream sound fixes). Everything up to v4bw is inside patch 0001.
 
 ## Upstream status
 
-Checked on the web on 2026-10-29, on libretro/gambatte-libretro `master`:
+Checked on 2026-12-25, on libretro/gambatte-libretro `master` (`c0d68b5`, 114 commits after our base):
 
-- `Memory::updateSerial` (the `HAVE_NETWORK` side) still has the forms `serialize_value_ >> (8 - serialCnt_)` and `serialize_value_ >> (8 - (serialCnt_ - targetCnt))`. The bug of shifting the top bits in again is still there.
-- `GB::reset()` calls only `p_->full_init(false)` and doesn't put the cartridge back first. (After the base commit, `full_init` gained an argument for erasing SRAM.)
-
-**Worth sending upstream? Yes.** Two small fixes can be pulled out of patch 0001: (1) the bit shifting in `updateSerial`, and (2) taking the boot ROM out on reset.
-Each is a few lines and has nothing to do with how the bytes travel. They have to be redone against `master` before sending.
-The netpacket transport (`hb_netpacket_serial.h`) and the infrared support are big features built for these devices, so they are not candidates.
-
-A draft pull request is ready: title "Fix partial serial shift under HAVE_NETWORK and restore ROM bank 0 before re-initialising on reset". The English title and body are in [`UPSTREAM.md`](../../UPSTREAM.md) and in the `upstream_pr_candidate` field of [`cores/MANIFEST.gb.jsonl`](../MANIFEST.gb.jsonl). Nothing has been sent yet.
-
-## License
-
-- **GPL-2.0-only**, the same as upstream gambatte (libretro's version). The upstream file headers specify version 2 of the GNU General Public License as published by the Free Software Foundation (license text: [`LICENSES/gambatte-libretro_COPYING`](../../LICENSES/gambatte-libretro_COPYING)). These patches are published under the same terms.
-- If you distribute the core (`.so`), the upstream commit plus these patches are the corresponding source. Keep the copyright notices in the upstream file headers as they are.
+- The two small fixes in patch 0001 (the bit shifting in `updateSerial`, and taking the boot ROM out on reset) are sent as [#289](https://github.com/libretro/gambatte-libretro/pull/289), rebased onto the current `master`.
+- Upstream now has its own link cable and infrared over the frontend's link interface ([#292](https://github.com/libretro/gambatte-libretro/pull/292), 2026-12-14). It is a separate design with its own protocol, so it does not connect to this core. We keep this build because its timing rules were checked game by game on two handhelds over Wi-Fi.
+- The netpacket transport (`hb_netpacket_serial.h`) and the infrared support here are built for these devices, so they are not candidates for upstream.
