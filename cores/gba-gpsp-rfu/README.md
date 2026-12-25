@@ -200,7 +200,7 @@ Checked on 2026-12-25, on libretro/gpsp `master` (which is this build's base, `6
   - the four-entry queue dropped packets that arrived in a burst (it is a 32-entry ring now);
   - the link stayed up when a peer vanished without a word.
 - Still there:
-  - Packets from a device that isn't the current peer are accepted. The sender check was split out and sent as [libretro/gpsp#294](https://github.com/libretro/gpsp/pull/294); it was rebased onto the new `master` on 2026-12-25 and is still open.
+  - Packets from a device that isn't the current peer are accepted. The sender check was split out and sent as [libretro/gpsp#294](https://github.com/libretro/gpsp/pull/294); upstream merged it on 2026-12-25 as [`d3f32e4`](https://github.com/libretro/gpsp/commit/d3f32e4). Our next build will pick it up from there.
   - `NET_RFU_DISCONNECT` still erases packets the game hasn't read yet.
   - The time limits are still the game's own values, so Wi-Fi delay is easily mistaken for lost radio signal.
 - Our 1.2 s time-out and the queue-length hint in the fourth ACK slot are tuned to the Wi-Fi we tested on and touch the protocol, so they were not sent.

@@ -17,7 +17,7 @@
 | [libretro/mame2003-plus-libretro#2177](https://github.com/libretro/mame2003-plus-libretro/pull/2177) | H6280 · 배틀 레인저스 화면 칩(최신판 0/300 → 300/300) | 받아들여짐 (10-29) |
 | [libretro/mame2003-plus-libretro#2178](https://github.com/libretro/mame2003-plus-libretro/pull/2178) | 읽기 전용 큰 뱅크 빼기 | 받아들여짐 (10-29) |
 | [libretro/blueMSX-libretro#212](https://github.com/libretro/blueMSX-libretro/pull/212) | 끌 때 SRAM 저장 · WD2793 이름 | 닫음 (12-25, 원본이 같은 버그를 스스로 고침) |
-| [libretro/gpsp#294](https://github.com/libretro/gpsp/pull/294) | 무선 어댑터 길이 · 보낸 기기 확인 | 열려 있음 (12-25 새 원본에 맞춤 · 보낸 기기 확인만 남김) |
+| [libretro/gpsp#294](https://github.com/libretro/gpsp/pull/294) | 무선 어댑터 길이 · 보낸 기기 확인 | 받아들여짐 (12-25, [`d3f32e4`](https://github.com/libretro/gpsp/commit/d3f32e4) · 보낸 기기 확인. 길이 검사는 원본이 먼저 넣음) |
 | [beebono/DSperate#34](https://github.com/beebono/DSperate/pull/34) | IPC FIFO 박자(펌웨어 없을 때 흰 화면) | 받아들여짐 (10-29) |
 
 준비만 하고 안 연 것: melonDS DS(기여 규칙이 PR 글을 사람이 직접 쓰라고 해요) — 가지 [`netpacket-wallclock-timeout`](https://github.com/Squirbie/melonds-ds/tree/netpacket-wallclock-timeout).

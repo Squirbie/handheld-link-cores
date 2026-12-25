@@ -17,7 +17,7 @@ Upstream comparison as of 2026-12-25.
 | [libretro/mame2003-plus-libretro#2177](https://github.com/libretro/mame2003-plus-libretro/pull/2177) | H6280 CPU state; battlera/actfancr HuC6270 and driver state | merged 2026-10-29 |
 | [libretro/mame2003-plus-libretro#2178](https://github.com/libretro/mame2003-plus-libretro/pull/2178) | Leave read-only banks of 1 MiB or more out of the save state | merged 2026-10-29 |
 | [libretro/blueMSX-libretro#212](https://github.com/libretro/blueMSX-libretro/pull/212) | Save cartridge SRAM/flash on unload; WD2793 track-position tags | closed 2026-12-25: upstream fixed the same bugs itself |
-| [libretro/gpsp#294](https://github.com/libretro/gpsp/pull/294) | RFU: validate packet sizes and senders (out-of-bounds write, missing break) | open, rebased 2026-12-25 (sender check only; upstream added the length checks itself) |
+| [libretro/gpsp#294](https://github.com/libretro/gpsp/pull/294) | RFU: validate packet sizes and senders (out-of-bounds write, missing break) | merged 2026-12-25 as [`d3f32e4`](https://github.com/libretro/gpsp/commit/d3f32e4) (sender check; upstream had added the length checks itself) |
 | [beebono/DSperate#34](https://github.com/beebono/DSperate/pull/34) | Deliver ARM9 IPC FIFO words to the ARM7 at their send time | merged 2026-10-29 |
 
 Prepared but not opened: melonDS DS (its contributing guide asks for PR text written by a person) — branch [`netpacket-wallclock-timeout`](https://github.com/Squirbie/melonds-ds/tree/netpacket-wallclock-timeout).

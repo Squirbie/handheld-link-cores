@@ -279,7 +279,7 @@ Some folders also include an `all-in-one/` patch against the base commit. Build 
 
 ## Upstream status
 
-These fixes help more people when they live upstream, so on 2026-10-29 we sent them there. Five have been merged so far (checked on 2026-12-25). The PR texts and the remaining candidates are in [`UPSTREAM.md`](UPSTREAM.md).
+These fixes help more people when they live upstream, so on 2026-10-29 we sent them there. Six have been merged so far (checked on 2026-12-25). The PR texts and the remaining candidates are in [`UPSTREAM.md`](UPSTREAM.md).
 
 | Upstream | Our base | Upstream commits since | Status |
 |---|---|---|---|
@@ -289,7 +289,7 @@ These fixes help more people when they live upstream, so on 2026-10-29 we sent t
 | FBNeo | v1.0.0.03 | 4,157 | Merged as a two-line source fix: [finalburnneo/FBNeo#2845](https://github.com/finalburnneo/FBNeo/pull/2845) |
 | DSperate | v3.0.3 | 411 | Merged (IPC FIFO timing): [beebono/DSperate#34](https://github.com/beebono/DSperate/pull/34) |
 | gambatte | `4041d5a` | 114 | Open: [libretro/gambatte-libretro#289](https://github.com/libretro/gambatte-libretro/pull/289) |
-| gpSP | `6d362f6` | 0 | Open (sender check; upstream added the length checks itself in December): [libretro/gpsp#294](https://github.com/libretro/gpsp/pull/294) |
+| gpSP | `6d362f6` | 0 | Merged 2026-12-25 (sender check; upstream added the length checks itself in December): [libretro/gpsp#294](https://github.com/libretro/gpsp/pull/294) |
 | blueMSX | `572c918` | 110 | Closed: upstream fixed the same two bugs itself ([libretro/blueMSX-libretro#212](https://github.com/libretro/blueMSX-libretro/pull/212)); the save-state completeness fixes are not sent yet |
 | MAME 2003-Plus | `61305d6` | 615 | The flag-bit fix landed upstream on 2026-10-24 ([#2131](https://github.com/libretro/mame2003-plus-libretro/pull/2131)). Merged: [#2177](https://github.com/libretro/mame2003-plus-libretro/pull/2177) (H6280 / battlera, re-tested on master: 0/300 → 300/300) and [#2178](https://github.com/libretro/mame2003-plus-libretro/pull/2178) (read-only banks). The Atari and Vs. System fixes need more work on current master |
 | mGBA Dual, GG Dual, FCEUmm, DOSBox Pure, Mahjong Pad | — | — | Not PR candidates: setup-specific features, or upstream rewrote the code |

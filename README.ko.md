@@ -279,7 +279,7 @@ make platform=unix
 
 ## 원본에 보내기
 
-이 고침들은 원본에 들어가야 더 많은 사람이 써요. 그래서 2026-10-29 에 원본에 보냈고, 지금까지 다섯 개가 받아들여졌어요(2026-12-25 확인). PR 글과 남은 후보는 [`UPSTREAM.md`](UPSTREAM.md)(영어) · [`UPSTREAM.ko.md`](UPSTREAM.ko.md)(한국어 요약)에 있어요.
+이 고침들은 원본에 들어가야 더 많은 사람이 써요. 그래서 2026-10-29 에 원본에 보냈고, 지금까지 여섯 개가 받아들여졌어요(2026-12-25 확인). PR 글과 남은 후보는 [`UPSTREAM.md`](UPSTREAM.md)(영어) · [`UPSTREAM.ko.md`](UPSTREAM.ko.md)(한국어 요약)에 있어요.
 
 | 원본 | 우리 바탕 | 그 뒤 원본 커밋 | 상태 |
 |---|---|---|---|
@@ -289,7 +289,7 @@ make platform=unix
 | FBNeo | v1.0.0.03 | 4,157 | 소스 두 줄로 받아들여짐: [finalburnneo/FBNeo#2845](https://github.com/finalburnneo/FBNeo/pull/2845) |
 | DSperate | v3.0.3 | 411 | IPC FIFO 박자 받아들여짐: [beebono/DSperate#34](https://github.com/beebono/DSperate/pull/34) |
 | gambatte | `4041d5a` | 114 | 열려 있음: [libretro/gambatte-libretro#289](https://github.com/libretro/gambatte-libretro/pull/289) |
-| gpSP | `6d362f6` | 0 | 열려 있음(보낸 기기 확인 — 길이 검사는 12월에 원본이 스스로 넣음): [libretro/gpsp#294](https://github.com/libretro/gpsp/pull/294) |
+| gpSP | `6d362f6` | 0 | 받아들여짐(12-25, 보낸 기기 확인 — 길이 검사는 12월에 원본이 스스로 넣음): [libretro/gpsp#294](https://github.com/libretro/gpsp/pull/294) |
 | blueMSX | `572c918` | 110 | 닫음 — 같은 버그 둘을 원본이 스스로 고침([libretro/blueMSX-libretro#212](https://github.com/libretro/blueMSX-libretro/pull/212)) — 상태 저장 전체 고침은 아직 |
 | MAME 2003-Plus | `61305d6` | 615 | 표시 비트 고침은 원본에 2026-10-24 들어감([#2131](https://github.com/libretro/mame2003-plus-libretro/pull/2131)). 받아들여짐: [#2177](https://github.com/libretro/mame2003-plus-libretro/pull/2177)(H6280 · 배틀 레인저스 — 최신판에서 다시 재 봄: 0/300 → 300/300) · [#2178](https://github.com/libretro/mame2003-plus-libretro/pull/2178)(읽기 전용 뱅크). 아타리 · Vs. 시스템은 최신판에 맞춰 더 손봐야 해요 |
 | mGBA Dual · GG Dual · FCEUmm · DOSBox Pure · 마작 패드 | — | — | 보낼 것 아님 — 우리 구성 전용이거나 원본이 그 코드를 새로 씀 |
