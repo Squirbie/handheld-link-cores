@@ -16,7 +16,7 @@ Upstream comparison as of 2026-12-25; PR states checked on 2026-12-26.
 | [libretro/gambatte-libretro#289](https://github.com/libretro/gambatte-libretro/pull/289) | Partial serial shift under HAVE_NETWORK; restore the cartridge before re-init on reset | open, rebased 2026-12-25 |
 | [libretro/mame2003-plus-libretro#2177](https://github.com/libretro/mame2003-plus-libretro/pull/2177) | H6280 CPU state; battlera/actfancr HuC6270 and driver state | merged 2026-10-29 |
 | [libretro/mame2003-plus-libretro#2178](https://github.com/libretro/mame2003-plus-libretro/pull/2178) | Leave read-only banks of 1 MiB or more out of the save state | merged 2026-10-29 |
-| [libretro/mame2003-plus-libretro#2261](https://github.com/libretro/mame2003-plus-libretro/pull/2261) | taito_l: `puzznic`'s MCU reply length in entries, not bytes | open (2026-12-26) |
+| [libretro/mame2003-plus-libretro#2261](https://github.com/libretro/mame2003-plus-libretro/pull/2261) | taito_l: `puzznic`'s MCU reply length in entries, not bytes | merged 2026-12-25 as [`ebedfe6`](https://github.com/libretro/mame2003-plus-libretro/commit/ebedfe6d) |
 | [libretro/libretro-fceumm#670](https://github.com/libretro/libretro-fceumm/pull/670) | fk23c: read the FS005's work RAM at $5000-$5FFF | open (2026-12-25) |
 | [libretro/gpsp#314](https://github.com/libretro/gpsp/pull/314) | serial_proto: pace the fake master so a Pokemon slave's queue does not fill up | merged 2026-12-25 as [`2fa6a6b`](https://github.com/libretro/gpsp/commit/2fa6a6bd) |
 | [libretro/blueMSX-libretro#212](https://github.com/libretro/blueMSX-libretro/pull/212) | Save cartridge SRAM/flash on unload; WD2793 track-position tags | closed 2026-12-25: upstream fixed the same bugs itself |

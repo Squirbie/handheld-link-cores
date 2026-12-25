@@ -16,7 +16,7 @@
 | [libretro/gambatte-libretro#289](https://github.com/libretro/gambatte-libretro/pull/289) | 직렬 바이트 밀림 · 부트롬 중 리셋 | 열려 있음 (12-25 새 원본에 맞춤) |
 | [libretro/mame2003-plus-libretro#2177](https://github.com/libretro/mame2003-plus-libretro/pull/2177) | H6280 · 배틀 레인저스 화면 칩(최신판 0/300 → 300/300) | 받아들여짐 (10-29) |
 | [libretro/mame2003-plus-libretro#2178](https://github.com/libretro/mame2003-plus-libretro/pull/2178) | 읽기 전용 큰 뱅크 빼기 | 받아들여짐 (10-29) |
-| [libretro/mame2003-plus-libretro#2261](https://github.com/libretro/mame2003-plus-libretro/pull/2261) | `puzznic` 보호 칩 답 길이를 개수로 | 열려 있음 (12-26) |
+| [libretro/mame2003-plus-libretro#2261](https://github.com/libretro/mame2003-plus-libretro/pull/2261) | `puzznic` 보호 칩 답 길이를 개수로 | 받아들여짐 (12-25, [`ebedfe6`](https://github.com/libretro/mame2003-plus-libretro/commit/ebedfe6d)) |
 | [libretro/libretro-fceumm#670](https://github.com/libretro/libretro-fceumm/pull/670) | FS005 작업용 램 $5000~$5FFF 읽기 | 열려 있음 (12-25) |
 | [libretro/gpsp#314](https://github.com/libretro/gpsp/pull/314) | 포켓몬 케이블 통신에서 손님 대기줄이 넘치지 않게 박자 맞추기 | 받아들여짐 (12-25, [`2fa6a6b`](https://github.com/libretro/gpsp/commit/2fa6a6bd)) |
 | [libretro/blueMSX-libretro#212](https://github.com/libretro/blueMSX-libretro/pull/212) | 끌 때 SRAM 저장 · WD2793 이름 | 닫음 (12-25, 원본이 같은 버그를 스스로 고침) |
