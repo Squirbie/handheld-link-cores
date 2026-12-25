@@ -58,6 +58,40 @@ Both scripts have safety checks. `patch_fbneo.py` writes only if the input file'
 - The input-table fix does not make that game a three-player game. The original is a two-player game, and P3 and P4 START only show up in the service-menu input test.
 - This is a prebuilt file that was patched, not a source rebuild. The source-level changes under [Build from source](#build-from-source) mean the same thing, but they have not been compiled or tested.
 
+## Source patch: faster Hyperstone games
+
+This one is separate from the byte-patched core above and has nothing to do with netplay. Korean puzzle and spot-the-difference boards from the late 1990s use a Hyperstone E1-32 CPU with an 8051 and a QS1000 for sound, and on a Cortex-A53 handheld they ran at half speed. [`0001-faster-hyperstone-mcs51-qs1000.patch`](patches/hyperstone/0001-faster-hyperstone-mcs51-qs1000.patch) applies to libretro/FBNeo at commit `a559778` and changes three things:
+
+1. **CPU:** a second instruction loop for GCC and Clang, with the registers kept in locals and direct memory access. Anything unusual goes to the normal interpreter, and the loop stops before the end of a timeslice and before timer events, so interrupts arrive at the same cycle as before.
+2. **8051:** timers are added up over several instructions and brought up to date when something needs them.
+3. **QS1000:** runs of the same sample are mixed in one go.
+
+Milliseconds per frame on an H700 at 1.5 GHz (16.7 is full speed), attract mode, both with the game's own "Speed Hacks" switch on where it has one:
+
+| Set | Stock core of the device | With this patch |
+|---|---|---|
+| `candy` | 40.3 | 17.6 |
+| `klondkp` | 41.9 | 13.0 |
+| `ironfort` | 33.2 | 14.3 |
+| `puzzlekg` | 30.9 | 17.1 |
+| `hidctch2` | 29.1 | 13.1 |
+| `nhidctch` | 29.0 | 12.7 |
+| `hidnctch` | 28.5 | 13.8 |
+| `landbrk` | 28.5 | 13.9 |
+| `penfan` | 24.2 | 11.5 |
+| `hidctch3` | 24.2 | 13.3 |
+
+**How it was checked:** the same source was built with and without the patch, and 39 Hyperstone games were run for 1,200 frames with scripted input, with "Speed Hacks" on and off. Picture, sound and the save state at the end were identical in all 78 runs. So were 900 frames each of 132 other games that use the 8051 or its relatives. On the same computer the patched build needed 56% of the time.
+
+```sh
+git clone https://github.com/libretro/FBNeo && cd FBNeo && git checkout a559778bdc4566fe6fa6c27947a320200faf7778
+git apply <this folder>/patches/hyperstone/0001-faster-hyperstone-mcs51-qs1000.patch
+cd src/burner/libretro && make generate-files && make platform=unix CC=aarch64-linux-gnu-gcc CXX=aarch64-linux-gnu-g++ -j8
+```
+
+- With Clang, add `-mllvm -enable-tail-merge=0 -mllvm -tail-dup-indirect-size=400 -mllvm -tail-dup-pred-size=40000 -mllvm -tail-dup-succ-size=40000 -mllvm -simplifycfg-sink-common=0` for `cpu/e132xs/e132xs.o`. Otherwise it folds all the jumps into one and part of the gain is lost.
+- There is no ready-made file for this patch in the releases. We have not sent it upstream: the maintainers prefer to keep speed work for small boards in separate builds.
+
 ## Core options
 
 None added or changed. The per-game RetroArch settings we used with it are in step 4 of the install notes below.
@@ -121,22 +155,21 @@ Run them in the order of [`patches/series`](patches/series). The header comments
 
 ### What is verified, and what is not
 
-- **Verified:** running the two scripts in order on the stock core gives a file that is byte-identical to the one on the devices. All four issues are still present on upstream `master`. The commit hash is the same in both repositories, libretro/FBNeo and finalburnneo/FBNeo (checked through their APIs on 2026-10-29). The evidence for the input-table fix is the service-menu test screen and the 40-frame input test.
+- **Verified:** running the two scripts in order on the stock core gives a file that is byte-identical to the one on the devices. On 2026-10-29 all four issues were still present on upstream `master`; for the state today see [Upstream status](#upstream-status). The commit hash is the same in both repositories, libretro/FBNeo and finalburnneo/FBNeo (checked through their APIs on 2026-10-29). The evidence for the input-table fix is the service-menu test screen and the 40-frame input test.
 - **Not verified:** where the stock core came from (build server, command line); rebuilding the fixes from source and testing them; whether one press of the `coin` fix gives exactly one credit; and F3 netplay with only `dram` or only `coin` installed (we did try `eeprom` alone, `eeprom` plus `dram`, and all three).
 
 ## Upstream status
 
-Checked against upstream `master` (finalburnneo/FBNeo) on 2026-10-29: **all four issues are still there.** Nothing has been sent yet. English PR drafts and the reasoning are in [`../MANIFEST.arcade.jsonl`](../MANIFEST.arcade.jsonl) (`upstream_pr_candidate` and `more_pr_candidates`) and are summarized in [`UPSTREAM.md`](../../UPSTREAM.md).
+Checked against upstream (libretro/FBNeo at `a559778`) on 2026-12-25: **two of the four issues are fixed there.**
 
 | Fix | On upstream |
 |---|---|
-| Input table (`grainbow`) | `GrainbowInputList` in `d_legionna.cpp` still has `P3 Start = DrvJoy1 + 8` and `P4 Start = DrvJoy1 + 9`, overlapping `P2 Up` and `P2 Down`. That file was last changed on 2026-10-02. |
-| `eeprom` | `EEPROMScan` still scans `eeprom_data` only under `ACB_RUNAHEAD` (the recording flag `ACB_EEPROM` is separate). The `ACB_NET_OPT` flag exists but is not used there. |
+| Input table (`grainbow`) | **Fixed.** We sent it as [#2845](https://github.com/finalburnneo/FBNeo/pull/2845), merged on 2026-10-29. |
+| `eeprom` | **Fixed** by the maintainers in November 2026: `EEPROMScan` now scans `eeprom_data` for `ACB_NET_OPT` as well. |
 | `dram` | The "All Ram" range in F3 `DrvScan` still runs from `TaitoRamStart` to `TaitoRamEnd`, ES5510 DRAM included. |
 | `coin` | `previous_coin` is still a `static UINT8` outside the state and is not saved with `SCAN_VAR`. |
 
-- **The input-table fix is the one clear bug fix and worth sending.** It is two lines and still present upstream. The evidence: the service-menu input test screen, the 40-frame input test, MAME's system port `0x10074c` (START3 and START4 are `0x0100` and `0x0200`, which are `DrvJoy3` bits 8 and 9), and the check on nine other games. One caution: we verified it by changing 2 bytes in a prebuilt core, so it needs a source-build check before we send it. The place to send it is finalburnneo/FBNeo, where the drivers live.
-- **The three F3 netplay fixes should not go in as a PR yet.** We tested them only as byte patches on a prebuilt file, in a virtual machine and on two devices, and `coin` changes the meaning of the coin signal (level instead of edge). Rebuild them from source and test first, then open an issue that describes what we saw (state size, divergence, EEPROM) and ask the maintainers for their opinion.
+- **The two that are left concern F3 netplay only.** We tested them as byte patches on a prebuilt file, and `coin` changes the meaning of the coin signal (level instead of edge). They need a source build and another round of tests before we send them.
 
 ## License
 

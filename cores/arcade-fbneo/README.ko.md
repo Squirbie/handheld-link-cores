@@ -58,6 +58,40 @@ FBNeo 는 레트로아크의 올인원 오락실 코어예요. 우리는 이 코
 - 입력표 고침으로 이 게임이 3인용이 되는 건 아니에요. 원작은 2인용이고, P3 · P4 START 는 서비스 메뉴 입력 시험 칸에만 보여요.
 - 소스로 새로 빌드해 시험한 것이 아니라 **이미 빌드된 파일을 고친 것**이에요. [소스에서 빌드](#소스에서-빌드)의 소스 수정은 같은 뜻이지만 컴파일해 시험하지는 않았어요.
 
+## 소스 패치: 하이퍼스톤 게임 속도
+
+위의 바이트 패치 코어와는 따로이고, 넷플레이와도 상관없는 고침이에요. 1990년대 후반의 한국 퍼즐 · 틀린 그림 찾기 기판은 하이퍼스톤 E1-32 CPU 에 소리는 8051 과 QS1000 을 쓰는데, Cortex-A53 휴대기에서는 절반 속도로 돌았어요. [`0001-faster-hyperstone-mcs51-qs1000.patch`](patches/hyperstone/0001-faster-hyperstone-mcs51-qs1000.patch) 는 libretro/FBNeo 커밋 `a559778` 에 걸리고, 세 가지를 바꿔요.
+
+1. **CPU**: GCC 와 Clang 에서 쓰는 두 번째 명령 처리 고리를 더했어요. 레지스터를 지역 변수로 두고 메모리를 바로 읽어요. 드문 명령은 원래 인터프리터로 넘기고, 시간 조각이 끝나기 전과 타이머가 울리기 전에 멈추기 때문에 인터럽트가 전과 같은 박자에 들어와요.
+2. **8051**: 타이머를 명령마다 올리지 않고 모아 뒀다가 필요할 때 맞춰요.
+3. **QS1000**: 같은 값이 이어지는 구간은 한 번에 섞어요.
+
+H700(1.5GHz)에서 한 장을 만드는 데 걸린 시간이에요(밀리초, 16.7 이면 제 속도). 게임을 켜 두기만 한 화면이고, 'Speed Hacks' 스위치가 있는 게임은 양쪽 모두 켰어요.
+
+| 세트 | 기기에 원래 있던 코어 | 이 패치를 건 코어 |
+|---|---|---|
+| `candy` | 40.3 | 17.6 |
+| `klondkp` | 41.9 | 13.0 |
+| `ironfort` | 33.2 | 14.3 |
+| `puzzlekg` | 30.9 | 17.1 |
+| `hidctch2` | 29.1 | 13.1 |
+| `nhidctch` | 29.0 | 12.7 |
+| `hidnctch` | 28.5 | 13.8 |
+| `landbrk` | 28.5 | 13.9 |
+| `penfan` | 24.2 | 11.5 |
+| `hidctch3` | 24.2 | 13.3 |
+
+**어떻게 확인했나**: 같은 소스를 패치 없이 한 번, 걸고 한 번 빌드해서 하이퍼스톤 게임 39개를 정해 둔 입력으로 1,200장씩, 'Speed Hacks' 를 켜고 끄며 돌렸어요. 78번 모두 화면 · 소리 · 마지막 상태 저장이 똑같았어요. 8051 계열을 쓰는 다른 게임 132개도 900장씩 돌려서 똑같은 것을 확인했어요. 같은 컴퓨터에서 걸린 시간은 56% 로 줄었어요.
+
+```sh
+git clone https://github.com/libretro/FBNeo && cd FBNeo && git checkout a559778bdc4566fe6fa6c27947a320200faf7778
+git apply <이 폴더>/patches/hyperstone/0001-faster-hyperstone-mcs51-qs1000.patch
+cd src/burner/libretro && make generate-files && make platform=unix CC=aarch64-linux-gnu-gcc CXX=aarch64-linux-gnu-g++ -j8
+```
+
+- Clang 으로 빌드할 때는 `cpu/e132xs/e132xs.o` 에 `-mllvm -enable-tail-merge=0 -mllvm -tail-dup-indirect-size=400 -mllvm -tail-dup-pred-size=40000 -mllvm -tail-dup-succ-size=40000 -mllvm -simplifycfg-sink-common=0` 을 더해 주세요. 그러지 않으면 갈림길이 하나로 합쳐져서 빨라지는 폭이 줄어요.
+- 릴리즈에는 이 패치를 건 파일이 따로 없어요. 원본에는 보내지 않았어요. 원본을 돌보는 분들이 작은 기기용 속도 고침은 따로 두는 쪽을 바라기 때문이에요.
+
 ## 코어 옵션
 
 추가하거나 바꾼 옵션은 없어요. 함께 쓴 게임별 레트로아크 설정은 아래 넣는 법 4번에 있어요.
@@ -121,22 +155,21 @@ python3 -I patches/patch_grainbow.py step1.so                                   
 
 ### 확인한 것과 못 한 것
 
-- **확인함**: 스크립트 두 개를 순서대로 돌려 원래 코어에서 기기 파일과 바이트까지 같은 결과가 나와요. 원본 `master` 에서 네 곳이 그대로예요. 두 저장소(libretro/FBNeo · finalburnneo/FBNeo)의 커밋 해시가 같아요(API 로 확인, 2026-10-29). 입력표 고침의 근거는 서비스 메뉴 시험 화면과 40장 입력 시험이에요.
+- **확인함**: 스크립트 두 개를 순서대로 돌려 원래 코어에서 기기 파일과 바이트까지 같은 결과가 나와요. 2026-10-29 에는 원본 `master` 에 네 곳이 그대로였고, 지금 상태는 [원본에 보내기](#원본에-보내기)에 있어요. 두 저장소(libretro/FBNeo · finalburnneo/FBNeo)의 커밋 해시가 같아요(API 로 확인, 2026-10-29). 입력표 고침의 근거는 서비스 메뉴 시험 화면과 40장 입력 시험이에요.
 - **못 함**: 원래 코어의 출처(빌드 서버 · 명령줄) 확인, 소스에서 새로 빌드해 같은 고침을 시험, `coin` 고침의 '한 번 = 1 크레디트' 확인, F3 넷플레이를 `dram` 만 또는 `coin` 만 따로 넣어 보는 시험(`eeprom` 단독 · `eeprom + dram` · 셋 모두는 해 봤어요).
 
 ## 원본에 보내기
 
-2026-10-29 에 원본 `master`(finalburnneo/FBNeo)와 견줘 확인했어요. **네 가지 모두 아직 그대로예요.** 아직 아무것도 보내지 않았어요. 영어 PR 초안과 판단 이유는 [`../MANIFEST.arcade.jsonl`](../MANIFEST.arcade.jsonl) 의 `upstream_pr_candidate` · `more_pr_candidates` 에 있고, [`UPSTREAM.md`](../../UPSTREAM.md) 에 요약돼 있어요.
+2026-12-25 에 원본(libretro/FBNeo `a559778`)과 견줘 확인했어요. **네 가지 가운데 둘은 원본에서 고쳐졌어요.**
 
 | 고침 | 원본에서 |
 |---|---|
-| 입력표 (`grainbow`) | `d_legionna.cpp` 의 `GrainbowInputList` 에 `P3 Start = DrvJoy1 + 8`, `P4 Start = DrvJoy1 + 9` 가 `P2 Up` · `P2 Down` 과 겹친 채 남아 있어요. 이 파일의 마지막 변경은 2026-10-02 예요. |
-| `eeprom` | `EEPROMScan` 이 `eeprom_data` 를 `ACB_RUNAHEAD` 안에서만 담아요(녹화용 `ACB_EEPROM` 은 따로예요). `ACB_NET_OPT` 플래그는 있지만 여기엔 안 써요. |
+| 입력표 (`grainbow`) | **고쳐졌어요.** 저희가 보낸 [#2845](https://github.com/finalburnneo/FBNeo/pull/2845) 가 2026-10-29 에 받아들여졌어요. |
+| `eeprom` | 2026년 11월에 원본 쪽에서 **고쳤어요.** 이제 `EEPROMScan` 이 `ACB_NET_OPT` 일 때도 `eeprom_data` 를 담아요. |
 | `dram` | F3 `DrvScan` 의 "All Ram" 이 `TaitoRamStart` ~ `TaitoRamEnd`(ES5510 DRAM 포함) 그대로예요. |
 | `coin` | `previous_coin` 이 상태 밖의 `static UINT8` 이고 `SCAN_VAR` 로 안 담겨요. |
 
-- **입력표 고침이 가장 분명한 버그 고침이고, 보낼 만해요.** 두 줄이고 원본에 아직 있어요. 근거는 서비스 메뉴 입력 시험 화면, 40장 입력 시험, MAME 시스템 포트 `0x10074c` 의 START3 · START4(`0x0100` · `0x0200` = `DrvJoy3` 비트 8 · 9), 다른 9게임 확인이에요. 주의할 점은 우리 검증이 미리 빌드된 코어의 2바이트를 바꾼 것이라, 보내기 전에 소스 빌드로 한 번 확인해야 한다는 거예요. 보낼 곳은 드라이버가 있는 finalburnneo/FBNeo 예요.
-- **F3 넷플레이 세 가지는 아직 PR 로 보내지 않는 편이 좋아요.** 미리 빌드된 파일에 바이트 패치로 넣어 가상 머신 · 두 기기에서만 시험했고, `coin` 은 동전 신호의 뜻이 바뀌어요(누르는 동안 신호). 소스로 다시 만들어 시험한 뒤, 먼저 이슈로 현상(상태 크기 · 갈라짐 · EEPROM)과 의견을 묻는 편이 좋아요.
+- **남은 둘은 F3 넷플레이에만 관계가 있어요.** 미리 빌드된 파일에 바이트 패치로만 시험했고, `coin` 은 동전 신호의 뜻이 바뀌어요(누르는 동안 신호). 소스로 다시 빌드해서 한 번 더 시험한 뒤에 보내는 게 맞아요.
 
 ## 라이선스
 
