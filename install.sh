@@ -170,7 +170,7 @@ pkg_meta() {
       M_LIBS="bluemsx_libretro.so=bluemsx_libretro.so!"
       M_HINT="none needed: it replaces blueMSX under its own name" ;;
     nes-fceumm-mapper14)
-      M_SYS="NES / Famicom"; M_DESC="work RAM for mapper 14 (replaces the stock FCEUmm)"
+      M_SYS="NES / Famicom"; M_DESC="work RAM for mappers 14 and 176 (replaces the stock FCEUmm)"
       M_LIBS="fceumm_libretro.so=fceumm_libretro.so!"
       M_HINT="none needed: it replaces FCEUmm under its own name" ;;
     dos-dosbox-pure-ipx)

@@ -1,0 +1,27 @@
+--- a/src/mappers/mapper176.c
++++ b/src/mappers/mapper176.c
+@@ -293,6 +293,15 @@
+       CartBW(A, V);
+ }
+ 
++/* hanbang: with the RAM configuration register on and the $5xxx registers off (FS005),
++ * $5000-$5FFF is work RAM. Write5000 already stores there; without this handler reads were open bus. */
++static uint8 Read5000(uint32 A)
++{
++   if (WRAM_EXTENDED && !FK23_ENABLED)
++      return CartBR(A);
++   return cpu.openbus;
++}
++
+ static void Write8000(uint32 A, uint8 V)
+ {
+    latch = V;
+@@ -441,6 +450,8 @@
+    if (WRAMSIZE)
+    {
+       SetReadHandler(0x6000, 0x7FFF, CartBR);
++      if (subType == 2)
++         SetReadHandler(0x5000, 0x5FFF, Read5000); /* hanbang */
+       SetWriteHandler(0x6000, 0x7FFF, CartBW);
+       FCEU_CheatAddRAM(WRAMSIZE >> 10, 0x6000, WRAM);
+    }

@@ -79,7 +79,7 @@ MAME 2003-Plus save states now carry the scheduler, timers, IRQ queues and board
 
 **🧰 Small fixes that matter**
 
-MSX in-game saves that stick, work RAM for NES mapper 14, DOS IPX netplay without crashes, and arcade mahjong keys on a gamepad.
+MSX in-game saves that stick, work RAM for NES mappers 14 and 176, DOS IPX netplay without crashes, and arcade mahjong keys on a gamepad.
 
 </td>
 </tr>
@@ -122,7 +122,7 @@ Real screens from two RG35XX Pro handhelds linked over Wi-Fi. Left is device 1 (
 | Neo Geo Pocket | [`ngp-mednafen-dual`](cores/ngp-mednafen-dual/) | Links two consoles through serial channel 0 and the BIOS link calls, with deterministic clock, flash and Z80 state. Adds per-player saves and paired versions (Card Fighters SNK ↔ Capcom, Dive Alert Becky ↔ Matt). | [beetle-ngp-libretro](https://github.com/libretro/beetle-ngp-libretro) `139fe34` |
 | Game Gear | [`gg-genesisplusgx-dual`](cores/gg-genesisplusgx-dual/) | Emulates the Gear-to-Gear cable (parallel, UART serial and NMI) and runs two consoles line by line. Each player keeps their own save. | [Genesis Plus GX](https://github.com/libretro/Genesis-Plus-GX) `302fe82` |
 | MSX | [`msx-bluemsx`](cores/msx-bluemsx/) | In-game saves (cartridge SRAM and flash) are written to files, disk swapping works, and save states are complete and repeatable, so two-device netplay no longer drifts apart. | [blueMSX-libretro](https://github.com/libretro/blueMSX-libretro) `572c918` |
-| NES / Famicom | [`nes-fceumm-mapper14`](cores/nes-fceumm-mapper14/) | Gives mapper 14 (SL1632) 8 KB of work RAM and sends $6000–$7FFF writes to it, which fixes the black screen in a fan translation of Downtown Special. | [libretro-fceumm](https://github.com/libretro/libretro-fceumm) `63643ba` |
+| NES / Famicom | [`nes-fceumm-mapper14`](cores/nes-fceumm-mapper14/) | Gives mapper 14 (SL1632) 8 KB of work RAM and sends $6000–$7FFF writes to it, which fixes the black screen in a fan translation of Downtown Special. Mapper 176 submapper 2 (FS005) can read its $5000–$5FFF work RAM, so a fan translation of Chaos World no longer needs Mesen. | [libretro-fceumm](https://github.com/libretro/libretro-fceumm) `63643ba` |
 | DOS | [`dos-dosbox-pure-ipx`](cores/dos-dosbox-pure-ipx/) | Restarts DOS once when netplay begins, so IPX and the modem start clean and RetroArch no longer crashes when you host Heretic or Hexen over IPX. | [DOSBox Pure](https://codeberg.org/schelling/dosbox-pure) 0.9.9 |
 | Arcade | [`arcade-mame2003-plus`](cores/arcade-mame2003-plus/) | Save states now hold the scheduler, timers, IRQ queues, CPUs and per-board video memory, so netplay guests stop going blank or drifting. Games flagged "imperfect sound" or "wrong colors" can save state again, and large read-only ROM banks stay out of states. | [mame2003-plus-libretro](https://github.com/libretro/mame2003-plus-libretro) `61305d6` |
 | Arcade | [`arcade-fbneo`](cores/arcade-fbneo/) | A 9-byte machine-code patch to the stock core: EEPROM goes into netplay states, Taito F3's unused 4 MB DRAM stays out (4.8 MB → 0.63 MB), and one driver's input table no longer maps P3/P4 Start onto P2 Up/Down. | [FBNeo](https://github.com/libretro/FBNeo) v1.0.0.03 |
@@ -187,7 +187,7 @@ sh install.sh --list     # package names and what is installed
 | Arcade netplay that stays in sync (non-commercial license) | `arcade-mame2003-plus` or `arcade-fbneo` |
 | Mahjong keys on the gamepad for arcade mahjong games (non-commercial license) | `arcade-mahjong-pad` (adds the two arcade packages it needs) |
 | MSX saves that stick and MSX netplay that stays in sync | `msx-bluemsx` |
-| Work RAM for NES mapper 14 (a fan translation that stopped at a black screen) | `nes-fceumm-mapper14` |
+| Work RAM for NES mappers 14 and 176 (two fan translations that stopped at a black screen) | `nes-fceumm-mapper14` |
 | DOS IPX netplay without crashes | `dos-dosbox-pure-ipx` |
 | The one-button **Join / Solo** prompt, per-player saves, DS direct link | `knulli-scripts` (recommended with the cores above) |
 | Everything | `--all` |

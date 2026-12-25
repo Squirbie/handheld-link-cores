@@ -2,7 +2,7 @@
 20380390bed1c8042b5264b259d16e85  2627720  dosbox_pure_hb_ipx_libretro.so
 c942499fc72a61400d4e6a486841fb37  77036704  fbneo_libretro.so
 92e23de148cb45fb645cc270cba95bfd  72584  fbneo_mj_libretro.so
-d944c5c6451efea1aaab950317886426  4261840  fceumm_libretro.so
+086d17747d3922b1939ea85b5279fe53  4261840  fceumm_libretro.so
 6f8f87ffaa681219e250b6baf4342ab7  4367384  gambatte_libretro.so
 2db4468dac16b8754d268e90348639a0  11984232  genesisplusgx_gg_dual_libretro.so
 cc334089028ce9e3051635c8a181df0d  788544  gpsp_libretro.so

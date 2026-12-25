@@ -79,7 +79,7 @@ MAME 2003-Plus 상태 저장에 스케줄러 · 타이머 · IRQ 대기줄 · �
 
 **🧰 작지만 중요한 고침**
 
-MSX 게임 안 저장이 파일로 남고, 패미컴 매퍼 14 에 작업용 램이 생기고, DOS IPX 넷플레이가 꺼지지 않고, 오락실 마작 키를 패드로 쳐요.
+MSX 게임 안 저장이 파일로 남고, 패미컴 매퍼 14 · 176 의 작업용 램이 제대로 돌고, DOS IPX 넷플레이가 꺼지지 않고, 오락실 마작 키를 패드로 쳐요.
 
 </td>
 </tr>
@@ -122,7 +122,7 @@ MSX 게임 안 저장이 파일로 남고, 패미컴 매퍼 14 에 작업용 램
 | 네오지오 포켓 | [`ngp-mednafen-dual`](cores/ngp-mednafen-dual/README.ko.md) | 직렬 채널 0 과 바이오스 통신 함수로 두 대를 잇고, 시계 · 플래시 · Z80 상태를 결정적으로 만들었어요. 각자 세이브와 짝 게임(카드 파이터즈 SNK ↔ 캡콤, 다이브 얼러트 베키 ↔ 매트)을 더했어요. | [beetle-ngp-libretro](https://github.com/libretro/beetle-ngp-libretro) `139fe34` |
 | 게임기어 | [`gg-genesisplusgx-dual`](cores/gg-genesisplusgx-dual/README.ko.md) | 기어 투 기어 케이블(병렬 · 직렬 UART · NMI)을 흉내 내 두 대를 줄 단위로 번갈아 돌려요. 각자 자기 세이브도 돼요. | [Genesis Plus GX](https://github.com/libretro/Genesis-Plus-GX) `302fe82` |
 | MSX | [`msx-bluemsx`](cores/msx-bluemsx/README.ko.md) | 게임 안 저장(카트리지 SRAM · 플래시)이 파일로 남고, 디스크 바꾸기가 먹고, 상태 저장이 빠짐없고 늘 같아서 두 기기 넷플레이가 갈라지지 않아요. | [blueMSX-libretro](https://github.com/libretro/blueMSX-libretro) `572c918` |
-| 패미컴 | [`nes-fceumm-mapper14`](cores/nes-fceumm-mapper14/README.ko.md) | 매퍼 14(SL1632)에 작업용 램 8KB 를 붙이고 $6000~$7FFF 쓰기를 그 램으로 보내, Downtown Special 한글화 롬의 검은 화면을 고쳤어요. | [libretro-fceumm](https://github.com/libretro/libretro-fceumm) `63643ba` |
+| 패미컴 | [`nes-fceumm-mapper14`](cores/nes-fceumm-mapper14/README.ko.md) | 매퍼 14(SL1632)에 작업용 램 8KB 를 붙이고 $6000~$7FFF 쓰기를 그 램으로 보내, Downtown Special 한글화 롬의 검은 화면을 고쳤어요. 매퍼 176 서브매퍼 2(FS005)의 $5000~$5FFF 작업용 램도 읽어서, Chaos World 한글화 롬을 메센 없이 켜요. | [libretro-fceumm](https://github.com/libretro/libretro-fceumm) `63643ba` |
 | DOS | [`dos-dosbox-pure-ipx`](cores/dos-dosbox-pure-ipx/README.ko.md) | 넷플레이가 시작되면 DOS 를 한 번 다시 켜서 IPX · 모뎀이 처음부터 켜지게 했어요. 헤러틱 · 헥센 IPX 방을 열 때 레트로아크가 꺼지지 않아요. | [DOSBox Pure](https://codeberg.org/schelling/dosbox-pure) 0.9.9 |
 | 오락실 | [`arcade-mame2003-plus`](cores/arcade-mame2003-plus/README.ko.md) | 상태 저장에 스케줄러 · 타이머 · IRQ 대기줄 · CPU · 기판별 비디오 메모리를 담아 넷플레이 손님 화면이 비거나 어긋나지 않아요. '소리 불완전 · 색 틀림' 표시 게임도 다시 상태 저장이 되고, 읽기 전용 큰 롬 뱅크는 상태에서 빠져요. | [mame2003-plus-libretro](https://github.com/libretro/mame2003-plus-libretro) `61305d6` |
 | 오락실 | [`arcade-fbneo`](cores/arcade-fbneo/README.ko.md) | 순정 코어의 기계어 9바이트만 고쳤어요: EEPROM 을 넷플레이 상태에 담고, 타이토 F3 의 안 쓰는 4MB DRAM 을 빼고(4.8MB → 0.63MB), 한 드라이버 입력표에서 P3/P4 START 가 2P 위/아래를 덮던 것을 고쳤어요. | [FBNeo](https://github.com/libretro/FBNeo) v1.0.0.03 |
@@ -187,7 +187,7 @@ sh install.sh --list     # 꾸러미 이름과 이미 넣은 것
 | 안 어긋나는 오락실 넷플레이 (비상업 라이선스) | `arcade-mame2003-plus` 또는 `arcade-fbneo` |
 | 오락실 마작 게임을 게임패드로 (비상업 라이선스) | `arcade-mahjong-pad` (필요한 오락실 꾸러미 둘도 같이 넣어요) |
 | 저장이 되는 MSX · 안 어긋나는 MSX 넷플레이 | `msx-bluemsx` |
-| NES 매퍼 14 작업 램 (검은 화면에서 멈추던 한글화 롬) | `nes-fceumm-mapper14` |
+| NES 매퍼 14 · 176 작업용 램 (검은 화면에서 멈추던 한글화 롬 둘) | `nes-fceumm-mapper14` |
 | 튕김 없는 DOS IPX 넷플레이 | `dos-dosbox-pure-ipx` |
 | 한 버튼 **같이하기 / 혼자 하기** 창 · 사람마다 자기 세이브 · DS 직접 연결 | `knulli-scripts` (위 코어들과 같이 넣기를 권해요) |
 | 전부 | `--all` |
