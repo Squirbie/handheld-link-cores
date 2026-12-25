@@ -1,0 +1,168 @@
+--- a/src/machine/model1_machine.c
++++ b/src/machine/model1_machine.c
+@@ -59,7 +59,7 @@
+ 	UINT32 v;
+ 	if(fifoout_wpos == fifoout_rpos) {
+ 		logerror("TGP FIFOOUT underflow (%x)\n", activecpu_get_pc());
+-		exit(0);
++		return 0;
+ 	}
+ 	v = fifoout_data[fifoout_rpos++];
+ 	if(fifoout_rpos == FIFO_SIZE)
+@@ -1791,24 +1791,24 @@
+ 	}
+ }
+ 
++static UINT32 copro_r_cur, copro_w_cur;
++
+ READ16_HANDLER( model1_tgp_copro_r )
+ {
+-	static UINT32 cur;
+ 	if(!offset) {
+-		cur = fifoout_pop();
+-		return cur;
++		copro_r_cur = fifoout_pop();
++		return copro_r_cur;
+ 	} else
+-		return cur >> 16;
++		return copro_r_cur >> 16;
+ }
+ 
+ WRITE16_HANDLER( model1_tgp_copro_w )
+ {
+-	static UINT32 cur;
+ 	if(offset) {
+-		cur = (cur & 0x0000ffff) | (data << 16);
+-		fifoin_push(cur);
++		copro_w_cur = (copro_w_cur & 0x0000ffff) | (data << 16);
++		fifoin_push(copro_w_cur);
+ 	} else
+-		cur = (cur & 0xffff0000) | data;
++		copro_w_cur = (copro_w_cur & 0xffff0000) | data;
+ }
+ 
+ READ16_HANDLER( model1_tgp_copro_adr_r )
+@@ -1841,6 +1841,43 @@
+ 	}
+ }
+ 
++/* The TGP can be in the middle of taking the parameters of a function when a
++   state is saved, so the pending callback has to be saved as well.
++   0 = waiting for a function number, -1 = unknown function, n = ftab[n-1] */
++static int fifoin_cb_id;
++
++static void tgp_presave(void)
++{
++	struct function *ftab = model1_swa ? ftab_swa : ftab_vf;
++	int i;
++
++	if(fifoin_cb == dump)
++		fifoin_cb_id = -1;
++	else {
++		fifoin_cb_id = 0;
++		for(i = 0; ftab[i].cb; i++)
++			if(ftab[i].cb == fifoin_cb) {
++				fifoin_cb_id = i+1;
++				break;
++			}
++	}
++}
++
++static void tgp_postload(void)
++{
++	struct function *ftab = model1_swa ? ftab_swa : ftab_vf;
++	int i, n;
++
++	for(n = 0; ftab[n].cb; n++);
++	i = fifoin_cb_id;
++	if(i > 0 && i <= n)
++		fifoin_cb = ftab[i-1].cb;
++	else if(i < 0)
++		fifoin_cb = dump;
++	else
++		fifoin_cb = model1_swa ? function_get_swa : function_get_vf;
++}
++
+ void model1_tgp_reset(int swa)
+ {
+ 	ram_adr = 0;
+@@ -1879,4 +1916,22 @@
+ 	state_save_register_int   ("tgp", 0, "mat_stack_pos", &mat_stack_pos);
+ 	state_save_register_float ("tgp", 0, "acc",           &acc, 1);
+ 	state_save_register_UINT32("tgp", 0, "list_length",   &list_length, 1);
++	state_save_register_int   ("tgp", 0, "fifoin_cbcount", &fifoin_cbcount);
++	state_save_register_int   ("tgp", 0, "fifoin_cb_id",  &fifoin_cb_id);
++	state_save_register_UINT32("tgp", 0, "copro_r_cur",   &copro_r_cur, 1);
++	state_save_register_UINT32("tgp", 0, "copro_w_cur",   &copro_w_cur, 1);
++	state_save_register_float ("tgp", 0, "vf_xmin",       &tgp_vf_xmin, 1);
++	state_save_register_float ("tgp", 0, "vf_xmax",       &tgp_vf_xmax, 1);
++	state_save_register_float ("tgp", 0, "vf_zmin",       &tgp_vf_zmin, 1);
++	state_save_register_float ("tgp", 0, "vf_zmax",       &tgp_vf_zmax, 1);
++	state_save_register_float ("tgp", 0, "vf_ygnd",       &tgp_vf_ygnd, 1);
++	state_save_register_float ("tgp", 0, "vf_yflr",       &tgp_vf_yflr, 1);
++	state_save_register_float ("tgp", 0, "vf_yjmp",       &tgp_vf_yjmp, 1);
++	state_save_register_float ("tgp", 0, "vr_circx",      &tgp_vr_circx, 1);
++	state_save_register_float ("tgp", 0, "vr_circy",      &tgp_vr_circy, 1);
++	state_save_register_float ("tgp", 0, "vr_circrad",    &tgp_vr_circrad, 1);
++	state_save_register_float ("tgp", 0, "vr_cbox",        tgp_vr_cbox, 12);
++	state_save_register_int   ("tgp", 0, "vr_select",     &tgp_vr_select);
++	state_save_register_func_presave(tgp_presave);
++	state_save_register_func_postload(tgp_postload);
+ }
+--- a/src/drivers/model1.c
++++ b/src/drivers/model1.c
+@@ -52,12 +52,20 @@
+ 	return 0xffff;
+ }
+ 
++static int model1_bank;
++
++static void model1_bank_postload(void)
++{
++	cpu_setbank(1, memory_region(REGION_CPU1) + 0x1000000 + 0x100000*model1_bank);
++}
++
+ static WRITE16_HANDLER( bank_w )
+ {
+ 	if(ACCESSING_LSB) {
+ 		switch(data & 0xf) {
+ 		case 0x1: /* 100000-1fffff data roms banking */
+-			cpu_setbank(1, memory_region(REGION_CPU1) + 0x1000000 + 0x100000*((data >> 4) & 0xf));
++			model1_bank = (data >> 4) & 0xf;
++			cpu_setbank(1, memory_region(REGION_CPU1) + 0x1000000 + 0x100000*model1_bank);
+ 			logerror("BANK %x\n", 0x1000000 + 0x100000*((data >> 4) & 0xf));
+ 			break;
+ 		case 0x2: /* 200000-2fffff data roms banking (unused, all known games have only one bank) */
+@@ -125,6 +133,7 @@
+ 
+ static MACHINE_INIT(model1)
+ {
++	model1_bank = 0;
+ 	cpu_setbank(1, memory_region(REGION_CPU1) + 0x1000000);
+ 	irq_init();
+ 	model1_tgp_reset(!strcmp(Machine->gamedrv->name, "swa") || !strcmp(Machine->gamedrv->name, "wingwar"));
+@@ -140,6 +149,13 @@
+ 	/* init the sound FIFO */
+ 	fifo_rptr = fifo_wptr = 0;
+ 	memset(to_68k, 0, sizeof(to_68k));
++
++	state_save_register_int   ("model1", 0, "bank",      &model1_bank);
++	state_save_register_int   ("model1", 0, "last_irq",  &last_irq);
++	state_save_register_int   ("model1", 0, "fifo_wptr", &fifo_wptr);
++	state_save_register_int   ("model1", 0, "fifo_rptr", &fifo_rptr);
++	state_save_register_INT32 ("model1", 0, "to_68k",     (INT32 *)to_68k, FIFO_SIZE);
++	state_save_register_func_postload(model1_bank_postload);
+ }
+ 
+ static READ16_HANDLER( network_ctl_r )
+--- a/src/mame2003/mame2003.c
++++ b/src/mame2003/mame2003.c
+@@ -173,7 +173,7 @@
+ #ifndef GIT_VERSION
+ #define GIT_VERSION ""
+ #endif
+-  info->library_version = GIT_VERSION "-blankfix1-bf9";
++  info->library_version = GIT_VERSION "-blankfix1-bf11";
+   info->valid_extensions = "zip";
+   info->need_fullpath = true;
+   info->block_extract = true;

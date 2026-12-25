@@ -315,6 +315,18 @@ make platform=unix
 </details>
 
 <details>
+<summary><b>손님이 붙었다가 5초쯤 뒤에 끊겨요. 왜 그런가요?</b></summary>
+
+상태 저장이 큰 게임(주로 나중에 나온 오락실 기판)에서 생겨요. 레트로아크 1.22 방장은 소켓 보내기 버퍼에 들어가는 만큼(우리 기기에서 약 230KB)만 보내고, 나머지는 안 보낸 채 손님을 기다리다가 5초 뒤에 끊어요. 레트로아크 개발판은 기다리는 동안에도 계속 보내게 고쳐졌어요. 1.22 에서는 게임을 켜기 전에 두 기기에서 버퍼를 키우면 돼요(root 로, 다시 켜기 전까지 유지돼요).
+
+```sh
+echo "4096 4194304 8388608" > /proc/sys/net/ipv4/tcp_wmem
+```
+
+[`knulli-scripts/`](knulli-scripts/) 의 훅이 게임을 켤 때마다 이걸 해 줘요.
+</details>
+
+<details>
 <summary><b>이걸 넣은 기기를 팔아도 되나요?</b></summary>
 
 MAME 2003-Plus · FBNeo · Genesis Plus GX 가 든 채로는 안 돼요 — 비상업 라이선스예요. GPL · MPL 코어는 소스(이 패치들)를 함께 내놓는 등 조건을 지키면 돼요.

@@ -8,9 +8,9 @@
 
 | | |
 |---|---|
-| Core file | `mame2003_plus_libretro.so`, 42,816,416 bytes, aarch64 Linux (in the release zip `arcade-mame2003-plus-linux-aarch64.zip`) |
-| Version | Version label `61305d6-blankfix1-bf9`. The first patch's name stayed in the label, ten more patches are included, and the last one adds `-bf9`. Internal build name: "bf9" |
-| md5 | `5dbeaf459d9c05a5eb175a286c7ed4a7`<br>sha256 `c5750587ae054213bffce5462f97647a5e691312609cdf7203fbd35acba08be4` |
+| Core file | `mame2003_plus_libretro.so`, 42,818,296 bytes, aarch64 Linux (in the release zip `arcade-mame2003-plus-linux-aarch64.zip`) |
+| Version | Version label `61305d6-blankfix1-bf11`. The first patch's name stayed in the label, eleven more patches are included, and the last one sets `-bf11`. Internal build name: "bf11" (bf10 was never published) |
+| md5 | `3e89f9656f3869b757b1629d21d74fb1`<br>sha256 `ce5540cd45c103eb58a0ae24fd868d24230466eeffc3e6204c6432c829ef6e17` |
 | Upstream | [libretro/mame2003-plus-libretro](https://github.com/libretro/mame2003-plus-libretro) at commit `61305d6` ("4 entries added (#1915)", 2025-01-10); full hash `61305d60329d6a9abf7ddad1c3657b3253c5e64d` |
 | License | MAME non-commercial license (MAME 0.78). Free to use, but you may not sell it. See [License](#license) |
 | Tested on | Anbernic RG35XX Pro (H700, aarch64, 1 GB RAM) · KNULLI · RetroArch 1.22 |
@@ -30,7 +30,7 @@ The goal is netplay and save states that work, not more accurate emulation. Part
 
 ## What we changed
 
-Eleven patches, applied in order on top of upstream commit `61305d6`. 0009 and 0010 are upstream fixes, taken as they are. Code comments and log lines that contain `hanbang` just mark places we changed; we did not rename them.
+Twelve patches, applied in order on top of upstream commit `61305d6`. 0009 and 0010 are upstream fixes, taken as they are. Code comments and log lines that contain `hanbang` just mark places we changed; we did not rename them.
 
 1. **Complete the save state** (patches 0001, 0003 and 0005 to 0008). Many boards kept values outside the registered state, or derived data that was never rebuilt after a load. We register the missing values and rebuild derived data right after loading.
    - 0001 is the broad one (39 files, +835 / -81): the CPU scheduler (frame, vblank, CPU halts, local clocks, 64-bit cycle counts), persistent timers (phase and order), the IRQ event queue, the missing T-11, M6809 and Z80 registers, YM2151 timers, and each board's private video RAM, registers and latches. Derived caches are rebuilt after loading, and pointers are saved as offsets instead of addresses. It also appends `-blankfix1` to the core's version string. Boards covered: Nintendo Vs., Bally Sente, Taito SJ, Atari System 2, MegaSys1, Sega System 1, Taito L, Leland / Ataxx, DECO Cassette, HD63484, Namco ND-1 (YGV608), Paradise, Toaplan 1, Williams and Super Qix.
@@ -43,6 +43,7 @@ Eleven patches, applied in order on top of upstream commit `61305d6`. 0009 and 0
    - 0009 (upstream `b52156ee`, PR #2041): after a load, `ym2151_postload_refresh()` passed the channel and the algorithm to `set_connect()` the wrong way round, so every FM channel was rebuilt with the wrong algorithm until the game wrote that register again. One line. The state layout does not change, so older states still load.
    - 0010 (upstream `32775973`, PR #2053, plus the `hd6309.c` part of `6266128c`, PR #2176): the input values each board latched at the last VBLANK are saved in the state, so the first frame after a load or a rollback reads the same buttons as the original run. The HD6309 CPU also saves its D and W accumulators and the cycles of an interrupt taken outside the execute loop. This changes the state layout, so states from bf8 and earlier no longer load.
 5. **Version label** (0011): `-blankfix1` becomes `-blankfix1-bf9`, so the core info tells this build apart from the previous one.
+6. **Sega Model 1** (0012): `vf` closed the guest's emulator a few seconds after joining. The state did not say which math function the game was in the middle of calling on the geometry chip, so after a load or a rollback the chip ran the wrong function, returned no result, and the core called `exit(0)`. That function, the ROM bank and the sound queue are saved now, and the `exit(0)` is gone. Upstream has since replaced its whole Model 1 driver (PR #2089), and the new one has its own save state code, so there is nothing to send upstream.
 
 ### How it was tested
 
@@ -61,11 +62,13 @@ Every test used the same method. The host (A) runs 20 s or 60 s and saves a stat
 | 0009 | `imgfight`, state taken at 20 s, guest audio compared with the host's (best match within ±25 ms): 0.5 s after the load the waveform is the same with this build (correlation 1.000) and not before (0.192). Later in the run both builds differ by the same amount, because other sound state (the mixer's pending samples, sample chips) is still missing. In `gaunt2` and `rodland` both builds were already above 0.99, since those games rewrite the register at almost every note. |
 | 0010 | Coin held from 3 frames before the save to 3 frames after it (the guest presses it only after loading): `rodland` guest screen 1/600 → 600/600; `gaunt2` and `imgfight` were already 600/600. HD6309 boards with no input: `mx5000` from a 60 s state 0/600 → 600/600 (from 20 s: 600 in both builds), `ghostb` 600 in both. The host alone gives exactly the same video and audio as bf8 in all 14 runs (7 sets). State size grows by 120 bytes, or 128 on HD6309 boards. These runs used 600 frames instead of 300. |
 | Real devices | Each time the core changed, representative games were connected on two real handhelds and the host and guest screens were compared by photo. Across several passes, all 215 two-or-more-player MAME 2003-Plus games on our game list were connected at least once (recorded 2026-10-21). bf9 (2026-10-29): installed on both devices with `install.sh --from` (the previous file went to `hanbang_cores/backup/`); `rodland` over netplay connected, and of two pairs of simultaneous screenshots the second was identical (the first differed only by moving sprites, the shots being a fraction of a second apart). A mahjong game through [`arcade-mahjong-pad`](../arcade-mahjong-pad/) starts on bf9. |
+| 0012 | `vf`, states taken after 300 and 900 frames, guest rolling back 0, 3, 5 or 7 frames at a time: the guest's screen hashes match the host's in every run. Before the fix, the guest process ended with exit code 0 when it rolled back 3 frames. On two real devices, three netplay sessions out of three connected and stayed on the same screen (2026-12-25). The device test used the same source plus four more ROM sets of ours. |
 
 ### Known limits
 
 - Apart from the coin test for 0010, the tests are input-free. Two-player input, latency, rewind and audio sync were only checked on representative games on the devices.
 - `rockrage`: the guest's sprite flicker can run one frame out of step with the host's, in bf8 and bf9 alike.
+- **RetroArch 1.22 and large states:** if the guest is dropped about five seconds after joining, see the [FAQ](../../README.md#faq).
 - Some sound state (PC Engine C6280, MSM5205, TMS5220, POKEY, the mixer's pending samples) is not in the state yet, so the sound can be briefly off right after a guest joins.
 - Some boards have bigger states now (CAGE family: 1.59 MB to 2.27 MB). Rewind keeps several states, so memory use rises accordingly.
 - A correct state does not help if the device is too slow. The ST-V family runs at only 30~40 fps even when playing alone, and the CAGE sound-board family at about 46 fps (77% of full speed), so we do not offer those for netplay.
@@ -73,7 +76,7 @@ Every test used the same method. The host (A) runs 20 s or 60 s and saves a stat
 
 ## Core options
 
-None added or changed. The only visible difference in the core info is the version label, which ends in `-blankfix1-bf9`.
+None added or changed. The only visible difference in the core info is the version label, which ends in `-blankfix1-bf11`.
 
 ## Install on KNULLI
 
@@ -83,7 +86,7 @@ Download `arcade-mame2003-plus-linux-aarch64.zip` from the [latest release](http
 2. **Swapping the file:** only while no game is running (EmulationStation's local web API reports `runningGame` as "NO GAME"). Copy the new file over as `mame2003_plus_libretro.so.hbnew`, check the md5, run `chmod 755`, replace the old file with `mv -f`, then `sync`. Before replacing, keep the previous file in the same folder under an old name (we used a suffix such as `.bf8`). RetroArch loads the core when a game starts, so no restart is needed.
 3. **Both devices must run the same file.** Mixed builds produce different state sizes and the guest cannot join. Check the md5 on both.
 4. **Per game:** if this core is not the default for the system, add one line to `knulli.conf`: `arcade["<ROM name>.zip"].core=mame2003_plus`.
-5. **Check:** the md5, and the version in the core info reads `61305d6-blankfix1-bf9`. With RetroArch logging on, games that have large banks print a `hanbang: read-only bank` line.
+5. **Check:** the md5, and the version in the core info reads `61305d6-blankfix1-bf11`. With RetroArch logging on, games that have large banks print a `hanbang: read-only bank` line.
 6. **Rolling back:** put the saved file back. Save states made with another build will not load in this one, and the other way around (before installing, we confirmed there were 0 arcade save-state files on both devices).
 
 ### Other devices and systems
@@ -122,7 +125,7 @@ make              # add -jN if you have the RAM; platform=unix is picked automat
   ```sh
   make -j6 platform=osx ARCH=arm64 'CC=clang -std=gnu89 -fcommon -Dfdopen=fdopen -Wno-error=incompatible-function-pointer-types'
   ```
-- If the patches are applied inside a `git` checkout, the version label in the core info becomes `<short hash>-blankfix1-bf9`.
+- If the patches are applied inside a `git` checkout, the version label in the core info becomes `<short hash>-blankfix1-bf11`.
 
 ## Patches
 
@@ -141,10 +144,11 @@ Apply them in the order of [`patches/series`](patches/series). Later patches con
 | 9 | `0009-ym2151-postload-connect-args-upstream-b52156ee.patch` | Upstream `b52156ee` (PR #2041): `ym2151_postload_refresh()` calls `set_connect(op, channel, algorithm)` in the right order (`ym2151.c`, 1 line). |
 | 10 | `0010-input-port-latch-hd6309-state-upstream-32775973-6266128c.patch` | Upstream `32775973` (PR #2053): registers the latched input port values and VBLANK values (`inptport.c`, +6). From upstream `6266128c` (PR #2176), only the `hd6309.c` part: registers the D and W accumulators and `extra_cycles` (+3). |
 | 11 | `0011-version-label-bf9.patch` | Changes the version suffix from `-blankfix1` to `-blankfix1-bf9` (`mame2003.c`, 1 line). |
+| 12 | `0012-sega-model1-state-bf11.patch` | Sega Model 1 (`vf`): saves the geometry chip's pending function, its parameter count, half-written words and bounds, the ROM bank, the last interrupt and the sound queue; re-applies the function and the bank after loading; an empty result queue returns 0 instead of calling `exit(0)` (`model1_machine.c`, `model1.c`). Also changes the version suffix to `-bf11`. |
 
-**Build chain** (first 8 hex digits of each md5): the stock core on the device, `9566440f` (full md5 `9566440fcc8d1825831e18f1aa3e147e`, built from the same commit, version label `61305d60`), then 0001 `9971dced`, 0002 `cd9cc09f`, 0003 `4852947b`, 0004 `427e1497`, 0005 `f6c2666f`, 0006 `48670ebc`, 0007 `f10ff081`, 0008 `30e1ebc1`, and finally 0009 to 0011 together **`5dbeaf45`**, the shipped file. We called these builds bf1 to bf9. The 0004 and 0005 builds were intermediate steps that were never installed on the devices, but their patches are in every later build.
+**Build chain** (first 8 hex digits of each md5): the stock core on the device, `9566440f` (full md5 `9566440fcc8d1825831e18f1aa3e147e`, built from the same commit, version label `61305d60`), then 0001 `9971dced`, 0002 `cd9cc09f`, 0003 `4852947b`, 0004 `427e1497`, 0005 `f6c2666f`, 0006 `48670ebc`, 0007 `f10ff081`, 0008 `30e1ebc1`, 0009 to 0011 together `5dbeaf45`, and finally 0012 **`3e89f965`**, the shipped file. We called these builds bf1 to bf9 and bf11. The 0004 and 0005 builds were intermediate steps that were never installed on the devices, but their patches are in every later build.
 
-**md5 of the patch files in this folder** (first 8 hex digits): 0001 `833927e3`, 0002 `1a35f0df`, 0003 `d247010c`, 0004 `646ca82d`, 0005 `dd3a13f1`, 0006 `0b6f686e`, 0007 `4d8a3c0a`, 0008 `41781480`, 0009 `0632bcfc`, 0010 `76c08faf`, 0011 `a9aa80d5`.
+**md5 of the patch files in this folder** (first 8 hex digits): 0001 `833927e3`, 0002 `1a35f0df`, 0003 `d247010c`, 0004 `646ca82d`, 0005 `dd3a13f1`, 0006 `0b6f686e`, 0007 `4d8a3c0a`, 0008 `41781480`, 0009 `0632bcfc`, 0010 `76c08faf`, 0011 `a9aa80d5`, 0012 `fb4e69e8`.
 
 **Notes on the patch files**
 
@@ -155,9 +159,9 @@ Apply them in the order of [`patches/series`](patches/series). Later patches con
 
 ### What is verified, and what is not
 
-- **Verified:** all eleven patches apply in order, in one go, to a clean checkout of `61305d6`, and the result is exactly the source tree the shipped file was built from (the two `git diff` outputs are identical). The "before" file fingerprint (the `index` line) of 0001 matches that commit's file (2026-10-29).
-- **Verified:** strings in the shipped `.so` match the patches: `hanbang: read-only bank` (0004); `VSindex`, `security_counter`, `prot_index`, `mirror_reg` (0008); `HuC6270_vram`, `adpcm_toggle` (0003); `expanded_mram`, `protmode` (0005); `next_timer_scanline`, `playfield_yscroll_applied`, `trakball_cur` (0007); `cpu_scheduler` (0001); `port values` and `extra_cycles` (0010). Its version label reads `61305d6-blankfix1-bf9`.
-- **Verified:** the patched source compiles and links on a Mac (Apple clang 21, arm64) without errors (2026-10-29, warnings off). The shipped file was built separately with GCC on aarch64 Linux, so it is a different file from that Mac `dylib`.
+- **Verified:** all twelve patches apply in order, in one go, to a clean checkout of `61305d6`, and the shipped file was built from exactly that tree (2026-12-25, plain `make -j4`). The "before" file fingerprint (the `index` line) of 0001 matches that commit's file.
+- **Verified:** strings in the shipped `.so` match the patches: `hanbang: read-only bank` (0004); `VSindex`, `security_counter`, `prot_index`, `mirror_reg` (0008); `HuC6270_vram`, `adpcm_toggle` (0003); `expanded_mram`, `protmode` (0005); `next_timer_scanline`, `playfield_yscroll_applied`, `trakball_cur` (0007); `cpu_scheduler` (0001); `port values` and `extra_cycles` (0010). Its version label reads `61305d6-blankfix1-bf11`.
+- **Verified:** the source with 0001 to 0011 compiles and links on a Mac (Apple clang 21, arm64) without errors (2026-10-29, warnings off). The shipped file was built separately with GCC on aarch64 Linux, so it is a different file from that Mac `dylib`.
 - **0008 detail:** the finished diff was used, not the original script version. The script alone would miss two lines (`#include "state.h"` and the `VSindex` registration) that the diff contains, which matches `VSindex` being in the shipped core.
 - **Not verified:** the 0002 build (`cd9cc09f`) no longer exists as a file, so it is known from records only. The exact command line and options of the bf8 build were not recorded, and rebuilding bf8 in the same virtual machine gave a different md5 (same code size). bf9 was built with plain `make -j2` in that tree, and building it a second time gave the same md5 `5dbeaf45`. Of the 29 board files that 0001 touches, a few (the `decocass`, `leland`, `taitosj` and `williams` machine files, among others) could not be compared with upstream history because the lookup hit an API rate limit.
 

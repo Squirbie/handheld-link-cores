@@ -365,6 +365,10 @@ if [ "$1" = "gameStart" ] && [ "$4" = "genesisplusgx_gg_dual" ]; then
   n="${5##*/}"; n="${n%.*}"; d="/userdata/system/configs/retroarch/config/Genesis Plus GX GG Dual"
   mkdir -p "$d" && printf 'gg_dual_screen = "%s"\ngg_dual_link = "on"\n' "$m" > "$d/$n.opt"
 fi
+# 25) (12/25) 상태가 큰 게임의 넷플레이가 붙자마자 끊기던 것: 방장은 손님에게 게임 상태를 한 번에 소켓 버퍼만큼(약 230KB)만 내보내고
+#     나머지는 손님을 기다리는 동안 안 보내다가 5초 뒤 스스로 끊음(레트로아크 1.22 · 개발판에서는 고쳐짐). 버퍼 처음 크기를 4MB 로 키워 한 번에 다 나가게.
+[ "$1" = "gameStart" ] && [ "$3" = "libretro" ] && echo "4096 4194304 8388608" > /proc/sys/net/ipv4/tcp_wmem 2>/dev/null
+
 # 23) (10/25) FBNeo 넷플레이 손님의 .nv(EEPROM — 설정 · 최고 점수) · .fs(NVRAM) 지키기(원칙 '각자 자기 세이브'):
 #     고친 FBNeo(9e31af94)는 EEPROM 을 넷플레이 상태에 실어 두 기기를 맞추므로, 손님 기기의 이 파일은 끝날 때 방장 것으로 써짐.
 #     → 켤 때 사본(.pre, 없던 파일은 .none) · netplay_sram_flush.py 가 손님(guest)을 보면 /tmp/hb_np_guest 에 롬 이름을 적음 ·

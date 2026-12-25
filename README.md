@@ -315,6 +315,18 @@ Yes. The cores work with RetroArch's normal netplay menu. The scripts add the on
 </details>
 
 <details>
+<summary><b>The guest connects, then drops after about five seconds. Why?</b></summary>
+
+This happens in games with large save states, mostly newer arcade boards. The RetroArch 1.22 host sends only what fits in the socket's send buffer (about 230 KB on our devices), then waits for the guest without sending the rest, and hangs up after five seconds. RetroArch's development version already keeps sending while it waits. On 1.22, make the buffer larger on both devices before starting the game (as root, until the next reboot):
+
+```sh
+echo "4096 4194304 8388608" > /proc/sys/net/ipv4/tcp_wmem
+```
+
+The hook in [`knulli-scripts/`](knulli-scripts/) does this at every game start.
+</details>
+
+<details>
 <summary><b>Can I sell devices with these preinstalled?</b></summary>
 
 Not with MAME 2003-Plus, FBNeo or Genesis Plus GX: their licenses forbid commercial use. The GPL and MPL cores allow it if you follow their terms, including sharing the source — these patches.
