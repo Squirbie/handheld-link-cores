@@ -216,7 +216,7 @@ make -j8 platform=unix CPU_ARCH=arm64 HAVE_DYNAREC=1 MMAP_JIT_CACHE=1 CC=/tmp/zc
   - 현재 상대가 아닌 기기의 패킷도 받아들여요. 보낸 기기 확인만 떼어 [libretro/gpsp#294](https://github.com/libretro/gpsp/pull/294)로 보냈고, 원본이 12월 25일에 [`d3f32e4`](https://github.com/libretro/gpsp/commit/d3f32e4) 로 받아들였어요. 바탕을 새로 옮길 때까지는 우리 `0002`에 같은 확인이 들어 있어요.
   - `NET_RFU_DISCONNECT`가 아직 안 읽은 패킷까지 바로 지워요.
   - 시간 제한은 게임 값 그대로예요. 와이파이 지연을 무선 신호 손실로 보기 쉬워요.
-- hb6의 두 고침(`0004` · `0005`)은 새것이라 아직 보내지 않았어요.
+- 케이블 통신 박자(`0004`)는 [libretro/gpsp#314](https://github.com/libretro/gpsp/pull/314) 로 보냈고, 원본이 2026-12-25 에 시험까지 붙여 받아들였어요([`2fa6a6b`](https://github.com/libretro/gpsp/commit/2fa6a6bd)). 오픈 바이오스 고침(`0005`)은 아직 보내지 않았어요.
 - 우리 1.2초 시간 제한 · 줄 길이 알림(ACK 넷째 칸)은 시험한 와이파이 환경에 맞춘 값이고 규약을 건드려서 보내지 않았어요.
 
 ## 라이선스

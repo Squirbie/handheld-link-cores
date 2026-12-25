@@ -2,11 +2,11 @@
 20380390bed1c8042b5264b259d16e85  2627720  dosbox_pure_hb_ipx_libretro.so
 c942499fc72a61400d4e6a486841fb37  77036704  fbneo_libretro.so
 92e23de148cb45fb645cc270cba95bfd  72584  fbneo_mj_libretro.so
-086d17747d3922b1939ea85b5279fe53  4261840  fceumm_libretro.so
+e53ae89d5cf36050d76ca9aaee46e8eb  4261896  fceumm_libretro.so
 6f8f87ffaa681219e250b6baf4342ab7  4367384  gambatte_libretro.so
 2db4468dac16b8754d268e90348639a0  11984232  genesisplusgx_gg_dual_libretro.so
 fd30403ef21df2dd50ef7ff042bf824a  788672  gpsp_libretro.so
-3e89f9656f3869b757b1629d21d74fb1  42818296  mame2003_plus_libretro.so
+35547bae6b9f93b6245e50079595278e  44621056  mame2003_plus_libretro.so
 fb23fd640ae81b3cbdde89ad3d43f4e5  72584  mame2003_plus_mj_libretro.so
 91b8d251fbd72d776d1b2616b2a2b111  831096  mednafen_ngp_dual_libretro.so
 53e2b57da54e3af050614309872d7a4e  2312664  mednafen_wswan_dual_libretro.so

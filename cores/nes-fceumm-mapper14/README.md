@@ -1,17 +1,17 @@
 <p align="center"><a href="README.md"><img src="../../docs/images/lang-en-on.svg" height="44" alt="English (selected)"></a><a href="README.ko.md"><img src="../../docs/images/lang-ko-off.svg" height="44" alt="한국어"></a></p>
 
-# FCEUmm work RAM fixes — mapper 14 (SL1632) and mapper 176 (FS005)
+# FCEUmm fixes — mapper 14 (SL1632), mapper 176 (FS005) and 512 KB VRC4
 
-> FCEUmm with 8 KB of work RAM added to NES mapper 14 (SL1632), so the 512 KB + 512 KB Korean translation of "Downtown Special - Kunio-kun no Jidaigeki Da yo Zenin Shuugou!" boots instead of stopping at a black screen. Since 2026-12-25 it also reads the `$5000`–`$5FFF` work RAM of mapper 176 submapper 2 (FS005), so the Korean translation of "Chaos World" runs at full speed.
+> FCEUmm with 8 KB of work RAM added to NES mapper 14 (SL1632), so the 512 KB + 512 KB Korean translation of "Downtown Special - Kunio-kun no Jidaigeki Da yo Zenin Shuugou!" boots instead of stopping at a black screen. Since 2026-12-25 it also reads the `$5000`–`$5FFF` work RAM of mapper 176 submapper 2 (FS005), so the Korean translation of "Chaos World" runs at full speed. Since 2026-12-26 it reaches the second half of a 512 KB program on mappers 21 and 25 (VRC4), so the Korean translations of the two "Ganbare Goemon Gaiden" games start.
 
 [![Download](https://img.shields.io/badge/download-linux%20aarch64-2f81f7?style=for-the-badge&logo=github)](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/nes-fceumm-mapper14-linux-aarch64.zip) &nbsp; [← All cores](../../README.md)
 
 | | |
 |---|---|
-| Core file | `fceumm_libretro.so` (linux aarch64, 4,261,840 bytes, not stripped) |
-| Version | `(SVN)-63643ba-hb2` as reported by the core (core name `FCEUmm`) |
-| md5 | `086d17747d3922b1939ea85b5279fe53` |
-| sha256 | `b9c8e61ce4472ba9854177064bcb7bf4fc2330e0546ffd689f39ae5f0e7ee6bc` |
+| Core file | `fceumm_libretro.so` (linux aarch64, 4,261,896 bytes, not stripped) |
+| Version | `(SVN)-63643ba-hb3` as reported by the core (core name `FCEUmm`) |
+| md5 | `e53ae89d5cf36050d76ca9aaee46e8eb` |
+| sha256 | `007f430c95c27f8a2469170be3d6e1d14c6006ee9dee0da6de3b271542f061cd` |
 | Upstream | [libretro/libretro-fceumm](https://github.com/libretro/libretro-fceumm) at `63643ba` ("Remove FCEUD_SoundToggle", 2024-01-25); the stock FCEUmm on the tested device is the same commit |
 | License | GPL-2.0-or-later |
 | Tested on | Anbernic RG35XX Pro · KNULLI |
@@ -32,9 +32,15 @@ Work RAM is extra memory on the cartridge board that a game can use as scratch s
 - **The result.** The game runs at 59 fps (the display's full rate) and gets as far as creating a character. On Mesen, the only core that used to run it here, it reached 48.6 fps.
 - **The ROM header has to say submapper 2.** The translated ROM we have says submapper 0 with 16 KB of battery RAM. We changed byte 8 from `$00` to `$20` (submapper 2) and bytes 10–11 from `$80 $07` to `$90 $0C` (32 KB of battery RAM, 256 KB of graphics RAM). We tried all four combinations on the device: only the new core with the corrected header starts, the other three stay black.
 
+### Mappers 21 and 25 with a 512 KB program (hb3, 2026-12-26)
+
+- **What was wrong.** The Korean translations of "Ganbare Goemon Gaiden - Kieta Ougon Kiseru" and "Ganbare Goemon Gaiden 2 - Tenka no Zaihou" double the program from 256 KB to 512 KB. A real VRC4 addresses at most 256 KB, and FCEUmm followed that: on mapper 21 every bank came from the first 256 KB, on mapper 25 every bank came from the second. These ROMs need both halves, the switchable banks from the first one and the two fixed banks (with the start-up code) from the very end of the ROM, so both games stayed on a black screen.
+- **The fix.** When the program is exactly 512 KB and the cartridge has graphics ROM, the fixed banks are the last two banks of the whole ROM. The bank registers still pick one of the first 32 banks. Every other size takes the old path unchanged.
+- **The result.** Both games start on the device. We played them as far as the name entry screen and the first scene. We ran all 306 NES and Famicom Disk System files on our game list through the previous build and this one, 2,400 frames each with buttons pressed: 304 gave the same picture in every frame, and the two that differ are these two games.
+
 ## What we changed
 
-There are two patches. The first is [`patches/mapper14_wram.patch`](patches/mapper14_wram.patch), two places in `src/mappers/mapper014.c`. The comments we added start with `hanbang:`; that is only our marker for "changed here".
+There are three patches. The first is [`patches/mapper14_wram.patch`](patches/mapper14_wram.patch), two places in `src/mappers/mapper014.c`. The comments we added start with `hanbang:`; that is only our marker for "changed here".
 
 1. In `UNLSL1632_Init`, `GenMMC3_Init(info, 256, 512, 0, 0)` becomes `GenMMC3_Init(info, 512, 512, 8, info->battery)`: the program size goes from 256 to 512 KB, the work RAM from 0 to 8 KB, and the battery flag comes from the ROM header.
 2. In `UNLSL1632Power`, the write handler `SetWriteHandler(0x4100, 0xFFFF, UNLSL1632CMDWrite)` is split in two, `0x4100`–`0x5FFF` and `0x8000`–`0xFFFF`, which leaves `$6000`–`$7FFF` to the work-RAM handlers that `GenMMC3Power` sets up.
@@ -94,6 +100,78 @@ The second is [`patches/mapper176_fs005_wram.patch`](patches/mapper176_fs005_wra
     }
 ```
 
+The third is [`patches/vrc4_512k_prg.patch`](patches/vrc4_512k_prg.patch), in `src/mappers/hw/vrc2and4.c`. A flag is set only for a 512 KB program with graphics ROM, and only that flag changes where the fixed banks come from.
+
+```diff
+--- a/src/mappers/hw/vrc2and4.c
++++ b/src/mappers/hw/vrc2and4.c
+@@ -37,6 +37,14 @@
+ 
+ static uint8 prgMask = 0x1F;
+ 
++/* hanbang: 512K PRG on mapper 21/25 (Korean translations of the two Ganbare Goemon Gaiden games).
++ * The registers still select one of the first 32 banks, the fixed banks are the last two of the ROM. */
++static uint8 prg512;
++
++static uint8 FixedBank(uint8 V) {
++	return prg512 ? V : ((V & prgMask) | big_bank);
++}
++
+ static SFORMAT StateRegs[] =
+ {
+ 	{ prgreg, 4, "PREG" },
+@@ -63,13 +71,13 @@
+ static void Sync(void) {
+ 	if (regcmd & 2) {
+ 		setprg8(0xC000, prgreg[0] | big_bank);
+-		setprg8(0x8000, (prgreg[2] & prgMask) | big_bank);
++		setprg8(0x8000, FixedBank(prgreg[2]));
+ 	} else {
+ 		setprg8(0x8000, prgreg[0] | big_bank);
+-		setprg8(0xC000, (prgreg[2] & prgMask) | big_bank);
++		setprg8(0xC000, FixedBank(prgreg[2]));
+ 	}
+ 	setprg8(0xA000, prgreg[1] | big_bank);
+-	setprg8(0xE000, (prgreg[3] & prgMask) | big_bank);
++	setprg8(0xE000, FixedBank(prgreg[3]));
+ 	if (UNIFchrrama)
+ 		setchr8(0);
+ 	else {
+@@ -183,7 +191,7 @@
+ }
+ 
+ static void M25Power(void) {
+-	big_bank = 0x20;
++	big_bank = prg512 ? 0x00 : 0x20;
+ 	VRC24PowerCommon(M22Write);
+ }
+ 
+@@ -220,6 +228,7 @@
+ 	GameStateRestore = StateRestore;
+ 
+ 	prgMask = 0x1F;
++	prg512 = 0;
+ 	prgreg[2] = ~1;
+ 	prgreg[3] = ~0;
+ 
+@@ -252,6 +261,7 @@
+ 	is22 = 0;
+ 	info->Power = M21Power;
+ 	VRC24_Init(info, 1);
++	prg512 = (info->PRGRomSize == 512 * 1024) && info->CHRRomSize;
+ }
+ 
+ void Mapper22_Init(CartInfo *info) {
+@@ -273,6 +283,7 @@
+ 	is22 = 0;
+ 	info->Power = M25Power;
+ 	VRC24_Init(info, 1);
++	prg512 = (info->PRGRomSize == 512 * 1024) && info->CHRRomSize;
+ }
+ 
+ void UNLT230_Init(CartInfo *info) {
+```
+
 ## Install on KNULLI
 
 This is how we install it. Download `nes-fceumm-mapper14-linux-aarch64.zip` from [Releases](https://github.com/Squirbie/handheld-link-cores/releases) and unzip it.
@@ -103,7 +181,7 @@ This is how we install it. Download `nes-fceumm-mapper14-linux-aarch64.zip` from
 ```sh
 HB=/userdata/system/hanbang_cores/fceumm_libretro.so
 mkdir -p /userdata/system/hanbang_cores
-cat > $HB.new < fceumm_libretro.so       # check that its md5 is 086d1774… first
+cat > $HB.new < fceumm_libretro.so       # check that its md5 is e53ae89d… first
 chmod 755 $HB.new && mv -f $HB.new $HB && sync
 mount -o remount,rw /
 ln -sfn $HB /usr/lib/libretro/fceumm_libretro.so
@@ -128,11 +206,12 @@ cd libretro-fceumm
 git checkout 63643ba02c8eaea15dbe167ef907f3da7a3e6fd7
 patch -p1 < /path/to/patches/mapper14_wram.patch
 patch -p1 < /path/to/patches/mapper176_fs005_wram.patch
-make -f Makefile.libretro platform=unix GIT_VERSION="-63643ba-hb2"      # Debian 12 aarch64, gcc 12, -O2
+patch -p1 < /path/to/patches/vrc4_512k_prg.patch
+make -f Makefile.libretro platform=unix GIT_VERSION="-63643ba-hb3"      # Debian 12 aarch64, gcc 12, -O2
 # → fceumm_libretro.so
 ```
 
-- The version text the core reports, `(SVN)-63643ba-hb2`, comes from `GIT_VERSION`. RetroArch netplay connects as long as the core **name** (`FCEUmm`) matches, and only warns when the version text differs (checked in RetroArch's source), so a device that still has the stock core can connect as well.
+- The version text the core reports, `(SVN)-63643ba-hb3`, comes from `GIT_VERSION`. RetroArch netplay connects as long as the core **name** (`FCEUmm`) matches, and only warns when the version text differs (checked in RetroArch's source), so a device that still has the stock core can connect as well.
 - During development we built in a VM (Debian 12, gcc 12.2.0, `-O2`) without any extra CPU flags. On 2026-12-25 the command above, run with only the first patch and the `hb1` name, reproduced the previous release's file byte for byte.
 
 ## Patches
@@ -140,7 +219,8 @@ make -f Makefile.libretro platform=unix GIT_VERSION="-63643ba-hb2"      # Debian
 | Order | File | What it does |
 |---|---|---|
 | 1 | [`mapper14_wram.patch`](patches/mapper14_wram.patch) | Gives mapper 14 8 KB of work RAM and splits the register write range so `$6000`–`$7FFF` reaches it (two places in `src/mappers/mapper014.c`); the build with only this patch was `hb1`, md5 `d944c5c6451efea1aaab950317886426` |
-| 2 | [`mapper176_fs005_wram.patch`](patches/mapper176_fs005_wram.patch) | Lets mapper 176 submapper 2 read its extended work RAM at `$5000`–`$5FFF` (`src/mappers/mapper176.c`); the build with both is `hb2`, md5 `086d17747d3922b1939ea85b5279fe53` |
+| 2 | [`mapper176_fs005_wram.patch`](patches/mapper176_fs005_wram.patch) | Lets mapper 176 submapper 2 read its extended work RAM at `$5000`–`$5FFF` (`src/mappers/mapper176.c`); the build with the first two is `hb2`, md5 `086d17747d3922b1939ea85b5279fe53` |
+| 3 | [`vrc4_512k_prg.patch`](patches/vrc4_512k_prg.patch) | Takes the fixed banks from the end of a 512 KB program on mappers 21 and 25 (`src/mappers/hw/vrc2and4.c`); the build with all three is `hb3`, md5 `e53ae89d5cf36050d76ca9aaee46e8eb` |
 
 - **Checked** (on the web, 2026-10-29): upstream `63643ba`'s `src/mappers/mapper014.c` (110 lines) still contains the two lines the patch removes, `SetWriteHandler(0x4100, 0xFFFF, UNLSL1632CMDWrite);` and `GenMMC3_Init(info, 256, 512, 0, 0);`.
 - **Checked** (2026-12-25): built `hb1` and `hb2` side by side and compared all 322 object files. **Only `mapper176.o` and `libretro.o` (the version text) differ**, so every other mapper is the same code as before. Two other mapper 176 games, the Korean translations of "Hiryuu no Ken II" and "Hiryuu no Ken Special" (submapper 0), start as before, and "Hiryuu no Ken Special" stayed in step on two devices over netplay at 59 fps.
@@ -148,7 +228,7 @@ make -f Makefile.libretro platform=unix GIT_VERSION="-63643ba-hb2"      # Debian
 
 ## Upstream status
 
-Not sending it for now. In the old implementation at `63643ba` (`src/mappers/mapper014.c`) this was a clear defect: no work RAM, and the registers intercepting `$6000`–`$7FFF` writes. But upstream has since moved the file to `src/boards/14.c` and rewritten mapper 14 on top of `asic_mmc3.h` (seen at `ac0d00a`, 2026-10-11), so this patch no longer applies. If the same Korean ROM still shows a black screen with the new implementation, send a small PR or issue then, written against the new code. The mapper 176 gap is still there upstream: `src/boards/fk23c.c` had no read handler for `$5000`–`$5FFF` either when we looked on 2026-12-25, so that one could go up as a small PR against the new file. The details are in `upstream_pr_candidate` of [`cores/MANIFEST.misc.jsonl`](../MANIFEST.misc.jsonl).
+Not sending it for now. In the old implementation at `63643ba` (`src/mappers/mapper014.c`) this was a clear defect: no work RAM, and the registers intercepting `$6000`–`$7FFF` writes. But upstream has since moved the file to `src/boards/14.c` and rewritten mapper 14 on top of `asic_mmc3.h` (seen at `ac0d00a`, 2026-10-11), so this patch no longer applies. If the same Korean ROM still shows a black screen with the new implementation, send a small PR or issue then, written against the new code. The mapper 176 gap is still there upstream: `src/boards/fk23c.c` had no read handler for `$5000`–`$5FFF` either when we looked on 2026-12-25, so we sent a small PR against the new file ([#670](https://github.com/libretro/libretro-fceumm/pull/670), open). The 512 KB VRC4 fix has nothing to send: upstream's rewritten VRC4 (`src/boards/21_22_23_25.c`, read at `8fdf9a1` on 2026-12-26) already allows programs of that size. The details are in `upstream_pr_candidate` of [`cores/MANIFEST.misc.jsonl`](../MANIFEST.misc.jsonl).
 
 ## License
 

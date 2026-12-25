@@ -1,0 +1,1218 @@
+--- a/src/vidhrdw/segas32.c
++++ b/src/vidhrdw/segas32.c
+@@ -214,6 +214,13 @@
+ 
+ #define TILEMAP_CACHE_SIZE		32
+ 
++/* a few short row loops gain a lot from being vectorized */
++#if defined(__GNUC__) && !defined(__clang__)
++#define S32_VECTORIZE	__attribute__((optimize("O3")))
++#else
++#define S32_VECTORIZE
++#endif
++
+ 
+ 
+ /*************************************
+@@ -1039,6 +1046,36 @@
+ }
+ 
+ 
++/* copy pixels from one row of a tilemap page, clearing pen 0 of each color; returns how many were cleared */
++static S32_VECTORIZE int copy_tilemap_pixels(UINT16 *__restrict dst, const UINT16 *__restrict src, int count)
++{
++	UINT16 transparent = 0;
++	int x;
++	for (x = 0; x < count; x++)
++	{
++		UINT16 empty = (src[x] & 0x0f) == 0;
++		dst[x] = empty ? 0 : src[x];
++		transparent += empty;
++	}
++	return transparent;
++}
++
++/* the same across a pair of pages, for the usual case of moving right one pixel at a time */
++static int copy_tilemap_row(UINT16 *dst, UINT16 *const *src, UINT32 srcx, int count)
++{
++	int transparent = 0;
++	while (count > 0)
++	{
++		int offs = srcx & 0x1ff;
++		int run = (count < 0x200 - offs) ? count : 0x200 - offs;
++		transparent += copy_tilemap_pixels(dst, &src[(srcx >> 9) & 1][offs], run);
++		dst += run;
++		srcx += run;
++		count -= run;
++	}
++	return transparent;
++}
++
+ static void update_tilemap_zoom(struct layer_info *layer, const struct rectangle *cliprect, int bgnum)
+ {
+ 	int clipenable, clipout, clips, clipdraw_start;
+@@ -1140,7 +1177,16 @@
+ 					break;
+ 
+ 				/* if we're drawing on this extent, draw it */
+-				if (clipdraw)
++				if (clipdraw && srcxstep == 0x100000 && !opaque)
++				{
++					int pixels = extents[1] - extents[0];
++					if (pixels > 0)
++					{
++						transparent += copy_tilemap_row(&dst[extents[0]], src, (UINT32)srcx >> 20, pixels);
++						srcx += (UINT32)pixels << 20;
++					}
++				}
++				else if (clipdraw)
+ 				{
+ 					for (x = extents[0]; x < extents[1]; x++)
+ 					{
+@@ -1296,7 +1342,16 @@
+ 					break;
+ 
+ 				/* if we're drawing on this extent, draw it */
+-				if (clipdraw)
++				if (clipdraw && srcxstep == 1 && !opaque)
++				{
++					int pixels = extents[1] - extents[0];
++					if (pixels > 0)
++					{
++						transparent += copy_tilemap_row(&dst[extents[0]], src, srcx, pixels);
++						srcx += pixels;
++					}
++				}
++				else if (clipdraw)
+ 				{
+ 					for (x = extents[0]; x < extents[1]; x++, srcx += srcxstep)
+ 					{
+@@ -1763,63 +1818,175 @@
+  *
+  *******************************************************************************************/
+ 
+-#define sprite_draw_pixel_16(trans)											\
+-	/* only draw if onscreen, not 0 or 15 */								\
+-	if (x >= clipin->min_x && x <= clipin->max_x && 						\
+-		(!do_clipout || x < clipout->min_x || x > clipout->max_x) &&		\
+-		pix != trans) 														\
++/*
++ *  One row of a zoomed sprite.  "edge" and "mid" map a pixel value to what is written
++ *  (or to -1 when nothing is drawn); the outer two pixels of a word use the end code as
++ *  the transparent value, the inner ones use 0.  The flags are compile-time constants at
++ *  each call, so the usual unclipped, non-shadow case has nothing left to test per pixel.
++ */
++#define sprite_draw_pixel(value)											\
++	while (xacc < 0x10000)													\
+ 	{																		\
+-		if (!indirect)														\
++		if (x == xtarget)													\
++			return;															\
++		if (value >= 0 && (!clipped ||										\
++			(x >= clipin->min_x && x <= clipin->max_x &&					\
++			(!do_clipout || x < clipout->min_x || x > clipout->max_x))))	\
+ 		{																	\
+-			if (pix != 0)													\
+-			{																\
+-				if (!shadow)												\
+-					dest[x] = color | pix;									\
+-				else														\
+-					dest[x] &= 0x7fff;										\
+-			}																\
++			if (!shadow)													\
++				dest[x] = value;											\
++			else															\
++				dest[x] &= 0x7fff;											\
+ 		}																	\
+-		else																\
+-		{																	\
+-			int indpix = indtable[pix];										\
+-			if ((indpix & transmask) != transmask)							\
+-			{																\
+-				if (!shadow)												\
+-					dest[x] = indpix;										\
+-				else														\
+-					dest[x] &= 0x7fff;										\
+-			}																\
+-		}																	\
+-	}
++		x += xdelta;														\
++		xacc += hzoom;														\
++	}																		\
++	xacc -= 0x10000;
+ 
+-#define sprite_draw_pixel_256(trans)										\
+-	/* only draw if onscreen, not 0 or 15 */								\
+-	if (x >= clipin->min_x && x <= clipin->max_x && 						\
+-		(!do_clipout || x < clipout->min_x || x > clipout->max_x) &&		\
+-		pix != trans) 														\
++/*
++ *  When the sprite is shrunk (or shown 1:1) every source pixel is drawn at most once, so
++ *  walk over the screen pixels instead: "xacc" then holds the source position in the word.
++ *  "table" has one line of values for each position.
++ */
++#define SPRITE_DRAW_WORD(npix, bits, posshift)								\
++	while (xacc < ((npix) << 16))											\
+ 	{																		\
+-		if (!indirect)														\
+-		{																	\
+-			if (pix != 0)													\
+-			{																\
+-				if (!shadow)												\
+-					dest[x] = color | pix;									\
+-				else														\
+-					dest[x] &= 0x7fff;										\
+-			}																\
+-		}																	\
+-		else																\
++		UINT32 pos = xacc >> 16;											\
++		INT32 value = table[(pos << (bits)) + ((pixels << (pos << posshift)) >> (32 - (bits)))];	\
++		if (x == xtarget)													\
++			return;															\
++		if (value >= 0 && (!clipped ||										\
++			(x >= clipin->min_x && x <= clipin->max_x &&					\
++			(!do_clipout || x < clipout->min_x || x > clipout->max_x))))	\
+ 		{																	\
+-			int indpix = (indtable[pix >> 4]) | (pix & 0x0f);				\
+-			if ((indpix & transmask) != transmask)							\
+-			{																\
+-				if (!shadow)												\
+-					dest[x] = indpix;										\
+-				else														\
+-					dest[x] &= 0x7fff;										\
+-			}																\
++			if (!shadow)													\
++				dest[x] = value;											\
++			else															\
++				dest[x] &= 0x7fff;											\
+ 		}																	\
++		x += xdelta;														\
++		xacc += hzoom;														\
++	}																		\
++	xacc -= (npix) << 16;
++
++static INLINE void sprite_draw_row_shrunk(UINT16 *dest, const UINT32 *spritedata, UINT32 curaddr, UINT32 addrmask,
++	int x, int xtarget, int xdelta, int hzoom, const INT32 *table, int transp,
++	const struct rectangle *clipin, const struct rectangle *clipout, int do_clipout, int shadow, int clipped, int bpp8)
++{
++	int skipzero = (table[0] < 0 && table[bpp8 ? 256 : 16] < 0);
++	int xacc = 0;
++
++	while (x != xtarget)
++	{
++		UINT32 pixels = spritedata[curaddr++ & addrmask];
++
++		/* a word of transparent pixels */
++		if (pixels == 0 && skipzero)
++		{
++			int end = bpp8 ? 0x40000 : 0x80000;
++			while (xacc < end)
++			{
++				if (x == xtarget)
++					return;
++				x += xdelta;
++				xacc += hzoom;
++			}
++			xacc -= end;
++			continue;
++		}
++
++		if (!bpp8)
++		{
++			SPRITE_DRAW_WORD(8, 4, 2)
++			if (transp != 0 && (pixels & 0x0f) == 0x0f)
++				return;
++		}
++		else
++		{
++			SPRITE_DRAW_WORD(4, 8, 3)
++			if (transp != 0 && (pixels & 0xff) == 0xff)
++				return;
++		}
++	}
++}
++
++static INLINE void sprite_draw_row_16(UINT16 *dest, const UINT32 *spritedata, UINT32 curaddr, UINT32 addrmask,
++	int x, int xtarget, int xdelta, int hzoom, const INT32 *edge, const INT32 *mid, int transp,
++	const struct rectangle *clipin, const struct rectangle *clipout, int do_clipout, int shadow, int clipped)
++{
++	int skipzero = (edge[0] < 0 && mid[0] < 0);
++	int xacc = 0;
++
++	while (x != xtarget)
++	{
++		UINT32 pixels = spritedata[curaddr++ & addrmask];
++		INT32 value;
++
++		/* eight transparent pixels */
++		if (pixels == 0 && skipzero)
++		{
++			while (xacc < 0x80000)
++			{
++				if (x == xtarget)
++					return;
++				x += xdelta;
++				xacc += hzoom;
++			}
++			xacc -= 0x80000;
++			continue;
++		}
++
++		value = edge[(pixels >> 28) & 0xf]; sprite_draw_pixel(value)
++		value = mid [(pixels >> 24) & 0xf]; sprite_draw_pixel(value)
++		value = mid [(pixels >> 20) & 0xf]; sprite_draw_pixel(value)
++		value = mid [(pixels >> 16) & 0xf]; sprite_draw_pixel(value)
++		value = mid [(pixels >> 12) & 0xf]; sprite_draw_pixel(value)
++		value = mid [(pixels >>  8) & 0xf]; sprite_draw_pixel(value)
++		value = mid [(pixels >>  4) & 0xf]; sprite_draw_pixel(value)
++		value = edge[(pixels >>  0) & 0xf]; sprite_draw_pixel(value)
++
++		/* check for end code */
++		if (transp != 0 && (pixels & 0x0f) == 0x0f)
++			return;
++	}
++}
++
++static INLINE void sprite_draw_row_256(UINT16 *dest, const UINT32 *spritedata, UINT32 curaddr, UINT32 addrmask,
++	int x, int xtarget, int xdelta, int hzoom, const INT32 *edge, const INT32 *mid, int transp,
++	const struct rectangle *clipin, const struct rectangle *clipout, int do_clipout, int shadow, int clipped)
++{
++	int skipzero = (edge[0] < 0 && mid[0] < 0);
++	int xacc = 0;
++
++	while (x != xtarget)
++	{
++		UINT32 pixels = spritedata[curaddr++ & addrmask];
++		INT32 value;
++
++		/* four transparent pixels */
++		if (pixels == 0 && skipzero)
++		{
++			while (xacc < 0x40000)
++			{
++				if (x == xtarget)
++					return;
++				x += xdelta;
++				xacc += hzoom;
++			}
++			xacc -= 0x40000;
++			continue;
++		}
++
++		value = edge[(pixels >> 24) & 0xff]; sprite_draw_pixel(value)
++		value = mid [(pixels >> 16) & 0xff]; sprite_draw_pixel(value)
++		value = mid [(pixels >>  8) & 0xff]; sprite_draw_pixel(value)
++		value = edge[(pixels >>  0) & 0xff]; sprite_draw_pixel(value)
++
++		/* check for end code */
++		if (transp != 0 && (pixels & 0xff) == 0xff)
++			return;
+ 	}
++}
+ 
+ static int draw_one_sprite(UINT16 *data, int xoffs, int yoffs, const struct rectangle *clipin, const struct rectangle *clipout)
+ {
+@@ -1860,10 +2027,11 @@
+ 	int color    = 0x8000 | (data[7] & (bpp8 ? 0x7f00 : 0x7ff0));
+ 	int hzoom, vzoom;
+ 	int xdelta = 1, ydelta = 1;
+-	int x, y, xtarget, ytarget, yacc = 0, pix, transmask;
++	int x, y, xtarget, ytarget, yacc = 0, pix, transmask, clipped;
+ 	const UINT32 *spritedata;
+-	UINT32 addrmask, curaddr;
++	UINT32 addrmask;
+ 	UINT16 indtable[16];
++	INT32 table[4*256], *edge, *mid;
+ 
+ 	/* if hidden, or top greater than/equal to bottom, or invalid bank, punt */
+ 	if (srcw == 0 || srch == 0 || dstw == 0 || dsth == 0)
+@@ -1952,6 +2120,37 @@
+ 			goto bail;
+ 	}
+ 
++	/* work out what each pixel value draws, for the outer and the inner pixels of a word */
++	edge = &table[0];
++	mid = &table[bpp8 ? 256 : 16];
++	for (pix = 0; pix < (bpp8 ? 256 : 16); pix++)
++	{
++		int value;
++
++		if (!indirect)
++			value = (pix != 0) ? ((color | pix) & 0xffff) : -1;
++		else
++		{
++			value = bpp8 ? (indtable[pix >> 4] | (pix & 0x0f)) : indtable[pix];
++			if ((value & transmask) == transmask)
++				value = -1;
++		}
++		edge[pix] = mid[pix] = value;
++	}
++	edge[transp] = -1;
++	mid[0] = -1;
++
++	/* the drawing loop for shrunk sprites wants one line for each position in the word */
++	if (hzoom >= 0x10000)
++	{
++		int positions = bpp8 ? 4 : 8, colors = bpp8 ? 256 : 16;
++		for (pix = 2; pix < positions; pix++)
++			memcpy(&table[pix * colors], (pix == positions - 1) ? edge : mid, colors * sizeof(table[0]));
++	}
++
++	/* the far end is already clamped, so only the near end can be off screen */
++	clipped = (xdelta > 0) ? (xpos < clipin->min_x) : (xpos > clipin->max_x);
++
+ 	/* loop from top to bottom */
+ 	for (y = ypos; y != ytarget; y += ydelta)
+ 	{
+@@ -1960,53 +2159,48 @@
+ 		{
+ 			int do_clipout = (y >= clipout->min_y && y <= clipout->max_y);
+ 			UINT16 *dest = (UINT16 *)bitmap->line[y];
+-			int xacc = 0;
+ 
+-			/* 4bpp case */
+-			if (!bpp8)
++#define DRAW_ROW(func, shadow, clipped)	func(dest, spritedata, addr, addrmask, xpos, xtarget, xdelta, hzoom, edge, mid, transp, clipin, clipout, do_clipout, shadow, clipped)
++#define DRAW_SHRUNK(shadow, clipped, bpp8)	sprite_draw_row_shrunk(dest, spritedata, addr, addrmask, xpos, xtarget, xdelta, hzoom, table, transp, clipin, clipout, do_clipout, shadow, clipped, bpp8)
++			if (hzoom >= 0x10000)
+ 			{
+-				/* start at the word before because we preincrement below */
+-				curaddr = addr - 1;
+-				for (x = xpos; x != xtarget; )
++				if (clipped || do_clipout)
+ 				{
+-					UINT32 pixels = spritedata[++curaddr & addrmask];
+-
+-					/* draw four pixels */
+-					pix = (pixels >> 28) & 0xf; while (xacc < 0x10000 && x != xtarget) { sprite_draw_pixel_16(transp)  x += xdelta; xacc += hzoom; } xacc -= 0x10000;
+-					pix = (pixels >> 24) & 0xf; while (xacc < 0x10000 && x != xtarget) { sprite_draw_pixel_16(0);      x += xdelta; xacc += hzoom; } xacc -= 0x10000;
+-					pix = (pixels >> 20) & 0xf; while (xacc < 0x10000 && x != xtarget) { sprite_draw_pixel_16(0);      x += xdelta; xacc += hzoom; } xacc -= 0x10000;
+-					pix = (pixels >> 16) & 0xf; while (xacc < 0x10000 && x != xtarget) { sprite_draw_pixel_16(0);      x += xdelta; xacc += hzoom; } xacc -= 0x10000;
+-					pix = (pixels >> 12) & 0xf; while (xacc < 0x10000 && x != xtarget) { sprite_draw_pixel_16(0);      x += xdelta; xacc += hzoom; } xacc -= 0x10000;
+-					pix = (pixels >>  8) & 0xf; while (xacc < 0x10000 && x != xtarget) { sprite_draw_pixel_16(0);      x += xdelta; xacc += hzoom; } xacc -= 0x10000;
+-					pix = (pixels >>  4) & 0xf; while (xacc < 0x10000 && x != xtarget) { sprite_draw_pixel_16(0);      x += xdelta; xacc += hzoom; } xacc -= 0x10000;
+-					pix = (pixels >>  0) & 0xf; while (xacc < 0x10000 && x != xtarget) { sprite_draw_pixel_16(transp); x += xdelta; xacc += hzoom; } xacc -= 0x10000;
+-
+-					/* check for end code */
+-					if (transp != 0 && pix == 0x0f)
+-						break;
++					if (!bpp8) DRAW_SHRUNK(shadow, 1, 0); else DRAW_SHRUNK(shadow, 1, 1);
++				}
++				else if (!bpp8)
++				{
++					if (!shadow) DRAW_SHRUNK(0, 0, 0); else DRAW_SHRUNK(1, 0, 0);
++				}
++				else
++				{
++					if (!shadow) DRAW_SHRUNK(0, 0, 1); else DRAW_SHRUNK(1, 0, 1);
++				}
++			}
++			else if (!bpp8)
++			{
++				if (clipped || do_clipout)
++				{
++					if (!shadow) DRAW_ROW(sprite_draw_row_16, 0, 1); else DRAW_ROW(sprite_draw_row_16, 1, 1);
++				}
++				else
++				{
++					if (!shadow) DRAW_ROW(sprite_draw_row_16, 0, 0); else DRAW_ROW(sprite_draw_row_16, 1, 0);
+ 				}
+ 			}
+-
+-			/* 8bpp case */
+ 			else
+ 			{
+-				/* start at the word before because we preincrement below */
+-				curaddr = addr - 1;
+-				for (x = xpos; x != xtarget; )
+-				{
+-					UINT32 pixels = spritedata[++curaddr & addrmask];
+-
+-					/* draw four pixels */
+-					pix = (pixels >> 24) & 0xff; while (xacc < 0x10000 && x != xtarget) { sprite_draw_pixel_256(transp); x += xdelta; xacc += hzoom; } xacc -= 0x10000;
+-					pix = (pixels >> 16) & 0xff; while (xacc < 0x10000 && x != xtarget) { sprite_draw_pixel_256(0);      x += xdelta; xacc += hzoom; } xacc -= 0x10000;
+-					pix = (pixels >>  8) & 0xff; while (xacc < 0x10000 && x != xtarget) { sprite_draw_pixel_256(0);      x += xdelta; xacc += hzoom; } xacc -= 0x10000;
+-					pix = (pixels >>  0) & 0xff; while (xacc < 0x10000 && x != xtarget) { sprite_draw_pixel_256(transp); x += xdelta; xacc += hzoom; } xacc -= 0x10000;
+-
+-					/* check for end code */
+-					if (transp != 0 && pix == 0xff)
+-						break;
++				if (clipped || do_clipout)
++				{
++					if (!shadow) DRAW_ROW(sprite_draw_row_256, 0, 1); else DRAW_ROW(sprite_draw_row_256, 1, 1);
++				}
++				else
++				{
++					if (!shadow) DRAW_ROW(sprite_draw_row_256, 0, 0); else DRAW_ROW(sprite_draw_row_256, 1, 0);
+ 				}
+ 			}
++#undef DRAW_ROW
++#undef DRAW_SHRUNK
+ 		}
+ 
+ 		/* accumulate zoom factors; if we carry into the high bit, skip an extra row */
+@@ -2154,6 +2348,37 @@
+ 	return (UINT16 *)layer_data[layer].bitmap->line[scanline];
+ }
+ 
++/*
++ *  Row helpers for the mixer.  A row is put together in three steps: the tilemap, bitmap and
++ *  background layers are painted from the bottom up into "top" (palette index in bits 0-13,
++ *  color offset index in bits 14-15) while "rank" remembers which layer is showing; the row is
++ *  converted to RGB; and then only the pixels touched by a sprite or a blend are done again.
++ */
++static S32_VECTORIZE void mix_paint_row(UINT16 *__restrict top, UINT16 *__restrict rank, const UINT16 *__restrict src, int count,
++	UINT16 palbase, int mixshift, UINT16 offsbits, UINT16 rankval)
++{
++	int x;
++	for (x = 0; x < count; x++)
++	{
++		UINT16 pix = src[x] & 0x1fff;
++		UINT16 color = ((palbase + ((pix >> mixshift) & 0xfff0) + (pix & 0x0f)) & 0x3fff) | offsbits;
++		top[x] = pix ? color : top[x];
++		rank[x] = pix ? rankval : rank[x];
++	}
++}
++
++static S32_VECTORIZE void mix_paint_background(UINT16 *__restrict top, UINT16 *__restrict rank, const UINT16 *__restrict src, int count,
++	UINT16 palbase, int mixshift, UINT16 offsbits, UINT16 rankval)
++{
++	int x;
++	for (x = 0; x < count; x++)
++	{
++		UINT16 pix = src[x] & 0x1fff;
++		top[x] = ((palbase + ((pix >> mixshift) & 0xfff0) + (pix & 0x0f)) & 0x3fff) | offsbits;
++		rank[x] = rankval;
++	}
++}
++
+ static void mix_all_layers(int which, int xoffs, struct mame_bitmap *bitmap, const struct rectangle *cliprect, UINT8 enablemask)
+ {
+ 	int blendenable = mixer_control[which][0x4e/2] & 0x0800;
+@@ -2167,15 +2392,18 @@
+ 		UINT8		effpri;				/* effective priority = (priority << 3) | layer_priority */
+ 		UINT8		mixshift;			/* shift from control reg */
+ 		UINT8		coloroffs;			/* color offset index */
+-	} layerorder[16][8], layersort[8];
++	} sprinfo[16], layersort[8];
+ 	struct layer_info temp_sprite_save = { 0 };
+ 	UINT8 sprgroup_shift, sprgroup_mask, sprgroup_or;
+ 	int numlayers, laynum, groupnum;
+ 	int rgboffs[3][3];
+ 	int sprpixmask, sprshadowmask;
+-	int sprx, spry, sprx_start;
++	int spry, sprx_start;
+ 	int sprdx, sprdy;
+ 	int sprshadow;
++	UINT32 rgblow[3][2][0x400], rgbhigh[3][2][0x20];
++	UINT8 sprrank[16];
++	int count = cliprect->max_x - cliprect->min_x + 1;
+ 	int x, y, i;
+ 
+ 	/* if we are the second monitor on multi32, swap in the proper sprite bank */
+@@ -2262,46 +2490,34 @@
+ 				layersort[laynum] = temp;
+ 			}
+ 
+-	/* for each possible sprite group, insert the sprites into the list at the appropriate point */
++	/* for each possible sprite group, find where the sprites go in that list */
+ 	for (groupnum = 0; groupnum <= sprgroup_mask; groupnum++)
+ 	{
+ 		int effgroup = sprgroup_or | groupnum;
+ 		int priority = mixer_control[which][0x00/2 + effgroup] & 0x0f;
+ 		int effpri = (priority << 3) | 7;
+-		int sprindex = numlayers;
+-		int dstnum = 0;
+ 
+-		/* make a copy of the sorted list, finding a location for the sprite entry */
++		/* the sprites go in front of the first layer they beat; the background always ends the search */
++		sprrank[groupnum] = numlayers;
+ 		for (laynum = 0; laynum < numlayers; laynum++)
+-		{
+-			if (effpri > layersort[laynum].effpri && sprindex == numlayers)
+-				sprindex = dstnum++;
+-			layerorder[groupnum][dstnum++] = layersort[laynum];
+-		}
++			if (effpri > layersort[laynum].effpri)
++			{
++				sprrank[groupnum] = laynum;
++				break;
++			}
+ 
+ 		/* build the sprite entry */
+-		layerorder[groupnum][sprindex].index = MIXER_LAYER_SPRITES;
+-		layerorder[groupnum][sprindex].effpri = effpri;
++		sprinfo[groupnum].index = MIXER_LAYER_SPRITES;
++		sprinfo[groupnum].effpri = effpri;
+ 		if ((mixer_control[which][0x4c/2] & 3) != 3)
+-			layerorder[groupnum][sprindex].palbase = (mixer_control[which][0x00/2 + effgroup] & 0x00f0) << 6;
++			sprinfo[groupnum].palbase = (mixer_control[which][0x00/2 + effgroup] & 0x00f0) << 6;
+ 		else
+-			layerorder[groupnum][sprindex].palbase = (mixer_control[which][0x4c/2] & 0x00f0) << 6;
+-		layerorder[groupnum][sprindex].mixshift = (mixer_control[which][0x00/2 + effgroup] >> 8) & 3;
+-		layerorder[groupnum][sprindex].blendmask = 0;
+-		layerorder[groupnum][sprindex].sprblendmask = 0;
+-		layerorder[groupnum][sprindex].coloroffs = compute_color_offsets(which, (mixer_control[which][0x3e/2] >> 6) & 1, (mixer_control[which][0x4c/2] >> 15) & 1);
++			sprinfo[groupnum].palbase = (mixer_control[which][0x4c/2] & 0x00f0) << 6;
++		sprinfo[groupnum].mixshift = (mixer_control[which][0x00/2 + effgroup] >> 8) & 3;
++		sprinfo[groupnum].blendmask = 0;
++		sprinfo[groupnum].sprblendmask = 0;
++		sprinfo[groupnum].coloroffs = compute_color_offsets(which, (mixer_control[which][0x3e/2] >> 6) & 1, (mixer_control[which][0x4c/2] >> 15) & 1);
+ 	}
+-/*
+-{
+-    static const char *layname[] = { "TEXT", "NBG0", "NBG1", "NBG2", "NBG3", "BITM", "SPRI", "LINE" };
+-    for (groupnum = 0; groupnum <= sprgroup_mask; groupnum++)
+-    {
+-        printf("%X: ", groupnum);
+-        for (i = 0; i <= numlayers; i++)
+-            printf("%s(%02X) ", layname[layerorder[groupnum][i].index], layerorder[groupnum][i].effpri);
+-        printf("\n");
+-    }
+-}*/
+ 
+ 	/* based on the sprite controller flip bits, the data is scanned to us in different */
+ 	/* directions; account for this */
+@@ -2327,161 +2543,215 @@
+ 		sprdy = 1;
+ 	}
+ 
++	if (count <= 0)
++		goto done;
++
++	/* precompute the color components with their offsets, shadow and clamping applied */
++	for (i = 0; i < 3; i++)
++		for (x = 0; x < 2; x++)
++		{
++			UINT32 part[3][32];
++			int c;
++
++			for (y = 0; y < 3; y++)
++				for (c = 0; c < 32; c++)
++				{
++					int value = c + rgboffs[i][y];
++					if (x)
++						value >>= 1;
++					value = (value > 31) ? 31 : (value < 0) ? 0 : value;
++					part[y][c] = value << ((2 - y) * 8 + 3);
++				}
++			for (c = 0; c < 0x400; c++)
++				rgblow[i][x][c] = part[0][c & 0x1f] | part[1][c >> 5];
++			memcpy(rgbhigh[i][x], part[2], sizeof(part[2]));
++		}
++
++#define MIX_COLOR(info, pix)	((((info)->palbase + (((pix) >> (info)->mixshift) & 0xfff0) + ((pix) & 0x0f)) & 0x3fff) | ((info)->coloroffs << 14))
++#define MIX_RGB(color, shadow)	(rgblow[(color) >> 14][shadow][palette[(color) & 0x3fff] & 0x3ff] | rgbhigh[(color) >> 14][shadow][(palette[(color) & 0x3fff] >> 10) & 0x1f])
++
+ 	/* loop over rows */
+ 	for (y = cliprect->min_y; y <= cliprect->max_y; y++, spry += sprdy)
+ 	{
+-		UINT32 *dest = (UINT32 *)bitmap->line[y] + xoffs;
+-		UINT16 *layerbase[8];
+-
+-		/* get the starting address for each layer */
+-		layerbase[MIXER_LAYER_TEXT] = get_layer_scanline(MIXER_LAYER_TEXT, y);
+-		layerbase[MIXER_LAYER_NBG0] = get_layer_scanline(MIXER_LAYER_NBG0, y);
+-		layerbase[MIXER_LAYER_NBG1] = get_layer_scanline(MIXER_LAYER_NBG1, y);
+-		layerbase[MIXER_LAYER_NBG2] = get_layer_scanline(MIXER_LAYER_NBG2, y);
+-		layerbase[MIXER_LAYER_NBG3] = get_layer_scanline(MIXER_LAYER_NBG3, y);
+-		layerbase[MIXER_LAYER_BITMAP] = get_layer_scanline(MIXER_LAYER_BITMAP, y);
+-		layerbase[MIXER_LAYER_SPRITES] = get_layer_scanline(MIXER_LAYER_SPRITES, spry);
+-		layerbase[MIXER_LAYER_BACKGROUND] = get_layer_scanline(MIXER_LAYER_BACKGROUND, y);
+-
+-		/* loop over columns */
+-		for (x = cliprect->min_x, sprx = sprx_start; x <= cliprect->max_x; x++, sprx += sprdx)
+-		{
+-			struct mixer_layer_info *first;
+-			int *rgbdelta;
+-			int firstpix;
+-			int sprpix, sprgroup;
+-			int r, g, b;
+-			int shadow = 0;
++		UINT32 *dest = (UINT32 *)bitmap->line[y] + xoffs + cliprect->min_x;
++		const UINT16 *palette = system32_paletteram[which];
++		const UINT16 *sprbase = get_layer_scanline(MIXER_LAYER_SPRITES, spry);
++		const UINT16 *rowbase[8];
++		UINT16 top[512], rank[512];
++		int sameoffs = 1, rowblend = 0, blendranks = 0;
++		int last = numlayers - 1;
+ 
+-			/* first grab the current sprite pixel and determine the group */
+-			sprpix = layerbase[MIXER_LAYER_SPRITES][sprx];
+-			sprgroup = (sprpix >> sprgroup_shift) & sprgroup_mask;
++		/* paint the background, which is always the last layer, and then the others over it */
++		for (laynum = last; laynum >= 0; laynum--)
++		{
++			const struct mixer_layer_info *info = &layersort[laynum];
++			const UINT16 *base = get_layer_scanline(info->index, y);
+ 
+-			/* now scan the layers to find the topmost non-transparent pixel */
+-			for (first = &layerorder[sprgroup][0]; ; first++)
++			rowbase[laynum] = base + cliprect->min_x;
++			if (laynum == last)
++				mix_paint_background(top, rank, rowbase[laynum], count, info->palbase, info->mixshift, info->coloroffs << 14, laynum);
++			else if (base != solid_0000)
+ 			{
+-				laynum = first->index;
+-
+-				/* non-sprite layers are treated similarly */
+-				if (laynum != MIXER_LAYER_SPRITES)
++				mix_paint_row(top, rank, rowbase[laynum], count, info->palbase, info->mixshift, info->coloroffs << 14, laynum);
++				sameoffs &= (info->coloroffs == layersort[last].coloroffs);
++				if (info->blendmask != 0)
+ 				{
+-					firstpix = layerbase[laynum][x] & 0x1fff;
+-					if (firstpix != 0 || laynum == MIXER_LAYER_BACKGROUND)
+-						break;
+-				}
+-
+-				/* sprite layers are special */
+-				else
+-				{
+-					firstpix = sprpix;
+-					shadow = ~firstpix & sprshadowmask;
+-					if ((firstpix & 0x7fff) != 0x7fff)
+-					{
+-						firstpix &= sprpixmask;
+-						if ((firstpix & 0x7ffe) != sprshadow)
+-							break;
+-						shadow = 1;
+-					}
++					rowblend = 1;
++					blendranks |= 1 << laynum;
+ 				}
+ 			}
++		}
+ 
+-			/* adjust the first pixel */
+-			firstpix = system32_paletteram[which][(first->palbase + ((firstpix >> first->mixshift) & 0xfff0) + (firstpix & 0x0f)) & 0x3fff];
++		/* convert the row */
++		if (sameoffs)
++		{
++			const UINT32 *low = rgblow[top[0] >> 14][0], *high = rgbhigh[top[0] >> 14][0];
++			for (x = 0; x < count; x++)
++			{
++				int pix = palette[top[x] & 0x3fff];
++				dest[x] = low[pix & 0x3ff] | high[(pix >> 10) & 0x1f];
++			}
++		}
++		else
++			for (x = 0; x < count; x++)
++			{
++				int color = top[x];
++				dest[x] = MIX_RGB(color, 0);
++			}
+ 
+-			/* compute R, G, B */
+-			rgbdelta = &rgboffs[first->coloroffs][0];
+-			r = ((firstpix >>  0) & 0x1f) + rgbdelta[0];
+-			g = ((firstpix >>  5) & 0x1f) + rgbdelta[1];
+-			b = ((firstpix >> 10) & 0x1f) + rgbdelta[2];
++		/* now redo the pixels that have a sprite or a blend */
++		if (sprbase == solid_ffff && !rowblend)
++			continue;
++		sprbase += sprx_start;
+ 
+-			/* if there are potential blends, keep looking */
+-			if (first->blendmask != 0)
++		/* no blending on this row: each sprite pixel is either in front or not */
++		if (!rowblend)
++		{
++			const UINT16 *src = sprbase;
++			for (x = 0; x < count; x++, src += sprdx)
+ 			{
+-				struct mixer_layer_info *second;
+-				int secondpix;
++				int sprpix = *src;
++				int sprgroup, pix;
+ 
+-				/* now scan the layers to find the topmost non-transparent pixel */
+-				for (second = first + 1; ; second++)
++				if (sprpix == 0xffff)
++					continue;
++				sprgroup = (sprpix >> sprgroup_shift) & sprgroup_mask;
++				if (rank[x] < sprrank[sprgroup])
++					continue;
++				pix = sprpix & sprpixmask;
++				if ((sprpix & 0x7fff) != 0x7fff && (pix & 0x7ffe) != sprshadow)
+ 				{
+-					laynum = second->index;
++					int color = MIX_COLOR(&sprinfo[sprgroup], pix);
++					pix = palette[color & 0x3fff];
++					if (~sprpix & sprshadowmask)
++						dest[x] = rgblow[color >> 14][1][pix & 0x3ff] | rgbhigh[color >> 14][1][(pix >> 10) & 0x1f];
++					else
++						dest[x] = rgblow[color >> 14][0][pix & 0x3ff] | rgbhigh[color >> 14][0][(pix >> 10) & 0x1f];
++				}
++				else if ((sprpix & 0x7fff) != 0x7fff || (~sprpix & sprshadowmask))
++					dest[x] = MIX_RGB(top[x], 1);
++			}
++			continue;
++		}
++		for (x = 0; x < count; x++)
++		{
++			const struct mixer_layer_info *first, *second;
++			int sprpix = sprbase[x * sprdx];
++			int blend = (blendranks >> rank[x]) & 1;
++			int sprgroup, shadow = 0, secondpix;
+ 
+-					/* non-sprite layers are treated similarly */
+-					if (laynum != MIXER_LAYER_SPRITES)
++			if (sprpix == 0xffff && !blend)
++				continue;
++			sprgroup = (sprpix >> sprgroup_shift) & sprgroup_mask;
++
++			/* the sprite is above the topmost layer */
++			if (rank[x] >= sprrank[sprgroup])
++			{
++				shadow = (~sprpix & sprshadowmask) != 0;
++				if ((sprpix & 0x7fff) != 0x7fff)
++				{
++					int pix = sprpix & sprpixmask;
++					if ((pix & 0x7ffe) != sprshadow)
+ 					{
+-						secondpix = layerbase[laynum][x] & 0x1fff;
+-						if (secondpix != 0 || laynum == MIXER_LAYER_BACKGROUND)
+-							break;
++						int color = MIX_COLOR(&sprinfo[sprgroup], pix);
++						dest[x] = MIX_RGB(color, shadow);
++						continue;
+ 					}
++					shadow = 1;
++				}
++			}
++			if (!blend)
++			{
++				if (shadow)
++					dest[x] = MIX_RGB(top[x], 1);
++				continue;
++			}
+ 
+-					/* sprite layers are special */
+-					else
++			/* find the topmost non-transparent pixel below this one */
++			first = &layersort[rank[x]];
++			for (laynum = rank[x] + 1; ; laynum++)
++			{
++				if (laynum == sprrank[sprgroup])
++				{
++					shadow = (~sprpix & sprshadowmask) != 0;
++					if ((sprpix & 0x7fff) != 0x7fff)
+ 					{
+-						secondpix = sprpix;
+-						shadow = ~secondpix & sprshadowmask;
+-						if ((secondpix & 0x7fff) != 0x7fff)
++						secondpix = sprpix & sprpixmask;
++						if ((secondpix & 0x7ffe) != sprshadow)
+ 						{
+-							secondpix &= sprpixmask;
+-							if ((secondpix & 0x7ffe) != sprshadow)
+-								break;
+-							shadow = 1;
++							second = &sprinfo[sprgroup];
++							break;
+ 						}
++						shadow = 1;
+ 					}
+ 				}
+-
+-				/* are we blending with that layer? */
+-				if ((first->blendmask & (1 << laynum)) &&
+-					(laynum != MIXER_LAYER_SPRITES || (first->sprblendmask & (1 << sprgroup))))
++				secondpix = rowbase[laynum][x] & 0x1fff;
++				if (secondpix != 0 || laynum == last)
+ 				{
+-					/* adjust the second pixel */
+-					secondpix = system32_paletteram[which][(second->palbase + ((secondpix >> second->mixshift) & 0xfff0) + (secondpix & 0x0f)) & 0x3fff];
+-
+-					/* compute first RGB */
+-					r *= 7 - blendfactor;
+-					g *= 7 - blendfactor;
+-					b *= 7 - blendfactor;
+-
+-					/* add in second RGB */
+-					rgbdelta = &rgboffs[second->coloroffs][0];
+-					r += (((secondpix >>  0) & 0x1f) + rgbdelta[0]) * (blendfactor + 1);
+-					g += (((secondpix >>  5) & 0x1f) + rgbdelta[1]) * (blendfactor + 1);
+-					b += (((secondpix >> 10) & 0x1f) + rgbdelta[2]) * (blendfactor + 1);
+-
+-					/* shift off the extra bits */
+-					r >>= 3;
+-					g >>= 3;
+-					b >>= 3;
++					second = &layersort[laynum];
++					break;
+ 				}
+ 			}
+ 
+-			/* apply shadow/hilight */
+-			if (shadow)
++			/* are we blending with that layer? */
++			if ((first->blendmask & (1 << second->index)) &&
++				(second->index != MIXER_LAYER_SPRITES || (first->sprblendmask & (1 << sprgroup))))
+ 			{
+-				r >>= 1;
+-				g >>= 1;
+-				b >>= 1;
++				const int *rgbdelta = &rgboffs[first->coloroffs][0];
++				int pix = palette[top[x] & 0x3fff];
++				int r, g, b;
++
++				/* compute first RGB */
++				r = (((pix >>  0) & 0x1f) + rgbdelta[0]) * (7 - blendfactor);
++				g = (((pix >>  5) & 0x1f) + rgbdelta[1]) * (7 - blendfactor);
++				b = (((pix >> 10) & 0x1f) + rgbdelta[2]) * (7 - blendfactor);
++
++				/* add in second RGB */
++				pix = palette[MIX_COLOR(second, secondpix) & 0x3fff];
++				rgbdelta = &rgboffs[second->coloroffs][0];
++				r += (((pix >>  0) & 0x1f) + rgbdelta[0]) * (blendfactor + 1);
++				g += (((pix >>  5) & 0x1f) + rgbdelta[1]) * (blendfactor + 1);
++				b += (((pix >> 10) & 0x1f) + rgbdelta[2]) * (blendfactor + 1);
++
++				/* shift off the extra bits, and apply shadow/hilight */
++				r >>= 3 + shadow;
++				g >>= 3 + shadow;
++				b >>= 3 + shadow;
++
++				/* clamp and combine */
++				r = (r > 31) ? 31 : (r < 0) ? 0 : r;
++				g = (g > 31) ? 31 : (g < 0) ? 0 : g;
++				b = (b > 31) ? 31 : (b < 0) ? 0 : b;
++				dest[x] = (r << (16+3)) | (g << (8+3)) | (b << (0+3));
+ 			}
+-
+-			/* clamp and combine */
+-			if (r > 31)
+-				firstpix = 31 << (16+3);
+-			else if (r > 0)
+-				firstpix = r << (16+3);
+-			else
+-				firstpix = 0;
+-
+-			if (g > 31)
+-				firstpix |= 31 << (8+3);
+-			else if (g > 0)
+-				firstpix |= g << (8+3);
+-
+-			if (b > 31)
+-				firstpix |= 31 << (0+3);
+-			else if (b > 0)
+-				firstpix |= b << (0+3);
+-			dest[x] = firstpix;
++			else if (shadow)
++				dest[x] = MIX_RGB(top[x], 1);
+ 		}
+ 	}
++#undef MIX_COLOR
++#undef MIX_RGB
+ 
++done:
+ 	/* if we are the second monitor on multi32, swap back the sprite layer */
+ 	if (which == 1)
+ 		layer_data[MIXER_LAYER_SPRITES] = temp_sprite_save;
+--- a/src/vidhrdw/segaic24.c
++++ b/src/vidhrdw/segaic24.c
+@@ -368,6 +368,31 @@
+    priority_bitmap
+ */
+ 
++/* copy the pixels whose transparency byte equals tpri, looking at eight of those bytes at a time */
++static INLINE void sys24_copy_rgb(UINT16 *dst, const UINT16 *src, const UINT8 *srct, int count, UINT16 tpri, const pen_t *pens)
++{
++	const UINT64 ones = ((UINT64)0x01010101 << 32) | 0x01010101;
++	const UINT64 want = ones * (UINT8)tpri;
++	int x;
++
++	for(; count >= 8; count -= 8, dst += 8, src += 8, srct += 8) {
++		UINT64 diff;
++		memcpy(&diff, srct, 8);
++		diff ^= want;
++		if(!diff) {
++			for(x=0; x<8; x++)
++				dst[x] = pens[src[x]];
++		} else if((diff - ones) & ~diff & (ones << 7)) {
++			for(x=0; x<8; x++)
++				if(srct[x] == tpri)
++					dst[x] = pens[src[x]];
++		}
++	}
++	for(x=0; x<count; x++)
++		if(srct[x] == tpri)
++			dst[x] = pens[src[x]];
++}
++
+ static void sys24_tile_draw_rect_rgb(struct mame_bitmap *bm, struct mame_bitmap *tm, struct mame_bitmap *dm, const UINT16 *mask,
+ 									 UINT16 tpri, UINT8 lpri, int win, int sx, int sy, int xx1, int yy1, int xx2, int yy2)
+ {
+@@ -408,13 +433,10 @@
+ 
+ 				if(!m) {
+ 					/* 1- 128 pixels from this layer */
+-					int x;
+-					for(x=0; x<128; x++) {
+-						if(*srct++ == tpri)
+-							*dst = pens[*src];
+-						src++;
+-						dst++;
+-					}
++					sys24_copy_rgb(dst, src, srct, 128, tpri, pens);
++					src += 128;
++					srct += 128;
++					dst += 128;
+ 
+ 				} else if(m == 0xffff) {
+ 					/* 2- 128 pixels from the other layer */
+@@ -426,12 +448,8 @@
+ 					/* 3- 128 pixels from both layers */
+ 					int x;
+ 					for(x=0; x<128; x+=8) {
+-						if(!(m & 0x8000)) {
+-							int xx;
+-							for(xx=0; xx<8; xx++)
+-								if(srct[xx] == tpri)
+-								   dst[xx] = pens[src[xx]];
+-						}
++						if(!(m & 0x8000))
++							sys24_copy_rgb(dst, src, srct, 8, tpri, pens);
+ 						src += 8;
+ 						srct += 8;
+ 						dst += 8;
+@@ -444,12 +462,11 @@
+ 
+ 				if(!m) {
+ 					/* 1- 128 pixels from this layer */
+-					int x;
+-					for(x = cur_x; x<llx1; x++) {
+-						if(*srct++ == tpri)
+-						   *dst = pens[*src];
+-						src++;
+-						dst++;
++					if(llx1 > cur_x) {
++						sys24_copy_rgb(dst, src, srct, llx1 - cur_x, tpri, pens);
++						src += llx1 - cur_x;
++						srct += llx1 - cur_x;
++						dst += llx1 - cur_x;
+ 					}
+ 
+ 				} else if(m == 0xffff) {
+--- a/src/mame2003/mame2003.c
++++ b/src/mame2003/mame2003.c
+@@ -173,7 +173,7 @@
+ #ifndef GIT_VERSION
+ #define GIT_VERSION ""
+ #endif
+-  info->library_version = GIT_VERSION "-blankfix1-bf11";
++  info->library_version = GIT_VERSION "-blankfix1-bf12";
+   info->valid_extensions = "zip";
+   info->need_fullpath = true;
+   info->block_extract = true;
+@@ -1169,13 +1169,27 @@
+ 
+ const struct JoystickInfo *osd_get_joy_list(void)
+ {
+-  unsigned needle      = 0;
+-  unsigned port_number = 0;
++  static unsigned listed_control_type[MAX_PLAYER_COUNT];
++  static bool     listed = false;
++  unsigned needle        = 0;
++  unsigned port_number   = 0;
++
++  /* the core asks for this list for every joystick code it checks, so only rebuild it when a control type has changed */
++  if(listed)
++  {
++    while(port_number < MAX_PLAYER_COUNT && listed_control_type[port_number] == options.active_control_type[port_number])
++      port_number++;
++    if(port_number == MAX_PLAYER_COUNT)
++      return mame_joy_map;
++  }
++  listed = true;
+ 
+   for(port_number = 0; port_number < MAX_PLAYER_COUNT; port_number++)
+   {
+     int osd_code;
+ 
++    listed_control_type[port_number] = options.active_control_type[port_number];
++
+     for(osd_code = 0; osd_code < OSD_INPUT_CODES_PER_PLAYER; osd_code++)
+     {
+       int layout_idx   = 0;
+--- a/src/drivers/taito_l.c
++++ b/src/drivers/taito_l.c
+@@ -508,7 +508,7 @@
+ 	case 0x43:
+ 		mcu_pos = 0;
+ 		mcu_reply = puzznic_mcu_reply;
+-		mcu_reply_len = sizeof(puzznic_mcu_reply);
++		mcu_reply_len = sizeof(puzznic_mcu_reply) / sizeof(puzznic_mcu_reply[0]);
+ 		break;
+ 	}
+ }
+--- a/src/mame-memory.c
++++ b/src/mame-memory.c
+@@ -157,6 +157,9 @@
+ static offs_t				port_amask;						/* port address mask */
+ 
+ UINT8 *						cpu_bankbase[STATIC_COUNT];		/* array of bank bases */
++const UINT8 *				hb_fetch_base;					/* directly readable block around the last V60 opcode fetch */
++offs_t						hb_fetch_start;
++offs_t						hb_fetch_size;					/* 0 = nothing remembered */
+ int ext_entries = 0;										/* number of entries ext_memory[] entries used */
+ struct ExtMemory			ext_memory[MAX_EXT_MEMORY];		/* externally-allocated memory */
+ 
+@@ -352,6 +355,7 @@
+ 	}
+ 	cur_context = activecpu;
+ 
++	hb_fetch_size = 0;
+ 	cpu_bankbase[STATIC_RAM] = cpudata[activecpu].rambase;
+ 	OP_RAM = cpudata[activecpu].op_ram;
+ 	OP_ROM = cpudata[activecpu].op_rom;
+@@ -389,6 +393,7 @@
+ 
+ void memory_set_bankhandler_r(int bank, offs_t offset, mem_read_handler handler)
+ {
++	hb_fetch_size = 0;
+ 	/* determine the new offset */
+ 	if (HANDLER_IS_RAM(handler) || HANDLER_IS_ROM(handler))
+ 		rmemhandler8[bank].offset = 0 - offset, handler = (mem_read_handler)STATIC_RAM;
+@@ -889,6 +894,7 @@
+ 	offs_t l2stop = (stop >> minbits) & l2mask;
+ 	UINT8 subindex;
+ 
++	hb_fetch_size = 0;
+ 	/* sanity check */
+ 	if (start > stop)
+ 		return;
+@@ -994,6 +1000,7 @@
+ 	struct table_data *tabledata = iswrite ? &memport->write : &memport->read;
+ 	UINT8 idx;
+ 
++	hb_fetch_size = 0;
+ 	/* translate ROM and RAMROM to RAM here for read cases */
+ 	if (!iswrite)
+ 		if (HANDLER_IS_ROM(handler) || HANDLER_IS_RAMROM(handler))
+@@ -3086,3 +3093,26 @@
+ 	log_cb(RETRO_LOG_INFO, LOGPRE "mame-memory: Busted entries that are static = %d\n", static_count);
+ }
+ #endif
++
++
++/*-------------------------------------------------
++	hb_fetch_remember_24lew - remember the block of
++	plain RAM/ROM around an address, so that the V60
++	can fetch opcodes without a table lookup. Every
++	bank or handler change forgets it again.
++-------------------------------------------------*/
++
++void hb_fetch_remember_24lew(offs_t address)
++{
++	int shift = LEVEL2_BITS(24-1) + 1;
++	UINT8 entry;
++
++	hb_fetch_size = 0;
++	address &= mem_amask;
++	entry = readmem_lookup[LEVEL1_INDEX(address,24,1)];
++	if (entry > STATIC_RAM)
++		return;
++	hb_fetch_start = (address >> shift) << shift;
++	hb_fetch_base = &cpu_bankbase[entry][0] + (INT32)(hb_fetch_start - rmemhandler16[entry].offset);
++	hb_fetch_size = 1 << shift;
++}
+--- a/src/memory.h
++++ b/src/memory.h
+@@ -856,6 +856,10 @@
+ extern offs_t			OP_MEM_MIN;			/* opcode memory minimum */
+ extern offs_t			OP_MEM_MAX;			/* opcode memory maximum */
+ extern UINT8 *			cpu_bankbase[];		/* array of bank bases */
++extern const UINT8 *	hb_fetch_base;		/* directly readable block around the last V60 opcode fetch */
++extern offs_t			hb_fetch_start;
++extern offs_t			hb_fetch_size;		/* 0 = nothing remembered */
++void hb_fetch_remember_24lew(offs_t address);
+ extern UINT8 *			readmem_lookup;		/* pointer to the readmem lookup table */
+ extern offs_t			mem_amask;			/* memory address mask */
+ extern struct ExtMemory	ext_memory[];		/* externally-allocated memory */
+@@ -936,6 +940,7 @@
+ 	if (bank >= STATIC_BANK1 && bank <= STATIC_BANKMAX)									\
+ 	{																					\
+ 		cpu_bankbase[bank] = (UINT8 *)(base);											\
++		hb_fetch_size = 0;																\
+ 		if (opcode_entry == bank && cpu_getactivecpu() >= 0)							\
+ 		{																				\
+ 			opcode_entry = 0xff;														\
+--- a/src/cpu/v60/v60mem.c
++++ b/src/cpu/v60/v60mem.c
+@@ -380,9 +380,7 @@
+ #define OpRead16(a)	(*(UINT16 *)&OP_ROM[a])
+ #define OpRead32(a)	(*(UINT32 *)&OP_ROM[a])
+ #else
+-#define OpRead8     v60.info.mr8
+-#define OpRead16    v60.info.mr16
+-#define OpRead32    v60.info.mr32
++/* OpRead8/16/32 follow the declaration of the v60 state, see v60fetch.c */
+ #endif
+ 
+ #define ChangePC	v60.info.chpc
+--- a/src/cpu/v60/v60.c
++++ b/src/cpu/v60/v60.c
+@@ -93,6 +93,9 @@
+ 	UINT32 PPC;
+ } v60;
+ 
++/* opcode fetch*/
++#include "v60fetch.c"
++
+ int v60_ICount;
+ static int v60_stall_io;
+ 
+--- /dev/null
++++ b/src/cpu/v60/v60fetch.c
+@@ -0,0 +1,48 @@
++/* The opcodes are read through the normal memory handlers (segas32 needs this: */
++/* it runs code from work RAM), but plain RAM/ROM is read straight from the     */
++/* block remembered at the last fetch.                                          */
++static UINT32 hb_fetch_slow(offs_t address, int size)
++{
++	UINT32 result = (size == 1) ? v60.info.mr8(address) : (size == 2) ? v60.info.mr16(address) : v60.info.mr32(address);
++	if (v60.info.mr8 == MemRead8_16)
++		hb_fetch_remember_24lew(address);
++	return result;
++}
++
++#ifndef MSB_FIRST
++static INLINE UINT8 OpRead8(offs_t address)
++{
++	offs_t o = address - hb_fetch_start;
++	if (o < hb_fetch_size)
++		return hb_fetch_base[o];
++	return hb_fetch_slow(address, 1);
++}
++
++static INLINE UINT16 OpRead16(offs_t address)
++{
++	offs_t o = address - hb_fetch_start;
++	if (o < hb_fetch_size && o + 1 < hb_fetch_size)
++	{
++		UINT16 v;
++		memcpy(&v, hb_fetch_base + o, 2);
++		return v;
++	}
++	return hb_fetch_slow(address, 2);
++}
++
++static INLINE UINT32 OpRead32(offs_t address)
++{
++	offs_t o = address - hb_fetch_start;
++	if (o < hb_fetch_size && o + 3 < hb_fetch_size)
++	{
++		UINT32 v;
++		memcpy(&v, hb_fetch_base + o, 4);
++		return v;
++	}
++	return hb_fetch_slow(address, 4);
++}
++#else
++#define OpRead8     v60.info.mr8
++#define OpRead16    v60.info.mr16
++#define OpRead32    v60.info.mr32
++#endif

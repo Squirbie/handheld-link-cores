@@ -122,9 +122,9 @@ Real screens from two RG35XX Pro handhelds linked over Wi-Fi. Left is device 1 (
 | Neo Geo Pocket | [`ngp-mednafen-dual`](cores/ngp-mednafen-dual/) | Links two consoles through serial channel 0 and the BIOS link calls, with deterministic clock, flash and Z80 state. Adds per-player saves and paired versions (Card Fighters SNK ↔ Capcom, Dive Alert Becky ↔ Matt). | [beetle-ngp-libretro](https://github.com/libretro/beetle-ngp-libretro) `139fe34` |
 | Game Gear | [`gg-genesisplusgx-dual`](cores/gg-genesisplusgx-dual/) | Emulates the Gear-to-Gear cable (parallel, UART serial and NMI) and runs two consoles line by line. Each player keeps their own save. | [Genesis Plus GX](https://github.com/libretro/Genesis-Plus-GX) `302fe82` |
 | MSX | [`msx-bluemsx`](cores/msx-bluemsx/) | In-game saves (cartridge SRAM and flash) are written to files, disk swapping works, and save states are complete and repeatable, so two-device netplay no longer drifts apart. | [blueMSX-libretro](https://github.com/libretro/blueMSX-libretro) `572c918` |
-| NES / Famicom | [`nes-fceumm-mapper14`](cores/nes-fceumm-mapper14/) | Gives mapper 14 (SL1632) 8 KB of work RAM and sends $6000–$7FFF writes to it, which fixes the black screen in a fan translation of Downtown Special. Mapper 176 submapper 2 (FS005) can read its $5000–$5FFF work RAM, so a fan translation of Chaos World no longer needs Mesen. | [libretro-fceumm](https://github.com/libretro/libretro-fceumm) `63643ba` |
+| NES / Famicom | [`nes-fceumm-mapper14`](cores/nes-fceumm-mapper14/) | Gives mapper 14 (SL1632) 8 KB of work RAM and sends $6000–$7FFF writes to it, which fixes the black screen in a fan translation of Downtown Special. Mapper 176 submapper 2 (FS005) can read its $5000–$5FFF work RAM, so a fan translation of Chaos World no longer needs Mesen. A 512 KB program works on mappers 21 and 25 (VRC4), so fan translations of both Ganbare Goemon Gaiden games start. | [libretro-fceumm](https://github.com/libretro/libretro-fceumm) `63643ba` |
 | DOS | [`dos-dosbox-pure-ipx`](cores/dos-dosbox-pure-ipx/) | Restarts DOS once when netplay begins, so IPX and the modem start clean and RetroArch no longer crashes when you host Heretic or Hexen over IPX. | [DOSBox Pure](https://codeberg.org/schelling/dosbox-pure) 0.9.9 |
-| Arcade | [`arcade-mame2003-plus`](cores/arcade-mame2003-plus/) | Save states now hold the scheduler, timers, IRQ queues, CPUs and per-board video memory, so netplay guests stop going blank or drifting. Games flagged "imperfect sound" or "wrong colors" can save state again, and large read-only ROM banks stay out of states. | [mame2003-plus-libretro](https://github.com/libretro/mame2003-plus-libretro) `61305d6` |
+| Arcade | [`arcade-mame2003-plus`](cores/arcade-mame2003-plus/) | Save states now hold the scheduler, timers, IRQ queues, CPUs and per-board video memory, so netplay guests stop going blank or drifting. Games flagged "imperfect sound" or "wrong colors" can save state again, and large read-only ROM banks stay out of states. Since 2026-12-26 it is also faster on small CPUs: Sega System 32 and V60 games most of all. | [mame2003-plus-libretro](https://github.com/libretro/mame2003-plus-libretro) `61305d6` |
 | Arcade | [`arcade-fbneo`](cores/arcade-fbneo/) | A 9-byte machine-code patch to the stock core: EEPROM goes into netplay states, Taito F3's unused 4 MB DRAM stays out (4.8 MB → 0.63 MB), and one driver's input table no longer maps P3/P4 Start onto P2 Up/Down. | [FBNeo](https://github.com/libretro/FBNeo) v1.0.0.03 |
 | Arcade | [`arcade-mahjong-pad`](cores/arcade-mahjong-pad/) | A wrapper core that answers the keyboard-only mahjong keys (A–N, Kan, Pon, Chi, Reach, Ron) from the gamepad and draws an A–N key row on screen. | wraps FBNeo and MAME 2003-Plus |
 
@@ -137,7 +137,7 @@ Releases are dated (`YYYY.MM.DD`). Each package is a zip with the prebuilt file(
 
 | Package | Contents | Size |
 |---|---|---|
-| [**Everything**](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/handheld-link-cores-all-linux-aarch64.zip) | All packages below in one zip | 44.1 MB |
+| [**Everything**](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/handheld-link-cores-all-linux-aarch64.zip) | All packages below in one zip | 45.0 MB |
 | [ds-melonds-ds](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/ds-melonds-ds-linux-aarch64.zip) | `melondsds_libretro.so` | 2.0 MB |
 | [ds-dsperate](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/ds-dsperate-linux-aarch64.zip) | `dsperate` + launch glue | 3.2 MB |
 | [gb-gambatte-link](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/gb-gambatte-link-linux-aarch64.zip) | `gambatte_libretro.so` | 474 KB |
@@ -149,7 +149,7 @@ Releases are dated (`YYYY.MM.DD`). Each package is a zip with the prebuilt file(
 | [msx-bluemsx](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/msx-bluemsx-linux-aarch64.zip) | `bluemsx_libretro.so` | 740 KB |
 | [nes-fceumm-mapper14](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/nes-fceumm-mapper14-linux-aarch64.zip) | `fceumm_libretro.so` | 520 KB |
 | [dos-dosbox-pure-ipx](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/dos-dosbox-pure-ipx-linux-aarch64.zip) | `dosbox_pure_hb_ipx_libretro.so` | 1.2 MB |
-| [arcade-mame2003-plus](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/arcade-mame2003-plus-linux-aarch64.zip) | `mame2003_plus_libretro.so` | 10.0 MB |
+| [arcade-mame2003-plus](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/arcade-mame2003-plus-linux-aarch64.zip) | `mame2003_plus_libretro.so` | 10.8 MB |
 | [arcade-fbneo](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/arcade-fbneo-linux-aarch64.zip) | `fbneo_libretro.so` | 21.0 MB |
 | [arcade-mahjong-pad](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/arcade-mahjong-pad-linux-aarch64.zip) | `fbneo_mj_libretro.so` + `mame2003_plus_mj_libretro.so` + `.info` | 25 KB |
 | [knulli-scripts](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/knulli-scripts.zip) | Glue scripts, launcher patch, Galmuri pixel fonts | 2.2 MB |
@@ -187,7 +187,7 @@ sh install.sh --list     # package names and what is installed
 | Arcade netplay that stays in sync (non-commercial license) | `arcade-mame2003-plus` or `arcade-fbneo` |
 | Mahjong keys on the gamepad for arcade mahjong games (non-commercial license) | `arcade-mahjong-pad` (adds the two arcade packages it needs) |
 | MSX saves that stick and MSX netplay that stays in sync | `msx-bluemsx` |
-| Work RAM for NES mappers 14 and 176 (two fan translations that stopped at a black screen) | `nes-fceumm-mapper14` |
+| NES mappers 14, 176, 21 and 25 (four fan translations that stopped at a black screen) | `nes-fceumm-mapper14` |
 | DOS IPX netplay without crashes | `dos-dosbox-pure-ipx` |
 | The one-button **Join / Solo** prompt, per-player saves, DS direct link | `knulli-scripts` (recommended with the cores above) |
 | Everything | `--all` |
@@ -279,7 +279,7 @@ Some folders also include an `all-in-one/` patch against the base commit. Build 
 
 ## Upstream status
 
-These fixes help more people when they live upstream, so on 2026-10-29 we sent them there. Six have been merged so far (checked on 2026-12-25). The PR texts and the remaining candidates are in [`UPSTREAM.md`](UPSTREAM.md).
+These fixes help more people when they live upstream, so on 2026-10-29 we sent them there. Seven have been merged so far (checked on 2026-12-26). The PR texts and the remaining candidates are in [`UPSTREAM.md`](UPSTREAM.md).
 
 | Upstream | Our base | Upstream commits since | Status |
 |---|---|---|---|
@@ -289,10 +289,11 @@ These fixes help more people when they live upstream, so on 2026-10-29 we sent t
 | FBNeo | v1.0.0.03 | 4,157 | Merged as a two-line source fix: [finalburnneo/FBNeo#2845](https://github.com/finalburnneo/FBNeo/pull/2845) |
 | DSperate | v3.0.3 | 411 | Merged (IPC FIFO timing): [beebono/DSperate#34](https://github.com/beebono/DSperate/pull/34) |
 | gambatte | `4041d5a` | 114 | Open: [libretro/gambatte-libretro#289](https://github.com/libretro/gambatte-libretro/pull/289) |
-| gpSP | `6d362f6` | 0 | Merged 2026-12-25 (sender check; upstream added the length checks itself in December): [libretro/gpsp#294](https://github.com/libretro/gpsp/pull/294) |
+| gpSP | `6d362f6` | 0 | Merged 2026-12-25 (sender check; upstream added the length checks itself in December): [libretro/gpsp#294](https://github.com/libretro/gpsp/pull/294); and the link-cable pacing: [#314](https://github.com/libretro/gpsp/pull/314) |
 | blueMSX | `572c918` | 110 | Closed: upstream fixed the same two bugs itself ([libretro/blueMSX-libretro#212](https://github.com/libretro/blueMSX-libretro/pull/212)); the save-state completeness fixes are not sent yet |
-| MAME 2003-Plus | `61305d6` | 615 | The flag-bit fix landed upstream on 2026-10-24 ([#2131](https://github.com/libretro/mame2003-plus-libretro/pull/2131)). Merged: [#2177](https://github.com/libretro/mame2003-plus-libretro/pull/2177) (H6280 / battlera, re-tested on master: 0/300 → 300/300) and [#2178](https://github.com/libretro/mame2003-plus-libretro/pull/2178) (read-only banks). The Atari and Vs. System fixes need more work on current master |
-| mGBA Dual, GG Dual, FCEUmm, DOSBox Pure, Mahjong Pad | — | — | Not PR candidates: setup-specific features, or upstream rewrote the code |
+| MAME 2003-Plus | `61305d6` | 615 | The flag-bit fix landed upstream on 2026-10-24 ([#2131](https://github.com/libretro/mame2003-plus-libretro/pull/2131)). Merged: [#2177](https://github.com/libretro/mame2003-plus-libretro/pull/2177) (H6280 / battlera, re-tested on master: 0/300 → 300/300) and [#2178](https://github.com/libretro/mame2003-plus-libretro/pull/2178) (read-only banks). Open: [#2261](https://github.com/libretro/mame2003-plus-libretro/pull/2261) (`puzznic` reads past an array). The Atari and Vs. System fixes need more work on current master |
+| FCEUmm | `63643ba` | rewritten | Open: [libretro/libretro-fceumm#670](https://github.com/libretro/libretro-fceumm/pull/670) (mapper 176 work RAM, written against the new code). The other two mappers were rewritten upstream |
+| mGBA Dual, GG Dual, DOSBox Pure, Mahjong Pad | — | — | Not PR candidates: setup-specific features, or upstream rewrote the code |
 
 ## FAQ
 

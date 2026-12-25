@@ -4,7 +4,7 @@
 
 Bug fixes from this repository that would help everyone if they lived upstream, with ready-to-send PR texts.
 On 2026-10-29 the fixes listed under "Sent" were re-extracted against the latest upstream, built and sent. All drafts, sent or not, are kept below for reference.
-Upstream comparison as of 2026-12-25.
+Upstream comparison as of 2026-12-25; PR states checked on 2026-12-26.
 
 ## Sent
 
@@ -16,6 +16,9 @@ Upstream comparison as of 2026-12-25.
 | [libretro/gambatte-libretro#289](https://github.com/libretro/gambatte-libretro/pull/289) | Partial serial shift under HAVE_NETWORK; restore the cartridge before re-init on reset | open, rebased 2026-12-25 |
 | [libretro/mame2003-plus-libretro#2177](https://github.com/libretro/mame2003-plus-libretro/pull/2177) | H6280 CPU state; battlera/actfancr HuC6270 and driver state | merged 2026-10-29 |
 | [libretro/mame2003-plus-libretro#2178](https://github.com/libretro/mame2003-plus-libretro/pull/2178) | Leave read-only banks of 1 MiB or more out of the save state | merged 2026-10-29 |
+| [libretro/mame2003-plus-libretro#2261](https://github.com/libretro/mame2003-plus-libretro/pull/2261) | taito_l: `puzznic`'s MCU reply length in entries, not bytes | open (2026-12-26) |
+| [libretro/libretro-fceumm#670](https://github.com/libretro/libretro-fceumm/pull/670) | fk23c: read the FS005's work RAM at $5000-$5FFF | open (2026-12-25) |
+| [libretro/gpsp#314](https://github.com/libretro/gpsp/pull/314) | serial_proto: pace the fake master so a Pokemon slave's queue does not fill up | merged 2026-12-25 as [`2fa6a6b`](https://github.com/libretro/gpsp/commit/2fa6a6bd) |
 | [libretro/blueMSX-libretro#212](https://github.com/libretro/blueMSX-libretro/pull/212) | Save cartridge SRAM/flash on unload; WD2793 track-position tags | closed 2026-12-25: upstream fixed the same bugs itself |
 | [libretro/gpsp#294](https://github.com/libretro/gpsp/pull/294) | RFU: validate packet sizes and senders (out-of-bounds write, missing break) | merged 2026-12-25 as [`d3f32e4`](https://github.com/libretro/gpsp/commit/d3f32e4) (sender check; upstream had added the length checks itself) |
 | [beebono/DSperate#34](https://github.com/beebono/DSperate/pull/34) | Deliver ARM9 IPC FIFO words to the ARM7 at their send time | merged 2026-10-29 |

@@ -1,0 +1,67 @@
+--- a/src/mappers/hw/vrc2and4.c
++++ b/src/mappers/hw/vrc2and4.c
+@@ -37,6 +37,14 @@
+ 
+ static uint8 prgMask = 0x1F;
+ 
++/* hanbang: 512K PRG on mapper 21/25 (Korean translations of the two Ganbare Goemon Gaiden games).
++ * The registers still select one of the first 32 banks, the fixed banks are the last two of the ROM. */
++static uint8 prg512;
++
++static uint8 FixedBank(uint8 V) {
++	return prg512 ? V : ((V & prgMask) | big_bank);
++}
++
+ static SFORMAT StateRegs[] =
+ {
+ 	{ prgreg, 4, "PREG" },
+@@ -63,13 +71,13 @@
+ static void Sync(void) {
+ 	if (regcmd & 2) {
+ 		setprg8(0xC000, prgreg[0] | big_bank);
+-		setprg8(0x8000, (prgreg[2] & prgMask) | big_bank);
++		setprg8(0x8000, FixedBank(prgreg[2]));
+ 	} else {
+ 		setprg8(0x8000, prgreg[0] | big_bank);
+-		setprg8(0xC000, (prgreg[2] & prgMask) | big_bank);
++		setprg8(0xC000, FixedBank(prgreg[2]));
+ 	}
+ 	setprg8(0xA000, prgreg[1] | big_bank);
+-	setprg8(0xE000, (prgreg[3] & prgMask) | big_bank);
++	setprg8(0xE000, FixedBank(prgreg[3]));
+ 	if (UNIFchrrama)
+ 		setchr8(0);
+ 	else {
+@@ -183,7 +191,7 @@
+ }
+ 
+ static void M25Power(void) {
+-	big_bank = 0x20;
++	big_bank = prg512 ? 0x00 : 0x20;
+ 	VRC24PowerCommon(M22Write);
+ }
+ 
+@@ -220,6 +228,7 @@
+ 	GameStateRestore = StateRestore;
+ 
+ 	prgMask = 0x1F;
++	prg512 = 0;
+ 	prgreg[2] = ~1;
+ 	prgreg[3] = ~0;
+ 
+@@ -252,6 +261,7 @@
+ 	is22 = 0;
+ 	info->Power = M21Power;
+ 	VRC24_Init(info, 1);
++	prg512 = (info->PRGRomSize == 512 * 1024) && info->CHRRomSize;
+ }
+ 
+ void Mapper22_Init(CartInfo *info) {
+@@ -273,6 +283,7 @@
+ 	is22 = 0;
+ 	info->Power = M25Power;
+ 	VRC24_Init(info, 1);
++	prg512 = (info->PRGRomSize == 512 * 1024) && info->CHRRomSize;
+ }
+ 
+ void UNLT230_Init(CartInfo *info) {

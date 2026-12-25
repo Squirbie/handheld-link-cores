@@ -16,6 +16,9 @@
 | [libretro/gambatte-libretro#289](https://github.com/libretro/gambatte-libretro/pull/289) | 직렬 바이트 밀림 · 부트롬 중 리셋 | 열려 있음 (12-25 새 원본에 맞춤) |
 | [libretro/mame2003-plus-libretro#2177](https://github.com/libretro/mame2003-plus-libretro/pull/2177) | H6280 · 배틀 레인저스 화면 칩(최신판 0/300 → 300/300) | 받아들여짐 (10-29) |
 | [libretro/mame2003-plus-libretro#2178](https://github.com/libretro/mame2003-plus-libretro/pull/2178) | 읽기 전용 큰 뱅크 빼기 | 받아들여짐 (10-29) |
+| [libretro/mame2003-plus-libretro#2261](https://github.com/libretro/mame2003-plus-libretro/pull/2261) | `puzznic` 보호 칩 답 길이를 개수로 | 열려 있음 (12-26) |
+| [libretro/libretro-fceumm#670](https://github.com/libretro/libretro-fceumm/pull/670) | FS005 작업용 램 $5000~$5FFF 읽기 | 열려 있음 (12-25) |
+| [libretro/gpsp#314](https://github.com/libretro/gpsp/pull/314) | 포켓몬 케이블 통신에서 손님 대기줄이 넘치지 않게 박자 맞추기 | 받아들여짐 (12-25, [`2fa6a6b`](https://github.com/libretro/gpsp/commit/2fa6a6bd)) |
 | [libretro/blueMSX-libretro#212](https://github.com/libretro/blueMSX-libretro/pull/212) | 끌 때 SRAM 저장 · WD2793 이름 | 닫음 (12-25, 원본이 같은 버그를 스스로 고침) |
 | [libretro/gpsp#294](https://github.com/libretro/gpsp/pull/294) | 무선 어댑터 길이 · 보낸 기기 확인 | 받아들여짐 (12-25, [`d3f32e4`](https://github.com/libretro/gpsp/commit/d3f32e4) · 보낸 기기 확인. 길이 검사는 원본이 먼저 넣음) |
 | [beebono/DSperate#34](https://github.com/beebono/DSperate/pull/34) | IPC FIFO 박자(펌웨어 없을 때 흰 화면) | 받아들여짐 (10-29) |
@@ -93,7 +96,7 @@
 
 - `arcade-mahjong-pad` — 프런트엔드 쪽 패드 → 키보드 대체 문제라 우리 기기 단추에 맞춘 외부 래퍼로 풀었고, 원본 코어에 고칠 곳이 없어요. 2026-10-29 소스 확인: FBNeo 레트로아크 입력은 마작 키를 키보드 키로만 묶고 1P 에게만 줘요(retro_input.cpp, 주석이 finalburnneo/FBNeo#2117 을 가리킴). 원본에 같은 기능은 없지만 보낼 패치도 없어요.
 - `gba-mgba-dual` — 원본에 보낼 만한 독립 버그 고침이 아니에요. 핵심(0001 ~ 0005)은 tangobattle/mgba 의 협력식 lockstep 코드이고, 나머지 고침은 그 코드와 새 libretro 앞단(mgba_dual) 위에서만 뜻이 있어요. 각자 세이브 · 짝 게임 · 싱글팩은 KNULLI 도우미 스크립트에 기대는 우리 기기용 기능이고, 상태 형식의 예약 칸(VRAM 경합 마스크 등)을 써서 순정 mGBA 와 상태가 호환되지 않아요. 굳이 제안한다면 tangobattle/mgba 쪽에 링크 박자(SD 선 · 시작 비트 0) 고침 정도예요.
-- `gba-gpsp-rfu` — 2026-12 에 원본이 패킷 길이 검사 · 32칸 돌림 줄 · 상대가 사라졌을 때 정리를 스스로 넣었어요. 남은 분명한 버그(지금 상대가 아닌 기기의 패킷 수용)는 libretro/gpsp#294 로 보냈고 열려 있어요. 나머지(1.2초 시간 제한 · 줄 길이 알림)는 우리 와이파이에 맞춘 값이라 보내지 않아요.
+- `gba-gpsp-rfu` — 2026-12 에 원본이 패킷 길이 검사 · 32칸 돌림 줄 · 상대가 사라졌을 때 정리를 스스로 넣었어요. 남은 분명한 버그(지금 상대가 아닌 기기의 패킷 수용)는 libretro/gpsp#294 로 보냈고 12월 25일에 받아들여졌어요. hb6 의 통신 박자 고침(0004)은 #314 로 같은 날 받아들여졌고, 오픈 바이오스 고침(0005)은 아직 보내지 않았어요. 나머지(1.2초 시간 제한 · 줄 길이 알림)는 우리 와이파이에 맞춘 값이라 보내지 않아요.
 - `gg-genesisplusgx-dual` — 한 기기 안에 코어 두 벌(ggA_/ggB_)과 케이블 모델을 얹는 구성 전용 기능이라 상류 코어(한 대 에뮬)에 넣을 단독 버그 고침이 아니에요. 확장 포트 통신은 두 인스턴스를 잇는 프런트엔드가 있어야 쓸 수 있어 받아 줄 가능성이 낮고, 옵션 글 ';' → ',' 수정(패치 0003)은 우리 옵션 이름에만 해당돼요.
 - `nes-fceumm-mapper14` — 63643ba 의 옛 구현(src/mappers/mapper014.c)에서는 분명한 결함(작업용 램 없음 · $6000~$7FFF 쓰기를 레지스터가 가로챔)이었지만, 원본이 그 뒤에 파일을 src/boards/14.c 로 옮기고 매퍼 14 를 asic_mmc3.h 기반 새 구현으로 다시 써서(2026-10-11 ac0d00a 확인) 이 패치는 더 걸리지 않아요. 새 구현에서도 같은 한글 롬이 검은 화면이면 그때 새 코드에 맞춰 작은 PR 이나 이슈로 보내면 돼요.
 - `dos-dosbox-pure-ipx` — 기기에서 난 꺼짐의 원인 줄을 확정하지 못했고(순정은 맥/VM 34세션에서 재현 안 됨) 넷플레이를 시작하면 돌던 DOS 가 다시 켜지는 동작 변경이라, RG35XX + RetroArch 1.22.2 에 맞춘 우회에 가까워요. 함께 있던 NULL 읽기 막기(control == NULL)는 원본이 이미 넣었어요(개발 때 확인: 2026-02-05 77061c2).

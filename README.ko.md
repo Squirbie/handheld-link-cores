@@ -122,9 +122,9 @@ MSX 게임 안 저장이 파일로 남고, 패미컴 매퍼 14 · 176 의 작업
 | 네오지오 포켓 | [`ngp-mednafen-dual`](cores/ngp-mednafen-dual/README.ko.md) | 직렬 채널 0 과 바이오스 통신 함수로 두 대를 잇고, 시계 · 플래시 · Z80 상태를 결정적으로 만들었어요. 각자 세이브와 짝 게임(카드 파이터즈 SNK ↔ 캡콤, 다이브 얼러트 베키 ↔ 매트)을 더했어요. | [beetle-ngp-libretro](https://github.com/libretro/beetle-ngp-libretro) `139fe34` |
 | 게임기어 | [`gg-genesisplusgx-dual`](cores/gg-genesisplusgx-dual/README.ko.md) | 기어 투 기어 케이블(병렬 · 직렬 UART · NMI)을 흉내 내 두 대를 줄 단위로 번갈아 돌려요. 각자 자기 세이브도 돼요. | [Genesis Plus GX](https://github.com/libretro/Genesis-Plus-GX) `302fe82` |
 | MSX | [`msx-bluemsx`](cores/msx-bluemsx/README.ko.md) | 게임 안 저장(카트리지 SRAM · 플래시)이 파일로 남고, 디스크 바꾸기가 먹고, 상태 저장이 빠짐없고 늘 같아서 두 기기 넷플레이가 갈라지지 않아요. | [blueMSX-libretro](https://github.com/libretro/blueMSX-libretro) `572c918` |
-| 패미컴 | [`nes-fceumm-mapper14`](cores/nes-fceumm-mapper14/README.ko.md) | 매퍼 14(SL1632)에 작업용 램 8KB 를 붙이고 $6000~$7FFF 쓰기를 그 램으로 보내, Downtown Special 한글화 롬의 검은 화면을 고쳤어요. 매퍼 176 서브매퍼 2(FS005)의 $5000~$5FFF 작업용 램도 읽어서, Chaos World 한글화 롬을 메센 없이 켜요. | [libretro-fceumm](https://github.com/libretro/libretro-fceumm) `63643ba` |
+| 패미컴 | [`nes-fceumm-mapper14`](cores/nes-fceumm-mapper14/README.ko.md) | 매퍼 14(SL1632)에 작업용 램 8KB 를 붙이고 $6000~$7FFF 쓰기를 그 램으로 보내, Downtown Special 한글화 롬의 검은 화면을 고쳤어요. 매퍼 176 서브매퍼 2(FS005)의 $5000~$5FFF 작업용 램도 읽어서, Chaos World 한글화 롬을 메센 없이 켜요. 매퍼 21 · 25(VRC4)에서 512KB 프로그램도 받아서, Ganbare Goemon Gaiden 두 편의 한글화 롬이 켜져요. | [libretro-fceumm](https://github.com/libretro/libretro-fceumm) `63643ba` |
 | DOS | [`dos-dosbox-pure-ipx`](cores/dos-dosbox-pure-ipx/README.ko.md) | 넷플레이가 시작되면 DOS 를 한 번 다시 켜서 IPX · 모뎀이 처음부터 켜지게 했어요. 헤러틱 · 헥센 IPX 방을 열 때 레트로아크가 꺼지지 않아요. | [DOSBox Pure](https://codeberg.org/schelling/dosbox-pure) 0.9.9 |
-| 오락실 | [`arcade-mame2003-plus`](cores/arcade-mame2003-plus/README.ko.md) | 상태 저장에 스케줄러 · 타이머 · IRQ 대기줄 · CPU · 기판별 비디오 메모리를 담아 넷플레이 손님 화면이 비거나 어긋나지 않아요. '소리 불완전 · 색 틀림' 표시 게임도 다시 상태 저장이 되고, 읽기 전용 큰 롬 뱅크는 상태에서 빠져요. | [mame2003-plus-libretro](https://github.com/libretro/mame2003-plus-libretro) `61305d6` |
+| 오락실 | [`arcade-mame2003-plus`](cores/arcade-mame2003-plus/README.ko.md) | 상태 저장에 스케줄러 · 타이머 · IRQ 대기줄 · CPU · 기판별 비디오 메모리를 담아 넷플레이 손님 화면이 비거나 어긋나지 않아요. '소리 불완전 · 색 틀림' 표시 게임도 다시 상태 저장이 되고, 읽기 전용 큰 롬 뱅크는 상태에서 빠져요. 2026-12-26 판부터는 작은 CPU 에서 더 빨라요. 세가 시스템 32 와 V60 게임이 가장 많이 빨라졌어요. | [mame2003-plus-libretro](https://github.com/libretro/mame2003-plus-libretro) `61305d6` |
 | 오락실 | [`arcade-fbneo`](cores/arcade-fbneo/README.ko.md) | 순정 코어의 기계어 9바이트만 고쳤어요: EEPROM 을 넷플레이 상태에 담고, 타이토 F3 의 안 쓰는 4MB DRAM 을 빼고(4.8MB → 0.63MB), 한 드라이버 입력표에서 P3/P4 START 가 2P 위/아래를 덮던 것을 고쳤어요. | [FBNeo](https://github.com/libretro/FBNeo) v1.0.0.03 |
 | 오락실 | [`arcade-mahjong-pad`](cores/arcade-mahjong-pad/README.ko.md) | 키보드로만 받는 오락실 마작 키(A~N · 깡 · 퐁 · 치 · 리치 · 론)를 패드로 답하는 감싸개 코어예요. 화면 아래에 A~N 줄을 그려요. | FBNeo · MAME 2003-Plus 를 감쌈 |
 
@@ -137,7 +137,7 @@ KNULLI 에 붙이는 것(같이하기 창 · 각자 세이브 · DS 직접 연�
 
 | 꾸러미 | 들어 있는 것 | 크기 |
 |---|---|---|
-| [**전부**](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/handheld-link-cores-all-linux-aarch64.zip) | 아래 꾸러미 모두를 한 zip 으로 | 44.1 MB |
+| [**전부**](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/handheld-link-cores-all-linux-aarch64.zip) | 아래 꾸러미 모두를 한 zip 으로 | 45.0 MB |
 | [ds-melonds-ds](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/ds-melonds-ds-linux-aarch64.zip) | `melondsds_libretro.so` | 2.0 MB |
 | [ds-dsperate](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/ds-dsperate-linux-aarch64.zip) | `dsperate` + 켜기 파일 | 3.2 MB |
 | [gb-gambatte-link](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/gb-gambatte-link-linux-aarch64.zip) | `gambatte_libretro.so` | 474 KB |
@@ -149,7 +149,7 @@ KNULLI 에 붙이는 것(같이하기 창 · 각자 세이브 · DS 직접 연�
 | [msx-bluemsx](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/msx-bluemsx-linux-aarch64.zip) | `bluemsx_libretro.so` | 740 KB |
 | [nes-fceumm-mapper14](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/nes-fceumm-mapper14-linux-aarch64.zip) | `fceumm_libretro.so` | 520 KB |
 | [dos-dosbox-pure-ipx](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/dos-dosbox-pure-ipx-linux-aarch64.zip) | `dosbox_pure_hb_ipx_libretro.so` | 1.2 MB |
-| [arcade-mame2003-plus](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/arcade-mame2003-plus-linux-aarch64.zip) | `mame2003_plus_libretro.so` | 10.0 MB |
+| [arcade-mame2003-plus](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/arcade-mame2003-plus-linux-aarch64.zip) | `mame2003_plus_libretro.so` | 10.8 MB |
 | [arcade-fbneo](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/arcade-fbneo-linux-aarch64.zip) | `fbneo_libretro.so` | 21.0 MB |
 | [arcade-mahjong-pad](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/arcade-mahjong-pad-linux-aarch64.zip) | `fbneo_mj_libretro.so` + `mame2003_plus_mj_libretro.so` + `.info` | 25 KB |
 | [knulli-scripts](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/knulli-scripts.zip) | 붙이는 스크립트 · 실행기 패치 · 갈무리 픽셀 글꼴 | 2.2 MB |
@@ -187,7 +187,7 @@ sh install.sh --list     # 꾸러미 이름과 이미 넣은 것
 | 안 어긋나는 오락실 넷플레이 (비상업 라이선스) | `arcade-mame2003-plus` 또는 `arcade-fbneo` |
 | 오락실 마작 게임을 게임패드로 (비상업 라이선스) | `arcade-mahjong-pad` (필요한 오락실 꾸러미 둘도 같이 넣어요) |
 | 저장이 되는 MSX · 안 어긋나는 MSX 넷플레이 | `msx-bluemsx` |
-| NES 매퍼 14 · 176 작업용 램 (검은 화면에서 멈추던 한글화 롬 둘) | `nes-fceumm-mapper14` |
+| NES 매퍼 14 · 176 · 21 · 25 (검은 화면에서 멈추던 한글화 롬 넷) | `nes-fceumm-mapper14` |
 | 튕김 없는 DOS IPX 넷플레이 | `dos-dosbox-pure-ipx` |
 | 한 버튼 **같이하기 / 혼자 하기** 창 · 사람마다 자기 세이브 · DS 직접 연결 | `knulli-scripts` (위 코어들과 같이 넣기를 권해요) |
 | 전부 | `--all` |
@@ -279,7 +279,7 @@ make platform=unix
 
 ## 원본에 보내기
 
-이 고침들은 원본에 들어가야 더 많은 사람이 써요. 그래서 2026-10-29 에 원본에 보냈고, 지금까지 여섯 개가 받아들여졌어요(2026-12-25 확인). PR 글과 남은 후보는 [`UPSTREAM.md`](UPSTREAM.md)(영어) · [`UPSTREAM.ko.md`](UPSTREAM.ko.md)(한국어 요약)에 있어요.
+이 고침들은 원본에 들어가야 더 많은 사람이 써요. 그래서 2026-10-29 에 원본에 보냈고, 지금까지 일곱 개가 받아들여졌어요(2026-12-26 확인). PR 글과 남은 후보는 [`UPSTREAM.md`](UPSTREAM.md)(영어) · [`UPSTREAM.ko.md`](UPSTREAM.ko.md)(한국어 요약)에 있어요.
 
 | 원본 | 우리 바탕 | 그 뒤 원본 커밋 | 상태 |
 |---|---|---|---|
@@ -289,10 +289,11 @@ make platform=unix
 | FBNeo | v1.0.0.03 | 4,157 | 소스 두 줄로 받아들여짐: [finalburnneo/FBNeo#2845](https://github.com/finalburnneo/FBNeo/pull/2845) |
 | DSperate | v3.0.3 | 411 | IPC FIFO 박자 받아들여짐: [beebono/DSperate#34](https://github.com/beebono/DSperate/pull/34) |
 | gambatte | `4041d5a` | 114 | 열려 있음: [libretro/gambatte-libretro#289](https://github.com/libretro/gambatte-libretro/pull/289) |
-| gpSP | `6d362f6` | 0 | 받아들여짐(12-25, 보낸 기기 확인 — 길이 검사는 12월에 원본이 스스로 넣음): [libretro/gpsp#294](https://github.com/libretro/gpsp/pull/294) |
+| gpSP | `6d362f6` | 0 | 받아들여짐(12-25, 보낸 기기 확인 — 길이 검사는 12월에 원본이 스스로 넣음): [libretro/gpsp#294](https://github.com/libretro/gpsp/pull/294) · 케이블 통신 박자: [#314](https://github.com/libretro/gpsp/pull/314) |
 | blueMSX | `572c918` | 110 | 닫음 — 같은 버그 둘을 원본이 스스로 고침([libretro/blueMSX-libretro#212](https://github.com/libretro/blueMSX-libretro/pull/212)) — 상태 저장 전체 고침은 아직 |
-| MAME 2003-Plus | `61305d6` | 615 | 표시 비트 고침은 원본에 2026-10-24 들어감([#2131](https://github.com/libretro/mame2003-plus-libretro/pull/2131)). 받아들여짐: [#2177](https://github.com/libretro/mame2003-plus-libretro/pull/2177)(H6280 · 배틀 레인저스 — 최신판에서 다시 재 봄: 0/300 → 300/300) · [#2178](https://github.com/libretro/mame2003-plus-libretro/pull/2178)(읽기 전용 뱅크). 아타리 · Vs. 시스템은 최신판에 맞춰 더 손봐야 해요 |
-| mGBA Dual · GG Dual · FCEUmm · DOSBox Pure · 마작 패드 | — | — | 보낼 것 아님 — 우리 구성 전용이거나 원본이 그 코드를 새로 씀 |
+| MAME 2003-Plus | `61305d6` | 615 | 표시 비트 고침은 원본에 2026-10-24 들어감([#2131](https://github.com/libretro/mame2003-plus-libretro/pull/2131)). 받아들여짐: [#2177](https://github.com/libretro/mame2003-plus-libretro/pull/2177)(H6280 · 배틀 레인저스 — 최신판에서 다시 재 봄: 0/300 → 300/300) · [#2178](https://github.com/libretro/mame2003-plus-libretro/pull/2178)(읽기 전용 뱅크). 열려 있음: [#2261](https://github.com/libretro/mame2003-plus-libretro/pull/2261)(`puzznic` 이 배열 밖을 읽던 것). 아타리 · Vs. 시스템은 최신판에 맞춰 더 손봐야 해요 |
+| FCEUmm | `63643ba` | 새로 씀 | 열려 있음: [libretro/libretro-fceumm#670](https://github.com/libretro/libretro-fceumm/pull/670)(매퍼 176 작업용 램, 새 코드에 맞춘 것). 다른 두 매퍼는 원본이 새로 썼어요 |
+| mGBA Dual · GG Dual · DOSBox Pure · 마작 패드 | — | — | 보낼 것 아님 — 우리 구성 전용이거나 원본이 그 코드를 새로 씀 |
 
 ## 자주 묻는 것
 
