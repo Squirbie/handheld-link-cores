@@ -21,6 +21,8 @@
 | [libretro/gpsp#314](https://github.com/libretro/gpsp/pull/314) | 포켓몬 케이블 통신에서 손님 대기줄이 넘치지 않게 박자 맞추기 | 받아들여짐 (12-25, [`2fa6a6b`](https://github.com/libretro/gpsp/commit/2fa6a6bd)) |
 | [libretro/blueMSX-libretro#212](https://github.com/libretro/blueMSX-libretro/pull/212) | 끌 때 SRAM 저장 · WD2793 이름 | 닫음 (12-25, 원본이 같은 버그를 스스로 고침) |
 | [libretro/gpsp#294](https://github.com/libretro/gpsp/pull/294) | 무선 어댑터 길이 · 보낸 기기 확인 | 받아들여짐 (12-25, [`d3f32e4`](https://github.com/libretro/gpsp/commit/d3f32e4) · 보낸 기기 확인. 길이 검사는 원본이 먼저 넣음) |
+| [knulli-cfw/knulli-linux#153](https://github.com/knulli-cfw/knulli-linux/pull/153) | MAME 2010 에서 한 번 누른 것이 두 버튼으로 들어가던 총 버튼 겹침 끄기 | 열려 있음 (12-26) |
+| [libretro/mame2010-libretro#178](https://github.com/libretro/mame2010-libretro/pull/178) | 화면 바탕을 '다 그렸음'으로 표시하는 조건의 줄 · 칸 바뀜 고침 | 열려 있음 (12-25) |
 | [beebono/DSperate#34](https://github.com/beebono/DSperate/pull/34) | IPC FIFO 박자(펌웨어 없을 때 흰 화면) | 받아들여짐 (10-29) |
 
 준비만 하고 안 연 것: melonDS DS(기여 규칙이 PR 글을 사람이 직접 쓰라고 해요) — 가지 [`netpacket-wallclock-timeout`](https://github.com/Squirbie/melonds-ds/tree/netpacket-wallclock-timeout).

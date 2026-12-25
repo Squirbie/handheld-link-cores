@@ -21,6 +21,8 @@ Upstream comparison as of 2026-12-25; PR states checked on 2026-12-26.
 | [libretro/gpsp#314](https://github.com/libretro/gpsp/pull/314) | serial_proto: pace the fake master so a Pokemon slave's queue does not fill up | merged 2026-12-25 as [`2fa6a6b`](https://github.com/libretro/gpsp/commit/2fa6a6bd) |
 | [libretro/blueMSX-libretro#212](https://github.com/libretro/blueMSX-libretro/pull/212) | Save cartridge SRAM/flash on unload; WD2793 track-position tags | closed 2026-12-25: upstream fixed the same bugs itself |
 | [libretro/gpsp#294](https://github.com/libretro/gpsp/pull/294) | RFU: validate packet sizes and senders (out-of-bounds write, missing break) | merged 2026-12-25 as [`d3f32e4`](https://github.com/libretro/gpsp/commit/d3f32e4) (sender check; upstream had added the length checks itself) |
+| [knulli-cfw/knulli-linux#153](https://github.com/knulli-cfw/knulli-linux/pull/153) | configgen: no light gun mapping for MAME 2010, where one press counted as two buttons | open (2026-12-26) |
+| [libretro/mame2010-libretro#178](https://github.com/libretro/mame2010-libretro/pull/178) | tilemap: compare maxrow, not maxcol, before marking the whole map clean | open (2026-12-25) |
 | [beebono/DSperate#34](https://github.com/beebono/DSperate/pull/34) | Deliver ARM9 IPC FIFO words to the ARM7 at their send time | merged 2026-10-29 |
 
 Prepared but not opened: melonDS DS (its contributing guide asks for PR text written by a person) — branch [`netpacket-wallclock-timeout`](https://github.com/Squirbie/melonds-ds/tree/netpacket-wallclock-timeout).
