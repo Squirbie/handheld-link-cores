@@ -282,7 +282,7 @@ make platform=unix
 
 ## 원본에 보내기
 
-이 고침들은 원본에 들어가야 더 많은 사람이 써요. 그래서 2026-10-29 에 원본에 보냈고, 지금까지 여덟 개가 받아들여졌어요(2026-12-27 확인). PR 글과 남은 후보는 [`UPSTREAM.md`](UPSTREAM.md)(영어) · [`UPSTREAM.ko.md`](UPSTREAM.ko.md)(한국어 요약)에 있어요.
+이 고침들은 원본에 들어가야 더 많은 사람이 써요. 그래서 2026-10-29 에 원본에 보냈고, 지금까지 열 개가 받아들여졌어요(2026-12-28 확인). PR 글과 남은 후보는 [`UPSTREAM.md`](UPSTREAM.md)(영어) · [`UPSTREAM.ko.md`](UPSTREAM.ko.md)(한국어 요약)에 있어요.
 
 | 원본 | 우리 바탕 | 그 뒤 원본 커밋 | 상태 |
 |---|---|---|---|
@@ -294,8 +294,8 @@ make platform=unix
 | gambatte | `4041d5a` | 114 | 열려 있음: [libretro/gambatte-libretro#289](https://github.com/libretro/gambatte-libretro/pull/289)(부트롬 중 리셋). 직렬 바이트 밀기 고침은 [#292](https://github.com/libretro/gambatte-libretro/pull/292)로 원본에 이미 들어갔어요 |
 | gpSP | `6d362f6` | 0 | 받아들여짐(12-25, 보낸 기기 확인 — 길이 검사는 12월에 원본이 스스로 넣음): [libretro/gpsp#294](https://github.com/libretro/gpsp/pull/294) · 케이블 통신 박자: [#314](https://github.com/libretro/gpsp/pull/314) |
 | blueMSX | `572c918` | 110 | 열림: 불러온 뒤 저장 칸이 닫히던 것([#215](https://github.com/libretro/blueMSX-libretro/pull/215)). 닫음: 버그 둘은 원본이 스스로 고침([#212](https://github.com/libretro/blueMSX-libretro/pull/212)). 나머지 상태 저장 고침은 아직 안 보냄 |
-| MAME 2003-Plus | `61305d6` | 615 | 표시 비트 고침은 원본에 2026-10-24 들어감([#2131](https://github.com/libretro/mame2003-plus-libretro/pull/2131)). 받아들여짐: [#2177](https://github.com/libretro/mame2003-plus-libretro/pull/2177)(H6280 · 배틀 레인저스 — 최신판에서 다시 재 봄: 0/300 → 300/300) · [#2178](https://github.com/libretro/mame2003-plus-libretro/pull/2178)(읽기 전용 뱅크) · [#2261](https://github.com/libretro/mame2003-plus-libretro/pull/2261)(`puzznic` 이 배열 밖을 읽던 것). 아타리 · Vs. 시스템은 최신판에 맞춰 더 손봐야 해요. 2026-12-27 에 보내 열려 있는 것: [#2262](https://github.com/libretro/mame2003-plus-libretro/pull/2262)(메모리를 0 에서 시작) |
-| FCEUmm | `63643ba` | 새로 씀 | 열려 있음: [libretro/libretro-fceumm#670](https://github.com/libretro/libretro-fceumm/pull/670)(매퍼 176 작업용 램, 새 코드에 맞춘 것). 다른 두 매퍼는 원본이 새로 썼어요 |
+| MAME 2003-Plus | `61305d6` | 615 | 표시 비트 고침은 원본에 2026-10-24 들어감([#2131](https://github.com/libretro/mame2003-plus-libretro/pull/2131)). 받아들여짐: [#2177](https://github.com/libretro/mame2003-plus-libretro/pull/2177)(H6280 · 배틀 레인저스 — 최신판에서 다시 재 봄: 0/300 → 300/300) · [#2178](https://github.com/libretro/mame2003-plus-libretro/pull/2178)(읽기 전용 뱅크) · [#2261](https://github.com/libretro/mame2003-plus-libretro/pull/2261)(`puzznic` 이 배열 밖을 읽던 것) · [#2262](https://github.com/libretro/mame2003-plus-libretro/pull/2262)(메모리를 0 에서 시작). 아타리 · Vs. 시스템은 최신판에 맞춰 더 손봐야 해요. |
+| FCEUmm | `63643ba` | 새로 씀 | 받아들여짐(12-27): [libretro/libretro-fceumm#670](https://github.com/libretro/libretro-fceumm/pull/670)(매퍼 176 작업용 램, 새 코드에 맞춘 것). 다른 두 매퍼는 원본이 새로 썼어요 |
 | mGBA Dual · GG Dual · DOSBox Pure · 마작 패드 | — | — | 보낼 것 아님 — 우리 구성 전용이거나 원본이 그 코드를 새로 씀 |
 
 ## 자주 묻는 것

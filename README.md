@@ -282,7 +282,7 @@ Some folders also include an `all-in-one/` patch against the base commit. Build 
 
 ## Upstream status
 
-These fixes help more people when they live upstream, so on 2026-10-29 we sent them there. Eight have been merged so far (checked on 2026-12-27). The PR texts and the remaining candidates are in [`UPSTREAM.md`](UPSTREAM.md).
+These fixes help more people when they live upstream, so on 2026-10-29 we sent them there. Ten have been merged so far (checked on 2026-12-28). The PR texts and the remaining candidates are in [`UPSTREAM.md`](UPSTREAM.md).
 
 | Upstream | Our base | Upstream commits since | Status |
 |---|---|---|---|
@@ -294,8 +294,8 @@ These fixes help more people when they live upstream, so on 2026-10-29 we sent t
 | gambatte | `4041d5a` | 114 | Open: [libretro/gambatte-libretro#289](https://github.com/libretro/gambatte-libretro/pull/289) (reset during the boot ROM). The partial serial shift fix is already in upstream through [#292](https://github.com/libretro/gambatte-libretro/pull/292) |
 | gpSP | `6d362f6` | 0 | Merged 2026-12-25 (sender check; upstream added the length checks itself in December): [libretro/gpsp#294](https://github.com/libretro/gpsp/pull/294); and the link-cable pacing: [#314](https://github.com/libretro/gpsp/pull/314) |
 | blueMSX | `572c918` | 110 | Open: save areas that came back closed after a load ([#215](https://github.com/libretro/blueMSX-libretro/pull/215)). Closed: upstream fixed two bugs itself ([#212](https://github.com/libretro/blueMSX-libretro/pull/212)). The other save-state fixes are not sent yet |
-| MAME 2003-Plus | `61305d6` | 615 | The flag-bit fix landed upstream on 2026-10-24 ([#2131](https://github.com/libretro/mame2003-plus-libretro/pull/2131)). Merged: [#2177](https://github.com/libretro/mame2003-plus-libretro/pull/2177) (H6280 / battlera, re-tested on master: 0/300 → 300/300), [#2178](https://github.com/libretro/mame2003-plus-libretro/pull/2178) (read-only banks), and [#2261](https://github.com/libretro/mame2003-plus-libretro/pull/2261) (`puzznic` read past an array). The Atari and Vs. System fixes need more work on current master. Open since 2026-12-27: [#2262](https://github.com/libretro/mame2003-plus-libretro/pull/2262) (memory starts from zero) |
-| FCEUmm | `63643ba` | rewritten | Open: [libretro/libretro-fceumm#670](https://github.com/libretro/libretro-fceumm/pull/670) (mapper 176 work RAM, written against the new code). The other two mappers were rewritten upstream |
+| MAME 2003-Plus | `61305d6` | 615 | The flag-bit fix landed upstream on 2026-10-24 ([#2131](https://github.com/libretro/mame2003-plus-libretro/pull/2131)). Merged: [#2177](https://github.com/libretro/mame2003-plus-libretro/pull/2177) (H6280 / battlera, re-tested on master: 0/300 → 300/300), [#2178](https://github.com/libretro/mame2003-plus-libretro/pull/2178) (read-only banks), [#2261](https://github.com/libretro/mame2003-plus-libretro/pull/2261) (`puzznic` read past an array), and [#2262](https://github.com/libretro/mame2003-plus-libretro/pull/2262) (memory starts from zero). The Atari and Vs. System fixes need more work on current master. |
+| FCEUmm | `63643ba` | rewritten | Merged 2026-12-27: [libretro/libretro-fceumm#670](https://github.com/libretro/libretro-fceumm/pull/670) (mapper 176 work RAM, written against the new code). The other two mappers were rewritten upstream |
 | mGBA Dual, GG Dual, DOSBox Pure, Mahjong Pad | — | — | Not PR candidates: setup-specific features, or upstream rewrote the code |
 
 ## FAQ
