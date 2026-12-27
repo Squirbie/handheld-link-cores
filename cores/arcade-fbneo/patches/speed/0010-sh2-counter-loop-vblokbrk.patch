@@ -1,0 +1,119 @@
+diff --git a/src/cpu/sh2/sh2.cpp b/src/cpu/sh2/sh2.cpp
+index 699611d..aa015ff 100644
+--- a/src/cpu/sh2/sh2.cpp
++++ b/src/cpu/sh2/sh2.cpp
+@@ -706,6 +706,7 @@ SH2_INLINE unsigned short cpu_readop16(unsigned int A)
+ 
+ static UINT32 sh2_mem_touched; // incremented by handler reads
+ static void sh2_idle_check(UINT32 last);
++static void sh2_idle_counter(UINT32 target);
+ 
+ // after a short backward branch at ppc - 2 (delay slot included in the loop when slot is 1)
+ #define SH2_IDLE_CHECK(disp, slot) \
+@@ -1598,6 +1599,7 @@ SH2_INLINE void JMP(UINT32 m)
+ 	sh2->pc = sh2->ea = sh2->r[m];
+ 	sh2->sh2_icount--;
+ 	sh2->sh2_total_cycles += 1;
++	if (sh2->ppc - 6 == sh2->ea) sh2_idle_counter(sh2->ea);
+ }
+ 
+ /*  JSR     @Rm */
+@@ -3766,6 +3768,35 @@ static void sh2_idle_store(SH2IDLE *l)
+ 	l->total = sh2->sh2_total_cycles;
+ }
+ 
++// takes away the clocks of the iterations that can be skipped, returns their number
++static INT32 sh2_idle_skip(SH2IDLE *l)
++{
++	SH2EXT *e = pSh2Ext;
++	INT32 di = l->icount - sh2->sh2_icount;
++	UINT32 dt = sh2->sh2_total_cycles - l->total;
++	INT32 k = (sh2->sh2_icount - 1) / di - 1;
++	UINT32 now = sh2_GetTotalCycles();
++
++	if (e->wdt_csr & 0x20) {
++		INT32 d = (INT32)(e->wdt_next - now);
++		INT32 kw = (d - 1) / di - 1;
++		if (kw < k) k = kw;
++	}
++
++	if (sh2->timer_active) {
++		UINT32 el = now - sh2->timer_base;
++		INT32 kt = (el >= sh2->timer_cycles) ? -1 : (INT32)((sh2->timer_cycles - el - 1) / di) - 1;
++		if (kt < k) k = kt;
++	}
++
++	if (k > 0) {
++		sh2->sh2_icount -= k * di;
++		sh2->sh2_total_cycles += k * dt;
++	}
++
++	return (k > 0) ? k : 0;
++}
++
+ // called after a short backward branch, the loop runs from target to last. the state is
+ // compared with the one saved at the previous iteration: when the loop read only direct mapped
+ // memory, wrote nothing, wasn't left and every register is unchanged, the following iterations
+@@ -3803,30 +3834,43 @@ static void sh2_idle_check(UINT32 last)
+ 		return;
+ 	}
+ 
+-	INT32 di = l->icount - sh2->sh2_icount;
+-	UINT32 dt = sh2->sh2_total_cycles - l->total;
+-	INT32 k = (sh2->sh2_icount - 1) / di - 1;
+-	UINT32 now = sh2_GetTotalCycles();
+-
+-	if (e->wdt_csr & 0x20) {
+-		INT32 d = (INT32)(e->wdt_next - now);
+-		INT32 kw = (d - 1) / di - 1;
+-		if (kw < k) k = kw;
+-	}
++	sh2_idle_skip(l);
+ 
+-	if (sh2->timer_active) {
+-		UINT32 el = now - sh2->timer_base;
+-		INT32 kt = (el >= sh2->timer_cycles) ? -1 : (INT32)((sh2->timer_cycles - el - 1) / di) - 1;
+-		if (kt < k) k = kt;
+-	}
++	sh2_idle_store(l);
++	e->idle_wait[slot] = 0;
++}
+ 
+-	if (k > 0) {
+-		sh2->sh2_icount -= k * di;
+-		sh2->sh2_total_cycles += k * dt;
++// for (;;) { *r1 = r2; r2 += 2; }
++// main loop of vblokbrk and sarukani, everything else is done by the interrupts. same as
++// sh2_idle_check(), except that the counter goes on by 2 for each skipped iteration
++#if defined(__GNUC__)
++__attribute__((noinline))
++#endif
++static void sh2_idle_counter(UINT32 target)
++{
++	SH2EXT *e = pSh2Ext;
++	SH2IDLE *l = &e->idle[SH2_IDLE_SLOT(sh2->ppc)];
++
++	if ((uintptr_t)e->MemMap[((target & AM) >> SH2_SHIFT) + SH2_WADD * 2] < SH2_MAXHANDLER) return;
++	if (OPRW(target & AM) != 0x2122 || OPRW((target + 2) & AM) != 0x7201 || OPRW((target + 6) & AM) != 0x7201) return;
++	if ((uintptr_t)e->MemMap[(sh2->r[1] >> SH2_SHIFT) + SH2_WADD] < SH2_MAXHANDLER) return;
++
++	if (!sh2->test_irq && !(((sh2->m[0x6c] & 7) == 1) && ((sh2->m[0x63] & 3) == 1 || (sh2->m[0x67] & 3) == 1)) &&
++		l->pc == sh2->ppc && l->gen == e->idle_gen && l->touched == sh2_mem_touched && l->icount > sh2->sh2_icount) {
++		INT32 same = l->regs[16] == sh2->sr && l->regs[17] == sh2->gbr && l->regs[18] == sh2->vbr && l->regs[19] == sh2->pr &&
++			l->regs[20] == sh2->mach && l->regs[21] == sh2->macl;
++		for (INT32 i = 0; i < 16; i++) if (sh2->r[i] != l->regs[i] + ((i == 2) ? 2 : 0)) same = 0;
++
++		if (same) {
++			INT32 k = sh2_idle_skip(l);
++			if (k > 0) {
++				sh2->r[2] += k * 2;
++				WL(sh2->r[1], sh2->r[2] - 1);
++			}
++		}
+ 	}
+ 
+ 	sh2_idle_store(l);
+-	e->idle_wait[slot] = 0;
+ }
+ 
+ // the per instruction checks (interrupts, watchdog, dma, frt) are only needed when

@@ -1,0 +1,65 @@
+diff --git a/src/inptport.c b/src/inptport.c
+index e2ea10e..a6eb0da 100644
+--- a/src/inptport.c
++++ b/src/inptport.c
+@@ -45,6 +45,16 @@ be specified by a CODE_NOT (for example, ALT-TAB on a windows machine).
+ #include "cpuexec.h"
+ #include "state.h"
+ 
++/* A coin closes the switch of the coin slot only for a moment while it falls, and many
++   games take a switch that stays closed longer for a coin jam: they ignore the coin, or stop
++   with "COIN ERROR". So a held button is passed on for this many frames only. */
++#define COIN_MAX_FRAMES 6
++static UINT8 coinframes[1024]; /* MAX_INPUT_BITS */
++
++/* The simulated 8751 of shackled only looks at the coin switch now and then,
++   and holding the coin buys more time there: leave the button alone. */
++static int coin_limit = 1;
++
+ 
+ /***************************************************************************
+ 
+@@ -708,6 +718,9 @@ getout:
+ 	   until the next one, so a loaded state must bring them back */
+ 	state_save_register_UINT16("input", 0, "port values", input_port_value, MAX_INPUT_PORTS);
+ 	state_save_register_UINT16("input", 0, "vblank",      input_vblank,     MAX_INPUT_PORTS);
++	memset(coinframes, 0, sizeof(coinframes));
++	coin_limit = strcmp(Machine->gamedrv->name, "shackled") && strcmp(Machine->gamedrv->name, "breywood");
++	state_save_register_UINT8 ("input", 0, "coin frames", coinframes, sizeof(coinframes));
+ 
+ 	update_input_ports();
+ 
+@@ -1365,7 +1378,19 @@ profiler_mark(PROFILER_INPUT);
+ 				{
+ 					InputSeq* seq;
+ 					seq = input_port_seq(in);
+-					if (seq_pressed(seq))
++					int pressed = seq_pressed(seq);
++
++					if (coin_limit && (in->type & ~IPF_MASK) >= IPT_COIN1 && (in->type & ~IPF_MASK) <= IPT_COIN8)
++					{
++						if (!pressed)
++							coinframes[ib] = 0;
++						else if (coinframes[ib] < COIN_MAX_FRAMES)
++							coinframes[ib]++;
++						else
++							pressed = 0;
++					}
++
++					if (pressed)
+ 					{
+ 						/* skip if coin input and it's locked out */
+ 						if ((in->type & ~IPF_MASK) >= IPT_COIN1 &&
+diff --git a/src/mame2003/mame2003.c b/src/mame2003/mame2003.c
+index 2815123..bfad112 100644
+--- a/src/mame2003/mame2003.c
++++ b/src/mame2003/mame2003.c
+@@ -173,7 +173,7 @@ void retro_get_system_info(struct retro_system_info *info)
+ #ifndef GIT_VERSION
+ #define GIT_VERSION ""
+ #endif
+-  info->library_version = GIT_VERSION "-blankfix1-bf12";
++  info->library_version = GIT_VERSION "-blankfix1-bf13";
+   info->valid_extensions = "zip";
+   info->need_fullpath = true;
+   info->block_extract = true;

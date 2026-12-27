@@ -1,0 +1,12 @@
+diff --git a/src/burn/drv/konami/d_timeplt.cpp b/src/burn/drv/konami/d_timeplt.cpp
+index 61fa899..bf90337 100644
+--- a/src/burn/drv/konami/d_timeplt.cpp
++++ b/src/burn/drv/konami/d_timeplt.cpp
+@@ -244,6 +244,7 @@ STDDIPINFO(Chkun)
+ static struct BurnDIPInfo BikkuricDIPList[]=
+ {
+ 	{0x09, 0xff, 0xff, 0xff, NULL				},
++	{0x0a, 0xff, 0xff, 0xff, NULL				}, // 0x00 = hopper test
+ 
+ 	{0   , 0xfe, 0   ,    2, "Coin A"			},
+ 	{0x09, 0x01, 0x01, 0x01, "2 Coins 1 Credits"		},

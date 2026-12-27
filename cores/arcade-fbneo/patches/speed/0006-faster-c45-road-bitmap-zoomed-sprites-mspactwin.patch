@@ -1,0 +1,258 @@
+diff --git a/src/burn/burn_bitmap.cpp b/src/burn/burn_bitmap.cpp
+index ee978a7..982ecc2 100644
+--- a/src/burn/burn_bitmap.cpp
++++ b/src/burn/burn_bitmap.cpp
+@@ -370,6 +370,27 @@ void BurnBitmapCopy(INT32 nBitmapNumber, UINT16 *pDest, UINT8 *pPrio, INT32 nScr
+ 		UINT16 *pSrc = BurnBitmapGetPosition(nBitmapNumber, 0, sy + nScrollY);
+ 		UINT8 *pPri = (use_prio ? BurnBitmapGetPrimapPosition(nBitmapNumber, 0, sy + nScrollY) : NULL);
+ 
++		if (!use_prio && minx + nScrollX >= 0 && maxx + nScrollX <= ptr->nWidth) // no wrap, no priority
++		{
++			const UINT16 *pLine = pSrc + nScrollX;
++
++			if (nTransColor == -1)
++			{
++				memcpy(pDest + minx, pLine + minx, (maxx - minx) * sizeof(UINT16));
++			}
++			else
++			{
++				for (INT32 sx = minx; sx < maxx; sx++)
++				{
++					const UINT16 c = pLine[sx];
++					pDest[sx] = ((c & nPixelMask) != nTransColor) ? c : pDest[sx];
++				}
++			}
++
++			pDest += nScreenWidth;
++			continue;
++		}
++
+ 		for (INT32 sx = minx; sx < maxx; sx++) // width
+ 		{
+ 			UINT16 c = pSrc[(sx + nScrollX) % ptr->nWidth]; // get pixel (pixel + color)
+diff --git a/src/burn/devices/namco_c45.cpp b/src/burn/devices/namco_c45.cpp
+index e71ccbd..d280cd4 100644
+--- a/src/burn/devices/namco_c45.cpp
++++ b/src/burn/devices/namco_c45.cpp
+@@ -3,6 +3,11 @@
+ #include "tiles_generic.h"
+ #include "m68000_intf.h"
+ 
++#if (defined(__aarch64__) || defined(_M_ARM64)) && defined(LSB_FIRST)
++#include <arm_neon.h>
++#define C45_NEON	1
++#endif
++
+ UINT8 *c45RoadRAM = NULL; // external
+ 
+ static UINT8 *c45RoadTiles = NULL;
+@@ -123,10 +128,20 @@ static void predraw_c45_road_tiles_line(UINT32 line, UINT32 startx, UINT32 pixel
+ 		UINT8 *gfx = c45RoadTiles + ((BURN_ENDIAN_SWAP_INT16(ram[offs]) & 0x3ff) * 256 + code_offset);
+ 		UINT8 *clut = c45RoadClut + color;
+ 
++#ifdef C45_NEON
++		// the pixels are 0-3
++		UINT8 pens[16] = { clut[0], clut[1], clut[2], clut[3] };
++		const uint8x16_t pix = vqtbl1q_u8(vld1q_u8(pens), vld1q_u8(gfx));
++		const uint16x8_t base = vdupq_n_u16(0xf00);
++		UINT16 *dst = c45RoadBitmap + ((sx * 16) & 0x3ff);
++		vst1q_u16(dst + 0, vaddw_u8(base, vget_low_u8(pix)));
++		vst1q_u16(dst + 8, vaddw_high_u8(base, pix));
++#else
+ 		for (INT32 x = 0; x < 16; x++)
+ 		{
+ 			c45RoadBitmap[((sx * 16) + x) & 0x3ff] = clut[gfx[x]] + 0xf00;
+ 		}
++#endif
+ 	}
+ }
+ 
+@@ -140,11 +155,11 @@ void c45RoadDraw()
+ 
+ 	UINT32 yscroll = BURN_ENDIAN_SWAP_INT16(m_lineram[0x3fe/2]);
+ 
+-	static INT32 ROAD_COLS = 64;
+-	static INT32 ROAD_ROWS = 512;
+-	static INT32 ROAD_TILE_SIZE = 16;
+-	static INT32 ROAD_TILEMAP_WIDTH = ROAD_TILE_SIZE * ROAD_COLS;
+-	static INT32 ROAD_TILEMAP_HEIGHT = ROAD_TILE_SIZE * ROAD_ROWS;
++	const INT32 ROAD_COLS = 64;
++	const INT32 ROAD_ROWS = 512;
++	const INT32 ROAD_TILE_SIZE = 16;
++	const INT32 ROAD_TILEMAP_WIDTH = ROAD_TILE_SIZE * ROAD_COLS;
++	const INT32 ROAD_TILEMAP_HEIGHT = ROAD_TILE_SIZE * ROAD_ROWS;
+ 
+ 	// loop over scanlines
+ 	for (INT32 y = min_y; y < max_y; y++)
+@@ -196,6 +211,27 @@ void c45RoadDraw()
+ 
+ 		predraw_c45_road_tiles_line(sourcey & (ROAD_TILEMAP_HEIGHT - 1), sourcex, numpixels, dsourcex);
+ 
++#ifdef C45_NEON
++		const uint8x8_t vpri = vdup_n_u8(pri);
++		const uint16x8_t trans = vdupq_n_u16(c45_transparent_color);
++		const uint16x8_t has_trans = vdupq_n_u16(((UINT32)c45_transparent_color > 0xffff) ? 0 : 0xffff);
++
++		for (; numpixels >= 8; numpixels -= 8, screenx += 8)
++		{
++			UINT16 pix[8];
++			for (INT32 i = 0; i < 8; i++, sourcex += dsourcex) pix[i] = source_gfx[sourcex >> 16];
++
++			const uint8x8_t destpri = vld1_u8(pdest + screenx);
++			const uint8x8_t over = vcle_u8(destpri, vpri);
++			vst1_u8(pdest + screenx, vbsl_u8(over, vpri, destpri));
++
++			const uint16x8_t pixels = vld1q_u16(pix);
++			uint16x8_t draw = vreinterpretq_u16_s16(vmovl_s8(vreinterpret_s8_u8(over)));
++			draw = vbicq_u16(draw, vandq_u16(vceqq_u16(pixels, trans), has_trans));
++			vst1q_u16(dest + screenx, vbslq_u16(draw, pixels, vld1q_u16(dest + screenx)));
++		}
++#endif
++
+ 		while (numpixels-- > 0)
+ 		{
+ 			INT32 destpri = pdest[screenx];
+diff --git a/src/burn/drv/pre90s/d_pacman.cpp b/src/burn/drv/pre90s/d_pacman.cpp
+index 27333a6..5b935e6 100644
+--- a/src/burn/drv/pre90s/d_pacman.cpp
++++ b/src/burn/drv/pre90s/d_pacman.cpp
+@@ -2906,6 +2906,9 @@ static INT32 DrvExit()
+ 
+ static void DrawBackground()
+ {
++	INT32 minx, maxx, miny, maxy;
++	GenericTilesGetClip(&minx, &maxx, &miny, &maxy);
++
+ 	for (INT32 offs = 0; offs < 36 * 28; offs++)
+ 	{
+ 		INT32 sx = (offs % 36);
+@@ -2930,6 +2933,8 @@ static void DrawBackground()
+ 		if ((game_select == BIRDIY || game_select == MAKETRAX) && *flipscreen) {
+ 			Render8x8Tile_FlipXY_Clip(pTransDraw, code, (272 - (sx * 8)) + 8, (224 - (sy * 8)) - 8, color, 2, 0, DrvGfxROM);
+ 		} else {
++			if ((sy * 8) + 7 < miny || (sy * 8) >= maxy) continue; // drawing a few lines only (mspactwin)
++
+ 			Render8x8Tile_Clip(pTransDraw, code, sx * 8, sy * 8, color, 2, 0, DrvGfxROM);
+ 		}
+ 	}
+diff --git a/src/burn/tiles_generic.cpp b/src/burn/tiles_generic.cpp
+index ba540ff..1df20b5 100644
+--- a/src/burn/tiles_generic.cpp
++++ b/src/burn/tiles_generic.cpp
+@@ -169,10 +169,14 @@ void BurnTransferClear(UINT16 nFillPattern)
+ 	if (!Debug_BurnTransferInitted) bprintf(PRINT_ERROR, _T("BurnTransferClear called without init\n"));
+ #endif
+ 
+-	for (INT32 i = 0; i < nTransWidth * nTransHeight; i++) {
+-		pTransDraw[i] = nFillPattern;
+-		pPrioDraw[i] = 0;
++	const INT32 nPixels = nTransWidth * nTransHeight;
++	UINT16 *pDst = pTransDraw;
++
++	for (INT32 i = 0; i < nPixels; i++) {
++		pDst[i] = nFillPattern;
+ 	}
++
++	memset(pPrioDraw, 0, nPixels);
+ }
+ 
+ INT32 BurnTransferCopy(UINT32* pPalette)
+@@ -188,8 +192,12 @@ INT32 BurnTransferCopy(UINT32* pPalette)
+ 
+ 	switch (nBurnBpp) {
+ 		case 2: {
+-			for (INT32 y = 0; y < nTransHeight; y++, pSrc += nTransWidth, pDest += nBurnPitch) {
+-				for (INT32 x = 0; x < nTransWidth; x ++) {
++			const INT32 nWidth = nTransWidth;
++			const INT32 nHeight = nTransHeight;
++			const INT32 nPitch = nBurnPitch;
++
++			for (INT32 y = 0; y < nHeight; y++, pSrc += nWidth, pDest += nPitch) {
++				for (INT32 x = 0; x < nWidth; x ++) {
+ 					((UINT16*)pDest)[x] = pPalette[pSrc[x]];
+ 				}
+ 			}
+@@ -208,9 +216,27 @@ INT32 BurnTransferCopy(UINT32* pPalette)
+ 			break;
+ 		}
+ 		case 4: {
+-			for (INT32 y = 0; y < nTransHeight; y++, pSrc += nTransWidth, pDest += nBurnPitch) {
+-				for (INT32 x = 0; x < nTransWidth; x++) {
+-					((UINT32*)pDest)[x] = pPalette[pSrc[x]];
++			const INT32 nWidth = nTransWidth;
++			const INT32 nHeight = nTransHeight;
++			const INT32 nPitch = nBurnPitch;
++
++			for (INT32 y = 0; y < nHeight; y++, pSrc += nWidth, pDest += nPitch) {
++				UINT32 *pLine = (UINT32*)pDest;
++				INT32 x = 0;
++
++				for (; x + 4 <= nWidth; x += 4) {
++					const UINT32 a = pPalette[pSrc[x + 0]];
++					const UINT32 b = pPalette[pSrc[x + 1]];
++					const UINT32 c = pPalette[pSrc[x + 2]];
++					const UINT32 d = pPalette[pSrc[x + 3]];
++					pLine[x + 0] = a;
++					pLine[x + 1] = b;
++					pLine[x + 2] = c;
++					pLine[x + 3] = d;
++				}
++
++				for (; x < nWidth; x++) {
++					pLine[x] = pPalette[pSrc[x]];
+ 				}
+ 			}
+ 			break;
+@@ -6172,32 +6198,35 @@ void RenderZoomedPrioSprite(UINT16 *dest, UINT8 *gfx, INT32 code, INT32 color, I
+ 			dy = -dy;
+ 		}
+ 
+-		for (INT32 y = sy; y < ey; y++)
++		// clip first
++		if (sx < nScreenWidthMin) {
++			x_index_base += (nScreenWidthMin - sx) * dx;
++			sx = nScreenWidthMin;
++		}
++		if (ex > nScreenWidthMax) ex = nScreenWidthMax;
++		if (sy < nScreenHeightMin) {
++			y_index += (nScreenHeightMin - sy) * dy;
++			sy = nScreenHeightMin;
++		}
++		if (ey > nScreenHeightMax) ey = nScreenHeightMax;
++
++		for (INT32 y = sy; y < ey; y++, y_index += dy)
+ 		{
+-			UINT8 *src = gfx_base + (y_index / 0x10000) * width;
++			const UINT8 *src = gfx_base + (y_index / 0x10000) * width;
+ 			UINT16 *dst = dest + y * nScreenWidth;
+ 			UINT8 *pri = pPrioDraw + y * nScreenWidth;
+ 
+-			if (y >= nScreenHeightMin && y < nScreenHeightMax)
++			for (INT32 x = sx, x_index = x_index_base; x < ex; x++, x_index += dx)
+ 			{
+-				for (INT32 x = sx, x_index = x_index_base; x < ex; x++)
+-				{
+-					if (x >= nScreenWidthMin && x < nScreenWidthMax) {
+-						INT32 pxl = src[x_index>>16];
++				const INT32 pxl = src[x_index>>16];
+ 
+-						if (pxl != t) {
+-							if ((priority & (1 << pri[x])) == 0) {
+-								dst[x] = pxl + color;
+-							}
+-							pri[x] = 0x1f;
+-						}
++				if (pxl != t) {
++					if ((priority & (1 << pri[x])) == 0) {
++						dst[x] = pxl + color;
+ 					}
+-
+-					x_index += dx;
++					pri[x] = 0x1f;
+ 				}
+ 			}
+-
+-			y_index += dy;
+ 		}
+ 	}
+ }

@@ -1,0 +1,96 @@
+diff --git a/src/burner/libretro/retro_common.h b/src/burner/libretro/retro_common.h
+index 0a61c43..8e0f480 100644
+--- a/src/burner/libretro/retro_common.h
++++ b/src/burner/libretro/retro_common.h
+@@ -269,6 +269,8 @@ extern TCHAR szAppPathDefPath[MAX_PATH];
+ extern TCHAR szAppIpsesPath[MAX_PATH];
+ extern TCHAR szAppRomdatasPath[MAX_PATH];
+ extern UINT32 nDiagInputHoldCounter;
++#define MAX_COIN_INPUTS 8
++extern UINT8 nCoinHoldCounter[MAX_COIN_INPUTS];
+ extern int bDrvOkay;
+ 
+ char* str_char_replace(char* destination, char c_find, char c_replace);
+diff --git a/src/burner/libretro/retro_input.cpp b/src/burner/libretro/retro_input.cpp
+index 27926aa..616a541 100644
+--- a/src/burner/libretro/retro_input.cpp
++++ b/src/burner/libretro/retro_input.cpp
+@@ -51,6 +51,44 @@ static UINT16 nRumbleState[MAX_PLAYERS][2];
+ static char* pDirections[MAX_PLAYERS][6];
+ UINT32 nDiagInputHoldCounter = 0;
+ 
++// Real coins pass the switch in a few hundredths of a second. Many games treat a switch that stays closed as a jam:
++// they stop with "COIN ERROR" or ignore the coin when the player simply holds the button for half a second.
++// So a coin button only stays pressed for COIN_MAX_FRAMES frames, and has to be released before the next coin.
++#define COIN_MAX_FRAMES 6
++UINT8 nCoinHoldCounter[MAX_COIN_INPUTS];
++static INT8 nCoinSlot[1024];
++static UINT32 nCoinDrv = ~0U;
++static bool bLimitCoin = true;
++
++static void FindCoinInputs()
++{
++	INT32 n = 0;
++
++	nCoinDrv = nBurnDrvActive;
++	bLimitCoin = strncmp(BurnDrvGetTextA(DRV_NAME), "ironfort", 8) != 0; // looks at the coin switch less than once in 6 frames
++	memset(nCoinSlot, -1, sizeof(nCoinSlot));
++	memset(nCoinHoldCounter, 0, sizeof(nCoinHoldCounter));
++
++	for (UINT32 i = 0; i < nGameInpCount && i < sizeof(nCoinSlot); i++) {
++		struct BurnInputInfo bii;
++		memset(&bii, 0, sizeof(bii));
++		BurnDrvGetInputInfo(&bii, i);
++		if (bii.nType == BIT_DIGITAL && bii.szInfo && strstr(bii.szInfo, " coin") && n < MAX_COIN_INPUTS)
++			nCoinSlot[i] = n++;
++	}
++}
++
++static INT32 LimitCoin(UINT32 i, INT32 s)
++{
++	if (!bLimitCoin || i >= sizeof(nCoinSlot) || nCoinSlot[i] < 0) return s;
++
++	UINT8 *c = &nCoinHoldCounter[nCoinSlot[i]];
++	if (s == 0) { *c = 0; return 0; }
++	if (*c >= COIN_MAX_FRAMES) return 0;
++	(*c)++;
++	return 1;
++}
++
+ // hardware macros
+ #define HW_NEOGEO (((BurnDrvGetHardwareCode() & HARDWARE_PUBLIC_MASK) == HARDWARE_SNK_NEOGEO) || ((BurnDrvGetHardwareCode() & HARDWARE_PUBLIC_MASK) == HARDWARE_SNK_NEOCD))
+ #define HW_NES    (((BurnDrvGetHardwareCode() & HARDWARE_PUBLIC_MASK) == HARDWARE_NES) || ((BurnDrvGetHardwareCode() & HARDWARE_PUBLIC_MASK) == HARDWARE_FDS))
+@@ -3136,6 +3174,9 @@ void InputMake(void)
+ 	if (cBurnerKeyCallback)
+ 		BurnerHandlerKeyCallback();
+ 
++	if (nCoinDrv != nBurnDrvActive)
++		FindCoinInputs();
++
+ 	struct GameInp* pgi;
+ 	UINT32 i;
+ 
+@@ -3165,7 +3206,7 @@ void InputMake(void)
+ 					*(pgi->Input.pShortVal) = pgi->Input.nVal;
+ 				} else {
+ 					// Binary controls
+-					if (s) {
++					if (LimitCoin(i, s)) {
+ 						pgi->Input.nVal = 1;
+ 					} else {
+ 						pgi->Input.nVal = 0;
+diff --git a/src/burner/libretro/retro_memory.cpp b/src/burner/libretro/retro_memory.cpp
+index 15a16e0..d21a796 100644
+--- a/src/burner/libretro/retro_memory.cpp
++++ b/src/burner/libretro/retro_memory.cpp
+@@ -290,6 +290,10 @@ static INT32 LibretroAreaScan(INT32 nAction)
+ 	if (nAction & ACB_RUNAHEAD)
+ 		SCAN_VAR(nDiagInputHoldCounter);
+ 
++	// Frames may be run again with other inputs in these contexts, so how long a coin has been held must follow the state
++	if (nAction & (ACB_RUNAHEAD | ACB_2RUNAHEAD | ACB_NET_OPT))
++		SCAN_VAR(nCoinHoldCounter);
++
+ 	return 0;
+ }
+ 

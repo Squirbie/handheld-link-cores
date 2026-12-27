@@ -1,0 +1,361 @@
+diff --git a/src/burn/drv/pst90s/d_namconb1.cpp b/src/burn/drv/pst90s/d_namconb1.cpp
+index 569144a..0736b6f 100644
+--- a/src/burn/drv/pst90s/d_namconb1.cpp
++++ b/src/burn/drv/pst90s/d_namconb1.cpp
+@@ -451,6 +451,7 @@ static UINT32 __fastcall namconb1_main_read_long(UINT32 address)
+ 	}
+ 
+ 	if ((address & 0xffffe0) == 0x400000) {
++		SekIdleLoopAccess(); // polled while waiting for the vblank
+ 		return 0xffffffff;
+ 	}
+ 
+@@ -487,6 +488,7 @@ static UINT16 __fastcall namconb1_main_read_word(UINT32 address)
+ 	}
+ 
+ 	if ((address & 0xffffe0) == 0x400000) {
++		SekIdleLoopAccess(); // polled while waiting for the vblank
+ 		return 0xffff;
+ 	}
+ 
+@@ -507,6 +509,7 @@ static UINT16 __fastcall namconb1_main_read_word(UINT32 address)
+ static UINT8 __fastcall namconb1_main_read_byte(UINT32 address)
+ {
+ 	if ((address & 0xffffe0) == 0x400000) {
++		SekIdleLoopAccess(); // polled while waiting for the vblank
+ 		return 0xff; // cpureg
+ 	}
+ 
+@@ -609,6 +612,7 @@ static UINT32 __fastcall namconb2_main_read_long(UINT32 address)
+ 	}
+ 
+ 	if ((address & 0xffffe0) == 0xf00000) {
++		SekIdleLoopAccess(); // polled while waiting for the vblank
+ 		return 0xffffffff;
+ 	}
+ 
+@@ -633,6 +637,7 @@ static UINT16 __fastcall namconb2_main_read_word(UINT32 address)
+ 	}
+ 
+ 	if ((address & 0xffffe0) == 0xf00000) {
++		SekIdleLoopAccess(); // polled while waiting for the vblank
+ 		return 0xffff;
+ 	}
+ 
+@@ -646,6 +651,7 @@ static UINT8 __fastcall namconb2_main_read_byte(UINT32 address)
+ 	}
+ 
+ 	if ((address & 0xffffe0) == 0xf00000) {
++		SekIdleLoopAccess(); // polled while waiting for the vblank
+ 		return 0xff; // cpureg
+ 	}
+ 
+diff --git a/src/cpu/m68000_intf.cpp b/src/cpu/m68000_intf.cpp
+index 4b0093e..df7ef45 100644
+--- a/src/cpu/m68000_intf.cpp
++++ b/src/cpu/m68000_intf.cpp
+@@ -256,6 +256,20 @@ inline static UINT8* SekFindPage(UINT32 a, INT32 nOffset)
+ 	return pMap ? pMap[((a & 0xffffff) >> SEK_SHIFT) + nOffset] : NULL;
+ }
+ 
++// Idle loop detection (see m68ki_idle_loop() in m68k/m68kcpu.h):
++// everything that could make the next pass through a loop differ from the last one is counted here,
++// that is any access that goes through a handler, and any write that changes the memory.
++#ifdef EMU_M68K
++extern "C" { INT32 nSekIdleBreak = 0; }
++#else
++INT32 nSekIdleBreak = 0;
++#endif
++
++#define SEK_DIRECT_WRITE(type, ptr, data) do {			\
++	type *_p = (type*)(ptr); type _d = (type)(data);	\
++	if (*_p != _d) { *_p = _d; nSekIdleBreak++; }		\
++} while (0)
++
+ // Normal memory access functions
+ inline static UINT8 ReadByte(UINT32 a)
+ {
+@@ -272,6 +286,7 @@ inline static UINT8 ReadByte(UINT32 a)
+ 		a ^= 1;
+ 		return pr[a & SEK_PAGEM];
+ 	}
++	nSekIdleBreak++;
+ 	return pSekExt->ReadByte[(uintptr_t)pr](a);
+ }
+ 
+@@ -288,6 +303,7 @@ inline static UINT8 FetchByte(UINT32 a)
+ 		a ^= 1;
+ 		return pr[a & SEK_PAGEM];
+ 	}
++	nSekIdleBreak++;
+ 	return pSekExt->ReadByte[(uintptr_t)pr](a);
+ }
+ 
+@@ -304,9 +320,10 @@ inline static void WriteByte(UINT32 a, UINT8 d)
+ 	pr = FIND_W(a);
+ 	if ((uintptr_t)pr >= SEK_MAXHANDLER) {
+ 		a ^= 1;
+-		pr[a & SEK_PAGEM] = (UINT8)d;
++		SEK_DIRECT_WRITE(UINT8, pr + (a & SEK_PAGEM), d);
+ 		return;
+ 	}
++	nSekIdleBreak++;
+ 	pSekExt->WriteByte[(uintptr_t)pr](a, d);
+ }
+ 
+@@ -323,9 +340,10 @@ inline static void WriteByteROM(UINT32 a, UINT8 d)
+ 	pr = FIND_F(a);
+ 	if ((uintptr_t)pr >= SEK_MAXHANDLER) {
+ 		a ^= 1;
+-		pr[a & SEK_PAGEM] = (UINT8)d;
++		SEK_DIRECT_WRITE(UINT8, pr + (a & SEK_PAGEM), d);
+ 		return;
+ 	}
++	nSekIdleBreak++;
+ 	pSekExt->WriteByte[(uintptr_t)pr](a, d);
+ }
+ 
+@@ -352,6 +370,7 @@ inline static UINT16 ReadWord(UINT32 a)
+ 		}
+ 	}
+ 
++	nSekIdleBreak++;
+ 	return pSekExt->ReadWord[(uintptr_t)pr](a);
+ }
+ 
+@@ -375,6 +394,7 @@ inline static UINT16 FetchWord(UINT32 a)
+ 		}
+ 	}
+ 
++	nSekIdleBreak++;
+ 	return pSekExt->ReadWord[(uintptr_t)pr](a);
+ }
+ 
+@@ -402,11 +422,12 @@ inline static void WriteWord(UINT32 a, UINT16 d)
+ 		}
+ 		else
+ 		{
+-			*((UINT16*)(pr + (a & SEK_PAGEM))) = (UINT16)BURN_ENDIAN_SWAP_INT16(d);
++			SEK_DIRECT_WRITE(UINT16, pr + (a & SEK_PAGEM), BURN_ENDIAN_SWAP_INT16(d));
+ 			return;
+ 		}
+ 	}
+ 
++	nSekIdleBreak++;
+ 	pSekExt->WriteWord[(uintptr_t)pr](a, d);
+ }
+ 
+@@ -420,9 +441,10 @@ inline static void WriteWordROM(UINT32 a, UINT16 d)
+ 	#endif
+ 	pr = FIND_R(a);
+ 	if ((uintptr_t)pr >= SEK_MAXHANDLER) {
+-		*((UINT16*)(pr + (a & SEK_PAGEM))) = (UINT16)BURN_ENDIAN_SWAP_INT16(d);
++		SEK_DIRECT_WRITE(UINT16, pr + (a & SEK_PAGEM), BURN_ENDIAN_SWAP_INT16(d));
+ 		return;
+ 	}
++	nSekIdleBreak++;
+ 	pSekExt->WriteWord[(uintptr_t)pr](a, d);
+ }
+ 
+@@ -463,6 +485,7 @@ inline static UINT32 ReadLong(UINT32 a)
+ 		}
+ 	}
+ 
++	nSekIdleBreak++;
+ 	return pSekExt->ReadLong[(uintptr_t)pr](a);
+ }
+ 
+@@ -497,6 +520,7 @@ inline static UINT32 FetchLong(UINT32 a)
+ 			return BURN_ENDIAN_SWAP_INT32(r);
+ 		}
+ 	}
++	nSekIdleBreak++;
+ 	return pSekExt->ReadLong[(uintptr_t)pr](a);
+ }
+ 
+@@ -527,11 +551,12 @@ inline static void WriteLong(UINT32 a, UINT32 d)
+ 		else
+ 		{
+ 			d = (d >> 16) | (d << 16);
+-			*((UINT32*)(pr + (a & SEK_PAGEM))) = BURN_ENDIAN_SWAP_INT32(d);
++			SEK_DIRECT_WRITE(UINT32, pr + (a & SEK_PAGEM), BURN_ENDIAN_SWAP_INT32(d));
+ 
+ 			return;
+ 		}
+ 	}
++	nSekIdleBreak++;
+ 	pSekExt->WriteLong[(uintptr_t)pr](a, d);
+ }
+ 
+@@ -546,9 +571,10 @@ inline static void WriteLongROM(UINT32 a, UINT32 d)
+ 	pr = FIND_R(a);
+ 	if ((uintptr_t)pr >= SEK_MAXHANDLER) {
+ 		d = (d >> 16) | (d << 16);
+-		*((UINT32*)(pr + (a & SEK_PAGEM))) = BURN_ENDIAN_SWAP_INT32(d);
++		SEK_DIRECT_WRITE(UINT32, pr + (a & SEK_PAGEM), BURN_ENDIAN_SWAP_INT32(d));
+ 		return;
+ 	}
++	nSekIdleBreak++;
+ 	pSekExt->WriteLong[(uintptr_t)pr](a, d);
+ }
+ 
+diff --git a/src/cpu/m68000_intf.h b/src/cpu/m68000_intf.h
+index 4c5df21..8a50232 100644
+--- a/src/cpu/m68000_intf.h
++++ b/src/cpu/m68000_intf.h
+@@ -179,6 +179,16 @@ INT32 SekGetHALT(INT32 nCPU);
+ 
+ INT32 SekIdle(INT32 nCPU, INT32 nCycles);
+ 
++// A handler calls this when the access had no side effects and will return the same value until the end of the timeslice,
++// a loop that waits for an interrupt can then still be recognized as an idle loop
++#ifdef EMU_M68K
++extern "C" { extern INT32 nSekIdleBreak; }
++#else
++extern INT32 nSekIdleBreak;
++#endif
++inline static void SekIdleLoopAccess() { nSekIdleBreak--; }
++
++
+ inline static INT32 SekIdle(INT32 nCycles)
+ {
+ #if defined FBNEO_DEBUG
+diff --git a/src/cpu/m68k/m68kcpu.c b/src/cpu/m68k/m68kcpu.c
+index 2e098fe..dc08272 100644
+--- a/src/cpu/m68k/m68kcpu.c
++++ b/src/cpu/m68k/m68kcpu.c
+@@ -463,12 +463,17 @@ void m68k_set_pc_changed_cb(void (*cbf)(UINT32)) {
+ }
+ #endif	
+ 
++/* Idle loop detection, see m68kcpu.h */
++m68ki_idle_struct m68ki_idle = { 1 };
++int m68ki_idle_off = 0;
++
+ static int dummy_insn_cb(int unused) { (void)unused; return 0; }
+ static int (*insn_cb)(int) = dummy_insn_cb;
+ 
+ // caveat: only works on singular 68k.  stops on: address error, cpu sleeps / timeslice hacking
+ void m68k_set_insn_cb(int (*cbf)(int)) {
+ 	insn_cb = (!cbf) ? dummy_insn_cb : cbf;
++	m68ki_idle_off = (cbf != NULL); // it wants to see every instruction
+ }
+ 
+ /* Interrupt acknowledge */
+@@ -832,6 +837,9 @@ int m68k_execute(int num_cycles)
+ 	SET_CYCLES(num_cycles);
+ 	m68ki_cpu.initial_cycles = num_cycles;
+ 
++	/* other cpus may have changed the memory */
++	m68ki_idle.branch = 1;
++
+ 	int insn_cycles = GET_CYCLES();
+ 
+ 	/* See if interrupts came in */
+@@ -885,6 +893,8 @@ int m68k_execute(int num_cycles)
+ 		SET_CYCLES(0);
+ 
+ 
++	m68ki_idle.branch = 1;
++
+ 	/* return how many clocks we used */
+ 	return m68ki_cpu.initial_cycles - GET_CYCLES();
+ }
+@@ -904,6 +914,9 @@ int m68k_executeMD(int num_cycles)
+ 	SET_CYCLES(num_cycles);
+ 	m68ki_cpu.initial_cycles = num_cycles;
+ 
++	/* other cpus may have changed the memory */
++	m68ki_idle.branch = 1;
++
+ 	/* See if interrupts came in */
+ 	m68ki_check_interrupts();
+ 
+@@ -946,6 +959,8 @@ int m68k_executeMD(int num_cycles)
+ 	else
+ 		SET_CYCLES(0);
+ 
++	m68ki_idle.branch = 1;
++
+ 	/* return how many clocks we used */
+ 	return m68ki_cpu.initial_cycles - GET_CYCLES();
+ }
+diff --git a/src/cpu/m68k/m68kcpu.h b/src/cpu/m68k/m68kcpu.h
+index 323eb26..93ee1da 100644
+--- a/src/cpu/m68k/m68kcpu.h
++++ b/src/cpu/m68k/m68kcpu.h
+@@ -1435,6 +1435,51 @@ INLINE void m68ki_jump_vector(uint vector)
+ }
+ 
+ 
++/* Idle loop detection.
++ * Called when a branch goes back. If the last pass through the loop, from this very branch to this very branch, left all the
++ * registers and the memory as they were and called no handler (nSekIdleBreak), then every further pass until the end of the
++ * timeslice does the same: interrupts and other cpus only get their turn between timeslices.
++ * So take the cycles of these passes away at once. The last pass is left to run, thus the timeslice ends on the same
++ * instruction with the same number of cycles.
++ */
++typedef struct
++{
++	uint branch;       /* address of the branch, 1 = none */
++	int cycles;        /* cycles that were left */
++	uint dar[16];
++	uint flags[9];
++} m68ki_idle_struct;
++
++extern m68ki_idle_struct m68ki_idle;
++extern int m68ki_idle_off;
++extern int nSekIdleBreak;
++
++INLINE void m68ki_idle_loop(void)
++{
++	uint i, same = (m68ki_idle.branch == REG_PPC && nSekIdleBreak == 0);
++	uint flags[9];
++
++	flags[0] = FLAG_X; flags[1] = FLAG_N; flags[2] = FLAG_Z; flags[3] = FLAG_V; flags[4] = FLAG_C;
++	flags[5] = FLAG_S; flags[6] = FLAG_M; flags[7] = FLAG_INT_MASK; flags[8] = REG_PC;
++
++	for (i = 0; same && i < 16; i++) same = (m68ki_idle.dar[i] == REG_DA[i]);
++	for (i = 0; same && i < 9; i++) same = (m68ki_idle.flags[i] == flags[i]);
++
++	if (same) {
++		int pass = m68ki_idle.cycles - GET_CYCLES();
++
++		if (pass > 0 && GET_CYCLES() > pass && !m68ki_idle_off)
++			USE_CYCLES(((GET_CYCLES() - 1) / pass) * pass);
++	} else {
++		m68ki_idle.branch = REG_PPC;
++		for (i = 0; i < 16; i++) m68ki_idle.dar[i] = REG_DA[i];
++		for (i = 0; i < 9; i++) m68ki_idle.flags[i] = flags[i];
++		nSekIdleBreak = 0;
++	}
++
++	m68ki_idle.cycles = GET_CYCLES();
++}
++
+ /* Branch to a new memory location.
+  * The 32-bit branch will call pc_changed if it was enabled in m68kconf.h.
+  * So far I've found no problems with not calling pc_changed for 8 or 16
+@@ -1443,11 +1488,13 @@ INLINE void m68ki_jump_vector(uint vector)
+ INLINE void m68ki_branch_8(uint offset)
+ {
+ 	REG_PC += MAKE_INT_8(offset);
++	if (offset & 0x80) m68ki_idle_loop();
+ }
+ 
+ INLINE void m68ki_branch_16(uint offset)
+ {
+ 	REG_PC += MAKE_INT_16(offset);
++	if ((offset & 0x8000) && (REG_IR & 0xf000) == 0x6000) m68ki_idle_loop(); /* not for dbcc, it always changes a register */
+ }
+ 
+ INLINE void m68ki_branch_32(uint offset)
+@@ -1554,6 +1601,8 @@ INLINE void m68ki_set_sr(uint value)
+ /* Initiate exception processing */
+ INLINE uint m68ki_init_exception(void)
+ {
++	nSekIdleBreak++;
++
+ 	/* Save the old status register */
+ 	uint sr = m68ki_get_sr();
+ 

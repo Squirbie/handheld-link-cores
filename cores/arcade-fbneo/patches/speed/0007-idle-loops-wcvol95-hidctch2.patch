@@ -1,0 +1,95 @@
+diff --git a/src/burn/drv/dataeast/d_deco156.cpp b/src/burn/drv/dataeast/d_deco156.cpp
+index dc2f274..51072bc 100644
+--- a/src/burn/drv/dataeast/d_deco156.cpp
++++ b/src/burn/drv/dataeast/d_deco156.cpp
+@@ -509,6 +509,28 @@ static INT32 HvysmshInit()
+ 	return 0;
+ }
+ 
++// the main loop waits for the vblank interrupt here and counts the time with r2:
++//   38cb8: ldr r0, [r10, #0x100] / mov r2, #0
++//   38cc0: add r2, r2, #8 / ldr r1, [r10, #0x100] / teq r1, r0 / beq 38cc0
++static void wcvol95_speedhack_callback()
++{
++	if (ArmReadLong(ArmGetRegister(10) + 0x100) == ArmGetRegister(0)) {
++		ArmSkipIdleLoop(8, 2, 8);
++	}
++}
++
++static void wcvol95_speedhack()
++{
++	static const UINT32 code[4] = { 0xe2822008, 0xe59a1100, 0xe1310000, 0x0afffffb };
++	UINT32 *rom = (UINT32*)(DrvArmROM + 0x38cc0);
++
++	for (INT32 i = 0; i < 4; i++) {
++		if (BURN_ENDIAN_SWAP_INT32(rom[i]) != code[i]) return;
++	}
++
++	ArmSetSpeedHack(0x38cc0, wcvol95_speedhack_callback);
++}
++
+ static INT32 Wcvol95Init()
+ {
+ 	MemIndex();
+@@ -545,6 +567,7 @@ static INT32 Wcvol95Init()
+ 	ArmSetWriteLongHandler(wcvol95_write_long);
+ 	ArmSetReadByteHandler(wcvol95_read_byte);
+ 	ArmSetReadLongHandler(wcvol95_read_long);
++	wcvol95_speedhack();
+ 	ArmClose();
+ 
+ 	deco16Init(1, 0, 1);
+diff --git a/src/burn/drv/pst90s/d_eolith.cpp b/src/burn/drv/pst90s/d_eolith.cpp
+index 2e82b34..edd645e 100644
+--- a/src/burn/drv/pst90s/d_eolith.cpp
++++ b/src/burn/drv/pst90s/d_eolith.cpp
+@@ -1459,7 +1459,7 @@ static void hidctch2_hack()
+ 
+ static INT32 Hidctch2Init()
+ {
+-	speedhack_address = 0x4001f6a0;
++	speedhack_address = 0x40009524;
+ 
+ 	return CommonInit(50000000, hidctch2_hack);
+ }
+diff --git a/src/cpu/arm/arm.cpp b/src/cpu/arm/arm.cpp
+index 3067dc4..88f91e9 100644
+--- a/src/cpu/arm/arm.cpp
++++ b/src/cpu/arm/arm.cpp
+@@ -1349,6 +1349,23 @@ static void HandleCoPro( UINT32 insn)
+ }
+ 
+ // burn some cycles
++UINT32 ArmGetRegister(INT32 nReg)
++{
++	return GetRegister(nReg);
++}
++
++// skip the iterations of a loop that only waits for an interrupt, except for the last ones,
++// nCycles: cost of one iteration, nReg / nAdd: the register the loop counts with
++void ArmSkipIdleLoop(INT32 nCycles, INT32 nReg, UINT32 nAdd)
++{
++	INT32 nLoops = (arm_icount - 1) / nCycles - 1;
++
++	if (nLoops > 0) {
++		arm_icount -= nLoops * nCycles;
++		SetRegister(nReg, GetRegister(nReg) + nAdd * nLoops);
++	}
++}
++
+ void ArmIdleCycles(int cycles)
+ {
+ #if defined FBNEO_DEBUG
+diff --git a/src/cpu/arm_intf.h b/src/cpu/arm_intf.h
+index 659f038..9906089 100644
+--- a/src/cpu/arm_intf.h
++++ b/src/cpu/arm_intf.h
+@@ -27,6 +27,8 @@ void ArmClose();
+ 
+ extern UINT32 ArmSpeedHackAddress;
+ void ArmIdleCycles(INT32 cycles);
++UINT32 ArmGetRegister(INT32 nReg);
++void ArmSkipIdleLoop(INT32 nCycles, INT32 nReg, UINT32 nAdd);
+ void ArmSetSpeedHack(UINT32 address, void (*pCallback)());
+ 
+ UINT32 ArmGetPC(INT32);

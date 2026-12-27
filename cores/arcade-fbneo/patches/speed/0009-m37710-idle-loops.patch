@@ -1,0 +1,177 @@
+diff --git a/src/cpu/m377/m37710.cpp b/src/cpu/m377/m37710.cpp
+index ae36bed..cd55b05 100644
+--- a/src/cpu/m377/m37710.cpp
++++ b/src/cpu/m377/m37710.cpp
+@@ -60,6 +60,7 @@
+ 
+ // forwards
+ static void m37710_clock_timers(INT32 clkcnt);
++static void m377_idle_loop();
+ static void m37710i_interrupt_software(UINT32 vector);
+ static void m37710i_set_execution_mode(UINT32 mode);
+ static void m37710_set_irq_line(int line, int state);
+@@ -141,6 +142,11 @@ void M377MapMemory(UINT8 *ptr, UINT32 start, UINT32 end, UINT32 flags)
+ 	}
+ }
+ 
++// Idle loop detection (see m377_idle_loop()):
++// counts everything that could make the next pass through a loop differ from the last one,
++// that is any access to the internal registers or through a handler, and any write that changes the memory.
++static INT32 idle_break = 0;
++
+ static UINT8 io_read_byte(UINT32 a)
+ {
+ 	if (M377_ioread8) {
+@@ -166,6 +172,7 @@ static UINT16 program_read_word_16le(UINT32 a)
+ 	// Internal Registers
+ 	if (a < 0x80) {
+ 		UINT16 ret;
++		idle_break++;
+ 		ret  = (m37710_internal_r(a + 0) << 0) & 0x00ff;
+ 		ret |= (m37710_internal_r(a + 1) << 8) & 0xff00;
+ 		return ret;
+@@ -200,6 +207,7 @@ static UINT16 program_read_word_16le(UINT32 a)
+ #ifdef LOG_MEM
+ 		bprintf (0, _T("PRW: %6.6x %4.4x\n"), a, M377_read16(a));
+ #endif
++		idle_break++;
+ 		return M377_read16(a);
+ 	}
+ 
+@@ -212,6 +220,7 @@ static UINT8 program_read_byte_16le(UINT32 a)
+ 
+ 	// Internal Registers
+ 	if (a < 0x80) {
++		idle_break++;
+ 		return m37710_internal_r(a);
+ 	}
+ 
+@@ -226,6 +235,7 @@ static UINT8 program_read_byte_16le(UINT32 a)
+ 	}
+ 
+ 	if (M377_read8) {
++		idle_break++;
+ 		return M377_read8(a);
+ 	}
+ 
+@@ -238,6 +248,7 @@ static void program_write_word_16le(UINT32 a, UINT16 d)
+ 
+ 	// Internal Registers
+ 	if (a < 0x80) {
++		idle_break++;
+ 		m37710_internal_w(a + 0, (d >> 0) & 0xff);
+ 		m37710_internal_w(a + 1, (d >> 8) & 0xff);
+ 		return;
+@@ -258,14 +269,16 @@ static void program_write_word_16le(UINT32 a, UINT16 d)
+ 		UINT8 flag = mem_flags[a / page_size];
+ 		UINT16 *z = (UINT16*)(p + (a & page_mask));
+ #ifdef LSB_FIRST
+-		*z = (flag & MEM_ENDISWAP) ? ENDISWAP16(d) : d;
++		d = (flag & MEM_ENDISWAP) ? ENDISWAP16(d) : d;
+ #else
+-		* z = (flag & MEM_ENDISWAP) ? d : BURN_ENDIAN_SWAP_INT16(d);
++		d = (flag & MEM_ENDISWAP) ? d : BURN_ENDIAN_SWAP_INT16(d);
+ #endif
++		if (*z != d) { *z = d; idle_break++; }
+ 		return;
+ 	}
+ 
+ 	if (M377_write16) {
++		idle_break++;
+ 		M377_write16(a,d);
+ 		return;
+ 	}
+@@ -277,6 +290,7 @@ static void program_write_byte_16le(UINT32 a, UINT8 d)
+ 
+ 	// Internal Registers
+ 	if (a < 0x80) {
++		idle_break++;
+ 		m37710_internal_w(a, d);
+ 		return;
+ 	}
+@@ -287,11 +301,13 @@ static void program_write_byte_16le(UINT32 a, UINT8 d)
+ 
+ 	if (mem[1][a / page_size]) {
+ 		UINT8 flag = mem_flags[a / page_size] & MEM_ENDISWAP;
+-		mem[1][a / page_size][(a ^ flag) & page_mask] = d;
++		UINT8 *z = &mem[1][a / page_size][(a ^ flag) & page_mask];
++		if (*z != d) { *z = d; idle_break++; }
+ 		return;
+ 	}
+ 
+ 	if (M377_write8) {
++		idle_break++;
+ 		return M377_write8(a,d);
+ 	}
+ }
+@@ -639,6 +655,42 @@ static const char *const m37710_tnames[8] =
+ static INT32 timer_pend = 0; // clocks not yet taken off m377.timers[]
+ static INT32 timer_next = 0; // clocks until the first active timer fires (0: work it out again)
+ 
++// Idle loop detection.
++// Called when a branch goes back. If the last pass through the loop, from this very branch to this very branch, left all the
++// registers and the memory as they were, touched no internal register or handler, and no timer fired, then every further pass
++// does the same until the next timer fires or the timeslice ends. So take the clocks of these passes away at once.
++static UINT32 idle_ppc = 0xffffffff;
++static INT32 idle_clocks = 0;
++static UINT32 idle_state[24];
++
++static void m377_idle_loop()
++{
++	const UINT32 state[24] = {
++		(UINT32)REG_A, (UINT32)REG_B, (UINT32)REG_BA, (UINT32)REG_BB, (UINT32)REG_X, (UINT32)REG_Y, (UINT32)REG_XH, (UINT32)REG_YH,
++		(UINT32)REG_S, (UINT32)REG_PC, (UINT32)REG_PB, (UINT32)REG_DB, (UINT32)REG_D, (UINT32)FLAG_M, (UINT32)FLAG_X, (UINT32)FLAG_N,
++		(UINT32)FLAG_V, (UINT32)FLAG_D, (UINT32)FLAG_I, (UINT32)FLAG_Z, (UINT32)FLAG_C, (UINT32)LINE_IRQ, (UINT32)IRQ_DELAY, (UINT32)m377.ipl
++	};
++
++	if (idle_ppc == (UINT32)REG_PPC && idle_break == 0 && memcmp(state, idle_state, sizeof(state)) == 0) {
++		INT32 pass = idle_clocks - CLOCKS;
++		INT32 left = CLOCKS - 1;
++
++		if (timer_next - timer_pend - 1 < left) left = timer_next - timer_pend - 1;
++
++		if (pass > 0 && left >= pass) {
++			left -= left % pass;
++			CLOCKS -= left;
++			timer_pend += left;
++		}
++	} else {
++		idle_ppc = REG_PPC;
++		memcpy(idle_state, state, sizeof(state));
++		idle_break = 0;
++	}
++
++	idle_clocks = CLOCKS;
++}
++
+ // call before touching m377.timers[] from outside m37710_clock_timers()
+ static void m377_timers_sync()
+ {
+@@ -1378,6 +1430,7 @@ static void m37710_clock_timers(INT32 clkcnt)
+ 		return;
+ 	}
+ 	m377_timers_sync();
++	idle_break++;
+ 
+ 	for (INT32 i = 0; i < (8 + 1); i++) {
+ 		INT32 remaining = clkcnt;
+@@ -1447,6 +1500,7 @@ INT32 M377GetPPC()
+ /* Execute some instructions */
+ INT32 M377Run(INT32 cycles)
+ {
++	idle_ppc = 0xffffffff; // other cpus may have changed the memory
+ 	m377.end_run = 0;
+ 	m377.ICount = cycles;
+ 	m377.segment_cycles = cycles;
+diff --git a/src/cpu/m377/m37710il.h b/src/cpu/m377/m37710il.h
+index 634cf4e..c6ccaef 100644
+--- a/src/cpu/m377/m37710il.h
++++ b/src/cpu/m377/m37710il.h
+@@ -147,6 +147,7 @@ inline void m37710i_jump_24(UINT32 address)
+ inline void m37710i_branch_8(UINT32 offset)
+ {
+ 	REG_PC = MAKE_UINT_16(REG_PC + MAKE_INT_8(offset));
++	if (offset & 0x80) m377_idle_loop();
+ }
+ 
+ inline void m37710i_branch_16(UINT32 offset)

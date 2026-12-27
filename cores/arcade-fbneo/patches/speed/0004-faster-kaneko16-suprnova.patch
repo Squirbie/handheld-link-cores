@@ -1,0 +1,1049 @@
+diff --git a/src/burn/devices/sknsspr.cpp b/src/burn/devices/sknsspr.cpp
+index 9e10706..db6a613 100644
+--- a/src/burn/devices/sknsspr.cpp
++++ b/src/burn/devices/sknsspr.cpp
+@@ -16,6 +16,11 @@
+ 
+ #include "tiles_generic.h"
+ 
++#if (defined(__aarch64__) || defined(_M_ARM64)) && defined(LSB_FIRST)
++#include <arm_neon.h>
++#define SKNS_NEON	1
++#endif
++
+ #define cliprect_min_y 0
+ #define cliprect_max_y (nScreenHeight-1)
+ #define cliprect_min_x 0
+@@ -26,7 +31,8 @@
+ static INT32 sprite_kludge_x, sprite_kludge_y;
+ static UINT8 decodebuffer[0x2000];
+ 
+-static INT32 skns_rle_decode ( INT32 romoffset, INT32 size, UINT8*gfx_source, INT32 gfx_length )
++// draw: false when only the end of the data is needed
++static INT32 skns_rle_decode ( INT32 romoffset, INT32 size, UINT8*gfx_source, INT32 gfx_length, bool draw )
+ {
+ 	UINT8 *src = gfx_source;
+ 	INT32 srcsize = gfx_length;
+@@ -36,6 +42,21 @@ static INT32 skns_rle_decode ( INT32 romoffset, INT32 size, UINT8*gfx_source, IN
+ 	while(size>0) {
+ 		UINT8 code = src[(romoffset++)%srcsize];
+ 		size -= (code & 0x7f) + 1;
++
++		// the usual case: no wrapping, neither in the rom nor in the buffer
++		if (romoffset + 0x80 <= srcsize && decodeoffset + 0x80 <= SUPRNOVA_DECODE_BUFFER_SIZE) {
++			const INT32 count = (code & 0x7f) + 1;
++			if (code & 0x80) {
++				if (draw) memcpy(dst + decodeoffset, src + romoffset, count);
++				romoffset += count;
++			} else {
++				if (draw) memset(dst + decodeoffset, src[romoffset], count);
++				romoffset++;
++			}
++			decodeoffset += count;
++			continue;
++		}
++
+ 		if(code & 0x80) { /* (code & 0x7f) normal values will follow */
+ 			code &= 0x7f;
+ 			do {
+@@ -225,6 +246,50 @@ static void (*const blit_z[4])(UINT16 *bitmap, const UINT8 *src, INT32 x, INT32
+ 	blit_fxy_z,
+ };
+ 
++// left, top: position of the top left corner after flipping
++static void blit_unzoomed(UINT16 *bitmap, const UINT8 *src, INT32 left, INT32 top, INT32 xsize, INT32 ysize, INT32 xflip, INT32 yflip, INT32 colour)
++{
++	for (INT32 yy = 0; yy < ysize; yy++)
++	{
++		const INT32 y = top + (yflip ? (ysize - 1 - yy) : yy);
++		if (y < cliprect_min_y || y > cliprect_max_y) continue;
++
++		const UINT8 *line = src + yy * xsize;
++		UINT16 *dst = bitmap + y * nScreenWidth;
++
++		for (INT32 col = 0; col < xsize; col += 16)
++		{
++			const INT32 x = left + col;
++			const UINT8 *s = line + (xflip ? (xsize - 16 - col) : col);
++
++#ifdef SKNS_NEON
++			if (x >= cliprect_min_x && x + 15 <= cliprect_max_x)
++			{
++				uint8x16_t c = vld1q_u8(s);
++				if (vmaxvq_u8(c) == 0) continue;
++				if (xflip) {
++					c = vrev64q_u8(c);
++					c = vextq_u8(c, c, 8);
++				}
++				const uint8x16_t m = vtstq_u8(c, c);
++				const uint16x8_t col16 = vdupq_n_u16(colour);
++				const uint16x8_t m0 = vreinterpretq_u16_s16(vmovl_s8(vreinterpret_s8_u8(vget_low_u8(m))));
++				const uint16x8_t m1 = vreinterpretq_u16_s16(vmovl_high_s8(vreinterpretq_s8_u8(m)));
++				vst1q_u16(dst + x + 0, vbslq_u16(m0, vaddw_u8(col16, vget_low_u8(c)), vld1q_u16(dst + x + 0)));
++				vst1q_u16(dst + x + 8, vbslq_u16(m1, vaddw_high_u8(col16, c), vld1q_u16(dst + x + 8)));
++				continue;
++			}
++#endif
++			for (INT32 i = 0; i < 16; i++)
++			{
++				if (x + i < cliprect_min_x || x + i > cliprect_max_x) continue;
++				const UINT8 pix = s[xflip ? (15 - i) : i];
++				if (pix) dst[x + i] = pix + colour;
++			}
++		}
++	}
++}
++
+ // disable_priority is a hack to make jchan drawing a bit quicker (rather than moving the sprites around different bitmaps and adding colors
+ void skns_draw_sprites(UINT16 *bitmap, UINT32* spriteram_source, INT32 spriteram_size, UINT8* gfx_source, INT32 gfx_length, UINT32* sprite_regs, INT32 disable_priority)
+ {
+@@ -431,7 +496,14 @@ void skns_draw_sprites(UINT16 *bitmap, UINT32* spriteram_source, INT32 spriteram
+ 
+ 			romoffset &= gfxlen-1;
+ 
+-			endromoffs = skns_rle_decode ( romoffset, size, gfx_source, gfx_length );
++			const bool zoom = (zoomx_m || zoomx_s || zoomy_m || zoomy_s);
++
++			// position of the top left corner (unzoomed)
++			const INT32 left = sx - (xflip ? xsize : 0);
++			const INT32 top  = sy - (yflip ? ysize : 0);
++			const bool visible = zoom || (left < nScreenWidth && left + xsize > 0 && top < nScreenHeight && top + ysize > 0);
++
++			endromoffs = skns_rle_decode ( romoffset, size, gfx_source, gfx_length, visible );
+ 
+ 			// in Cyvern
+ 
+@@ -448,93 +520,13 @@ void skns_draw_sprites(UINT16 *bitmap, UINT32* spriteram_source, INT32 spriteram
+ 					NewColour += (pri << 14);
+ 				}
+ 
+-				if(zoomx_m || zoomx_s || zoomy_m || zoomy_s)
++				if (zoom)
+ 				{
+ 					blit_z[ (xflip<<1) | yflip ](bitmap, decodebuffer, sx, sy, xsize, ysize, zoomx_m, zoomx_s, zoomy_m, zoomy_s, NewColour);
+ 				}
+-				else
++				else if (visible)
+ 				{
+-					if (!xflip && !yflip) {
+-						INT32 xx,yy;
+-
+-						for (xx = 0; xx<xsize; xx++)
+-						{
+-							if ((sx+xx < (cliprect_max_x+1)) && (sx+xx >= cliprect_min_x))
+-							{
+-								for (yy = 0; yy<ysize; yy++)
+-								{
+-									if ((sy+yy < (cliprect_max_y+1)) && (sy+yy >= cliprect_min_y))
+-									{
+-										INT32 pix;
+-										pix = decodebuffer[xsize*yy+xx];
+-										if (pix)
+-											bitmap[(sy+yy) * nScreenWidth + (sx+xx)] = pix+ NewColour; // change later
+-									}
+-								}
+-							}
+-						}
+-					} else if (!xflip && yflip) {
+-						INT32 xx,yy;
+-						sy -= ysize;
+-
+-						for (xx = 0; xx<xsize; xx++)
+-						{
+-							if ((sx+xx < (cliprect_max_x+1)) && (sx+xx >= cliprect_min_x))
+-							{
+-								for (yy = 0; yy<ysize; yy++)
+-								{
+-									if ((sy+(ysize-1-yy) < (cliprect_max_y+1)) && (sy+(ysize-1-yy) >= cliprect_min_y))
+-									{
+-										INT32 pix;
+-										pix = decodebuffer[xsize*yy+xx];
+-										if (pix)
+-											bitmap[(sy+(ysize-1-yy)) * nScreenWidth + (sx+xx)] = pix+ NewColour; // change later
+-									}
+-								}
+-							}
+-						}
+-					} else if (xflip && !yflip) {
+-						INT32 xx,yy;
+-						sx -= xsize;
+-
+-						for (xx = 0; xx<xsize; xx++)
+-						{
+-							if ( (sx+(xsize-1-xx) < (cliprect_max_x+1)) && (sx+(xsize-1-xx) >= cliprect_min_x))
+-							{
+-								for (yy = 0; yy<ysize; yy++)
+-								{
+-									if ((sy+yy < (cliprect_max_y+1)) && (sy+yy >= cliprect_min_y))
+-									{
+-										INT32 pix;
+-										pix = decodebuffer[xsize*yy+xx];
+-										if (pix)
+-											bitmap[(sy+yy) * nScreenWidth + (sx+(xsize-1-xx))] = pix+ NewColour; // change later
+-									}
+-								}
+-							}
+-						}
+-					} else if (xflip && yflip) {
+-						INT32 xx,yy;
+-						sx -= xsize;
+-						sy -= ysize;
+-
+-						for (xx = 0; xx<xsize; xx++)
+-						{
+-							if ((sx+(xsize-1-xx) < (cliprect_max_x+1)) && (sx+(xsize-1-xx) >= cliprect_min_x))
+-							{
+-								for (yy = 0; yy<ysize; yy++)
+-								{
+-									if ((sy+(ysize-1-yy) < (cliprect_max_y+1)) && (sy+(ysize-1-yy) >= cliprect_min_y))
+-									{
+-										INT32 pix;
+-										pix = decodebuffer[xsize*yy+xx];
+-										if (pix)
+-											bitmap[(sy+(ysize-1-yy)) * nScreenWidth + (sx+(xsize-1-xx))] = pix+ NewColour; // change later
+-									}
+-								}
+-							}
+-						}
+-					}
++					blit_unzoomed(bitmap, decodebuffer, left, top, xsize, ysize, xflip, yflip, NewColour);
+ 				}
+ 			}
+ 
+diff --git a/src/burn/drv/pst90s/d_kaneko16.cpp b/src/burn/drv/pst90s/d_kaneko16.cpp
+index ed4e0d3..de44dab 100644
+--- a/src/burn/drv/pst90s/d_kaneko16.cpp
++++ b/src/burn/drv/pst90s/d_kaneko16.cpp
+@@ -11,6 +11,11 @@
+ #include "kanekotb.h"
+ #include "ay8910.h"
+ 
++#if (defined(__aarch64__) || defined(_M_ARM64)) && defined(LSB_FIRST)
++#include <arm_neon.h>
++#define K16_NEON	1
++#endif
++
+ /*==============================================================================================
+ Driver Variables
+ ===============================================================================================*/
+@@ -47,6 +52,7 @@ static UINT8 *Kaneko16VScrl1Ram    = NULL;
+ static UINT8 *Kaneko16VScrl2Ram    = NULL;
+ static UINT8 *Kaneko16VScrl3Ram    = NULL;
+ static UINT32 *Kaneko16Palette     = NULL;
++static UINT8 Kaneko16RecalcPalette = 0; // set at init
+ static UINT8 *Kaneko16Tiles        = NULL;
+ static UINT8 *Kaneko16Tiles2       = NULL;
+ static UINT8 *Kaneko16Sprites      = NULL;
+@@ -80,10 +86,6 @@ static INT32 Kaneko16TilesXOffset;
+ static INT32 Kaneko16TilesYOffset;
+ static INT32 Kaneko16SpriteXOffset;
+ 
+-static UINT32 *LayerQueueXY[4];
+-static UINT32 *LayerQueueColour[4];
+-static UINT8 *LayerQueuePriority[4];
+-static INT32 LayerQueueSize[4];
+ 
+ static INT32 Kaneko16NumTiles;
+ static INT32 Kaneko16NumTiles2;
+@@ -2066,20 +2068,8 @@ static INT32 GtmrMemIndex()
+ 
+ 	Kaneko16Sprites       = Next; Next += (Kaneko16NumSprites * 16 * 16);
+ 	Kaneko16Tiles         = Next; Next += (Kaneko16NumTiles * 16 * 16);
+-	LayerQueueXY[0]       = (UINT32*)Next; Next += nScreenWidth * nScreenHeight * sizeof(UINT32);
+-	LayerQueueXY[1]       = (UINT32*)Next; Next += nScreenWidth * nScreenHeight * sizeof(UINT32);
+-	LayerQueueColour[0]   = (UINT32*)Next; Next += nScreenWidth * nScreenHeight * sizeof(UINT32);
+-	LayerQueueColour[1]   = (UINT32*)Next; Next += nScreenWidth * nScreenHeight * sizeof(UINT32);
+-	LayerQueuePriority[0] = Next; Next += nScreenWidth * nScreenHeight;
+-	LayerQueuePriority[1] = Next; Next += nScreenWidth * nScreenHeight;
+ 	if (Kaneko16NumTiles2) {
+ 		Kaneko16Tiles2        = Next; Next += (Kaneko16NumTiles2 * 16 * 16);
+-		LayerQueueXY[2]       = (UINT32*)Next; Next += nScreenWidth * nScreenHeight * sizeof(UINT32);
+-		LayerQueueXY[3]       = (UINT32*)Next; Next += nScreenWidth * nScreenHeight * sizeof(UINT32);
+-		LayerQueueColour[2]   = (UINT32*)Next; Next += nScreenWidth * nScreenHeight * sizeof(UINT32);
+-		LayerQueueColour[3]   = (UINT32*)Next; Next += nScreenWidth * nScreenHeight * sizeof(UINT32);
+-		LayerQueuePriority[2] = Next; Next += nScreenWidth * nScreenHeight;
+-		LayerQueuePriority[3] = Next; Next += nScreenWidth * nScreenHeight;
+ 	}
+ 	Kaneko16Palette       = (UINT32*)Next; Next += 0x010000 * sizeof(UINT32);
+ 	MemEnd = Next;
+@@ -2116,20 +2106,8 @@ static INT32 ExplbrkrMemIndex()
+ 
+ 	Kaneko16Sprites       = Next; Next += (Kaneko16NumSprites * 16 * 16);
+ 	Kaneko16Tiles         = Next; Next += (Kaneko16NumTiles * 16 * 16);
+-	LayerQueueXY[0]       = (UINT32*)Next; Next += nScreenWidth * nScreenHeight * sizeof(UINT32);
+-	LayerQueueXY[1]       = (UINT32*)Next; Next += nScreenWidth * nScreenHeight * sizeof(UINT32);
+-	LayerQueueColour[0]   = (UINT32*)Next; Next += nScreenWidth * nScreenHeight * sizeof(UINT32);
+-	LayerQueueColour[1]   = (UINT32*)Next; Next += nScreenWidth * nScreenHeight * sizeof(UINT32);
+-	LayerQueuePriority[0] = Next; Next += nScreenWidth * nScreenHeight;
+-	LayerQueuePriority[1] = Next; Next += nScreenWidth * nScreenHeight;
+ 	if (Kaneko16NumTiles2) {
+ 		Kaneko16Tiles2        = Next; Next += (Kaneko16NumTiles2 * 16 * 16);
+-		LayerQueueXY[2]       = (UINT32*)Next; Next += nScreenWidth * nScreenHeight * sizeof(UINT32);
+-		LayerQueueXY[3]       = (UINT32*)Next; Next += nScreenWidth * nScreenHeight * sizeof(UINT32);
+-		LayerQueueColour[2]   = (UINT32*)Next; Next += nScreenWidth * nScreenHeight * sizeof(UINT32);
+-		LayerQueueColour[3]   = (UINT32*)Next; Next += nScreenWidth * nScreenHeight * sizeof(UINT32);
+-		LayerQueuePriority[2] = Next; Next += nScreenWidth * nScreenHeight;
+-		LayerQueuePriority[3] = Next; Next += nScreenWidth * nScreenHeight;
+ 	}
+ 	if (Kaneko16Bg15) {
+ 		Kaneko16Bg15Data     = (UINT16*)Next; Next += (32 * 256 * 256) * sizeof(UINT16); // 32 bitmaps - 256 x 256
+@@ -2168,12 +2146,6 @@ static INT32 BlazeonMemIndex()
+ 
+ 	Kaneko16Sprites       = Next; Next += (Kaneko16NumSprites * 16 * 16);
+ 	Kaneko16Tiles         = Next; Next += (Kaneko16NumTiles * 16 * 16);
+-	LayerQueueXY[0]       = (UINT32*)Next; Next += nScreenWidth * nScreenHeight * sizeof(UINT32);
+-	LayerQueueXY[1]       = (UINT32*)Next; Next += nScreenWidth * nScreenHeight * sizeof(UINT32);
+-	LayerQueueColour[0]   = (UINT32*)Next; Next += nScreenWidth * nScreenHeight * sizeof(UINT32);
+-	LayerQueueColour[1]   = (UINT32*)Next; Next += nScreenWidth * nScreenHeight * sizeof(UINT32);
+-	LayerQueuePriority[0] = Next; Next += nScreenWidth * nScreenHeight;
+-	LayerQueuePriority[1] = Next; Next += nScreenWidth * nScreenHeight;
+ 	Kaneko16Palette       = (UINT32*)Next; Next += 0x001000 * sizeof(UINT32);
+ 
+ 	MemEnd = Next;
+@@ -2208,12 +2180,6 @@ static INT32 ShogwarrMemIndex()
+ 
+ 	Kaneko16Sprites       = Next; Next += (Kaneko16NumSprites * 16 * 16);
+ 	Kaneko16Tiles         = Next; Next += (Kaneko16NumTiles * 16 * 16);
+-	LayerQueueXY[0]       = (UINT32*)Next; Next += nScreenWidth * nScreenHeight * sizeof(UINT32);
+-	LayerQueueXY[1]       = (UINT32*)Next; Next += nScreenWidth * nScreenHeight * sizeof(UINT32);
+-	LayerQueueColour[0]   = (UINT32*)Next; Next += nScreenWidth * nScreenHeight * sizeof(UINT32);
+-	LayerQueueColour[1]   = (UINT32*)Next; Next += nScreenWidth * nScreenHeight * sizeof(UINT32);
+-	LayerQueuePriority[0] = Next; Next += nScreenWidth * nScreenHeight;
+-	LayerQueuePriority[1] = Next; Next += nScreenWidth * nScreenHeight;
+ 
+ 	Kaneko16Palette       = (UINT32*)Next; Next += 0x010000 * sizeof(UINT32);
+ 	MemEnd = Next;
+@@ -4627,6 +4593,7 @@ static void Kaneko16VideoInit()
+ 	Kaneko16Bg15Reg = 0;
+ 	Kaneko16Bg15Select = 0;
+ 	Kaneko16RecalcBg15Palette = 0;
++	Kaneko16RecalcPalette = 1;
+ }
+ 
+ static INT32 GtmrMachineInit()
+@@ -6315,83 +6282,25 @@ static INT32 Kaneko16ParseSpriteType2(INT32 i, struct kaneko16_tempsprite *s)
+ 
+ static void Kaneko16RenderSprite(UINT32 Code, UINT32 Colour, INT32 FlipX, INT32 FlipY, INT32 sx, INT32 sy)
+ {
+-	UINT8 *SourceBase = Kaneko16Sprites + ((Code % Kaneko16NumSprites) * 256);
+-
+-	INT32 SpriteScreenHeight = ((1 << 16) * 16 + 0x8000) >> 16;
+-	INT32 SpriteScreenWidth = ((1 << 16) * 16 + 0x8000) >> 16;
+-
+-	if (Kaneko168BppSprites) {
+-		Colour = 0x100 * (Colour % 0x40);
+-	} else {
+-		Colour = 0x10 * (Colour % 0x40);
+-	}
+-
+-	if (SpriteScreenHeight && SpriteScreenWidth) {
+-		INT32 dx = (16 << 16) / SpriteScreenWidth;
+-		INT32 dy = (16 << 16) / SpriteScreenHeight;
+-
+-		INT32 ex = sx + SpriteScreenWidth;
+-		INT32 ey = sy + SpriteScreenHeight;
+-
+-		INT32 xIndexBase;
+-		INT32 yIndex;
+-
+-		if (FlipX) {
+-			xIndexBase = (SpriteScreenWidth - 1) * dx;
+-			dx = -dx;
+-		} else {
+-			xIndexBase = 0;
+-		}
+-
+-		if (FlipY) {
+-			yIndex = (SpriteScreenHeight - 1) * dy;
+-			dy = -dy;
+-		} else {
+-			yIndex = 0;
+-		}
+-
+-		if (sx < 0) {
+-			INT32 Pixels = 0 - sx;
+-			sx += Pixels;
+-			xIndexBase += Pixels * dx;
+-		}
+-
+-		if (sy < 0) {
+-			INT32 Pixels = 0 - sy;
+-			sy += Pixels;
+-			yIndex += Pixels * dy;
+-		}
+-
+-		if (ex > nScreenWidth + 1) {
+-			INT32 Pixels = ex - nScreenWidth - 1;
+-			ex -= Pixels;
+-		}
+-
+-		if (ey > nScreenHeight + 1) {
+-			INT32 Pixels = ey - nScreenHeight - 1;
+-			ey -= Pixels;
+-		}
++	if (sx <= -16 || sx >= nScreenWidth || sy <= -16 || sy >= nScreenHeight) return;
+ 
+-		if (ex > sx) {
+-			INT32 y;
++	const UINT8 *SourceBase = Kaneko16Sprites + ((Code % Kaneko16NumSprites) * 256);
+ 
+-			for (y = sy; y < ey; y++) {
+-				UINT8 *Source = SourceBase + ((yIndex >> 16) * 16);
+-				UINT16* pPixel = pTransDraw + (y * nScreenWidth);
++	Colour = (Colour % 0x40) * (Kaneko168BppSprites ? 0x100 : 0x10);
+ 
+-				if (y < 0 || y > (nScreenHeight - 1)) continue;
++	const INT32 flip = FlipX ? 15 : 0;
++	const INT32 ystart = (sy < 0) ? -sy : 0;
++	const INT32 yend = (sy > nScreenHeight - 16) ? (nScreenHeight - sy) : 16;
++	const INT32 xstart = (sx < 0) ? -sx : 0;
++	const INT32 xend = (sx > nScreenWidth - 16) ? (nScreenWidth - sx) : 16;
+ 
+-				INT32 x, xIndex = xIndexBase;
+-				for (x = sx; x <ex; x++) {
+-					INT32 c = Source[xIndex >> 16];
+-					if (c != 0) {
+-						if (x >= 0 && x < nScreenWidth) pPixel[x] = (c | Colour | Kaneko16SpritesColourOffset) & Kaneko16SpritesColourMask;
+-					}
+-					xIndex += dx;
+-				}
++	for (INT32 y = ystart; y < yend; y++) {
++		const UINT8 *Source = SourceBase + ((FlipY ? (15 - y) : y) * 16);
++		UINT16 *pPixel = pTransDraw + ((sy + y) * nScreenWidth) + sx;
+ 
+-				yIndex += dy;
+-			}
++		for (INT32 x = xstart; x < xend; x++) {
++			const UINT32 c = Source[x ^ flip];
++			if (c) pPixel[x] = (c | Colour | Kaneko16SpritesColourOffset) & Kaneko16SpritesColourMask;
+ 		}
+ 	}
+ }
+@@ -6661,36 +6570,58 @@ static void Kaneko16RenderSprites_PrioBuffer()
+ Tile Rendering
+ ===============================================================================================*/
+ 
+-static INT32 Kaneko16GetLayerFlipOffset(INT32 curroffs)
+-{
+-	if (curroffs ==  0) return 15;
+-	if (curroffs ==  1) return 14;
+-	if (curroffs ==  2) return 13;
+-	if (curroffs ==  3) return 12;
+-	if (curroffs ==  4) return 11;
+-	if (curroffs ==  5) return 10;
+-	if (curroffs ==  6) return  9;
+-	if (curroffs ==  7) return  8;
+-	if (curroffs ==  8) return  7;
+-	if (curroffs ==  9) return  6;
+-	if (curroffs == 10) return  5;
+-	if (curroffs == 11) return  4;
+-	if (curroffs == 12) return  3;
+-	if (curroffs == 13) return  2;
+-	if (curroffs == 14) return  1;
+-	if (curroffs == 15) return  0;
++// draw one 16 pixel wide row of a tile (pen 0 is transparent)
++// dst / pri: start of the screen line, pri may be NULL
++static inline void Kaneko16DrawTileRow(UINT16 *dst, UINT8 *pri, const UINT8 *src, INT32 sx, INT32 flipx, UINT16 colour, UINT8 priority)
++{
++#ifdef K16_NEON
++	if (sx >= 0 && sx <= nScreenWidth - 16) {
++		uint8x16_t c = vld1q_u8(src);
++		if (vmaxvq_u8(c) == 0) return;
++		if (flipx) {
++			c = vrev64q_u8(c);
++			c = vextq_u8(c, c, 8);
++		}
++		const uint8x16_t m = vtstq_u8(c, c);
++		const uint16x8_t col = vdupq_n_u16(colour);
++		const uint16x8_t m0 = vreinterpretq_u16_s16(vmovl_s8(vreinterpret_s8_u8(vget_low_u8(m))));
++		const uint16x8_t m1 = vreinterpretq_u16_s16(vmovl_high_s8(vreinterpretq_s8_u8(m)));
++		vst1q_u16(dst + sx + 0, vbslq_u16(m0, vorrq_u16(col, vmovl_u8(vget_low_u8(c))), vld1q_u16(dst + sx + 0)));
++		vst1q_u16(dst + sx + 8, vbslq_u16(m1, vorrq_u16(col, vmovl_high_u8(c)), vld1q_u16(dst + sx + 8)));
++		if (pri) vst1q_u8(pri + sx, vbslq_u8(m, vdupq_n_u8(priority), vld1q_u8(pri + sx)));
++		return;
++	}
++#endif
+ 
+-	return 0;
++	const INT32 flip = flipx ? 15 : 0;
++	const INT32 start = (sx < 0) ? -sx : 0;
++	const INT32 end = (sx > nScreenWidth - 16) ? (nScreenWidth - sx) : 16;
++
++	for (INT32 x = start; x < end; x++) {
++		const UINT8 pxl = src[x ^ flip];
++		if (pxl) {
++			dst[sx + x] = pxl | colour;
++			if (pri) pri[sx + x] = priority;
++		}
++	}
+ }
+ 
+-static void Kaneko16QueueTilesLayer(INT32 Layer)
++// one row of one tile, line-scrolled layers are split into these
++struct kaneko16_tilerow
+ {
+-	INT32 x, y, mx, my, px, py, Code, Attr, Colour, Flip, Priority, LineScroll, TileIndex, pSrcXOffs, pSrcYOffs, xScroll, yScroll;
+-	UINT8 pTileSrc;
++	const UINT8 *src;
++	INT16 sx;
++	INT16 sy;
++	UINT16 colour;
++	UINT8 flipx;
++};
+ 
+-	LayerQueueSize[Layer] = 0;
+-	TileIndex = 0;
++// rows of each layer, grouped by priority (a screen line shows at most 33 tiles)
++static kaneko16_tilerow LayerRows[4][8][256 * 22];
++static INT32 LayerRowCount[4][8];
+ 
++static void Kaneko16QueueTilesLayer(INT32 Layer)
++{
+ 	UINT16 *VRAM = NULL;
+ 	UINT16 *VSCROLLRAM = NULL;
+ 	UINT16 *LAYERREGS = NULL;
+@@ -6750,105 +6681,70 @@ static void Kaneko16QueueTilesLayer(INT32 Layer)
+ 		}
+ 	}
+ 
+-	xScroll = BURN_ENDIAN_SWAP_INT16(LAYERREGS[xScrollReg]);
++	const INT32 xScroll = BURN_ENDIAN_SWAP_INT16(LAYERREGS[xScrollReg]);
+ 	xOffs = Kaneko16TilesXOffset + xOffs;
+-	yScroll = ((BURN_ENDIAN_SWAP_INT16(LAYERREGS[yScrollReg]) >> 6) & 0x1ff) - Kaneko16TilesYOffset;
+-
+-	mx = my = -1;
+-	for (y = 0; y < 512; y++) {
+-		if (!(y % 16)) my++;
++	const INT32 yScroll = ((BURN_ENDIAN_SWAP_INT16(LAYERREGS[yScrollReg]) >> 6) & 0x1ff) - Kaneko16TilesYOffset;
+ 
+-		LineScroll = BURN_ENDIAN_SWAP_INT16(VSCROLLRAM[y]);
+-		py = y - yScroll;
++	for (INT32 i = 0; i < 8; i++) LayerRowCount[Layer][i] = 0;
+ 
++	for (INT32 y = 0; y < 512; y++) {
++		INT32 py = y - yScroll;
+ 		if (py < -30) py += 512;
++		if (py < 0 || py >= nScreenHeight) continue;
+ 
+-		for (x = 0; x < 512; x++) {
+-			if (!(x % 16)) mx++;
++		const INT32 LineScroll = BURN_ENDIAN_SWAP_INT16(VSCROLLRAM[y]);
++		const INT32 scroll = (((xScroll + LineScroll) >> 6) & 0x1ff) + xOffs;
++		const UINT16 *ram = VRAM + (y / 16) * 32 * 2;
+ 
+-			if (py < 0 || py >= nScreenHeight) continue;
+-
+-			px = x - (((xScroll + LineScroll) >> 6) & 0x1ff) - xOffs;
+-			if (px < -7) px += 512;
+-
+-			if (px < 0 || px >= nScreenWidth) continue;
+-
+-			TileIndex = ((my * 32) + mx) * 2;
++		for (INT32 mx = 0; mx < 32; mx++) {
++			INT32 px = mx * 16 - scroll;
++			if (px < -15) px += 512;
++			if (px < -15 || px >= nScreenWidth) continue;
+ 
++			INT32 Code;
+ 			if (numTiles & 0xfff)
+ 			{ // gtmr2
+-				Code = BURN_ENDIAN_SWAP_INT16(VRAM[TileIndex + 1]);
++				Code = BURN_ENDIAN_SWAP_INT16(ram[mx * 2 + 1]);
+ 				if (Code >= numTiles) continue;
+ 			} else {
+-				Code = BURN_ENDIAN_SWAP_INT16(VRAM[TileIndex + 1]) & (numTiles - 1);
++				Code = BURN_ENDIAN_SWAP_INT16(ram[mx * 2 + 1]) & (numTiles - 1);
+ 			}
+-			Attr = BURN_ENDIAN_SWAP_INT16(VRAM[TileIndex + 0]);
+-			Priority = (Attr >> 8) & 7;
+-			Colour = (Attr >> 2) & 0x3f;
+-			Flip = Attr & 3;
++			const INT32 Attr = BURN_ENDIAN_SWAP_INT16(ram[mx * 2 + 0]);
++			const INT32 Priority = (Attr >> 8) & 7;
+ 
+-			pSrcXOffs = x % 16;
+-			pSrcYOffs = y % 16;
+-			if (Flip & 1) pSrcYOffs = Kaneko16GetLayerFlipOffset(pSrcYOffs);
+-			if (Flip & 2) pSrcXOffs = Kaneko16GetLayerFlipOffset(pSrcXOffs);
++			INT32 &count = LayerRowCount[Layer][Priority];
++			if (count >= 256 * 22) continue;
+ 
+-			pTileSrc = TILEDATA[(Code << 8) + (pSrcYOffs * 16) + pSrcXOffs];
+-
+-			if (pTileSrc != 0) {
+-				LayerQueueXY[Layer][LayerQueueSize[Layer]] = (py << 9) | px;
+-				LayerQueueColour[Layer][LayerQueueSize[Layer]] = (Colour << 4) | pTileSrc;
+-				LayerQueuePriority[Layer][LayerQueueSize[Layer]] = Priority;
+-				LayerQueueSize[Layer]++;
+-			}
++			kaneko16_tilerow *row = &LayerRows[Layer][Priority][count++];
++			row->src = TILEDATA + (Code << 8) + (((Attr & 1) ? (15 - (y & 15)) : (y & 15)) * 16);
++			row->sx = px;
++			row->sy = py;
++			row->colour = (((Attr >> 2) & 0x3f) << 4) | Kaneko16LayersColourOffset;
++			row->flipx = Attr & 2;
+ 		}
+-		mx = -1;
+ 	}
+ }
+ 
+ static void Kaneko16RenderLayerQueue(INT32 Layer, INT32 Priority)
+ {
+-	for (INT32 i = 0; i < LayerQueueSize[Layer]; i++) {
+-		if (LayerQueuePriority[Layer][i] == Priority) {
+-			INT32 x = (LayerQueueXY[Layer][i] & 0x1ff);
+-			INT32 y = (LayerQueueXY[Layer][i] >> 9);
+-			UINT16* pPixel = pTransDraw + (y * nScreenWidth) + x;
+-			pPixel[0] = LayerQueueColour[Layer][i] | Kaneko16LayersColourOffset;
++	const kaneko16_tilerow *row = LayerRows[Layer][Priority];
+ 
+-			if (Kaneko16PrioBitmap) {
+-				UINT8 *pri = Kaneko16PrioBitmap + (y * nScreenWidth);
+-				pri[x] = Priority;
+-			}
+-		}
++	for (INT32 i = LayerRowCount[Layer][Priority]; i > 0; i--, row++) {
++		const INT32 offs = row->sy * nScreenWidth;
++		Kaneko16DrawTileRow(pTransDraw + offs, Kaneko16PrioBitmap ? (Kaneko16PrioBitmap + offs) : NULL, row->src, row->sx, row->flipx, row->colour, Priority);
+ 	}
+ }
+ 
+-static void RenderTileCPMP(INT32 code, INT32 color, INT32 sx, INT32 sy, INT32 flipx, INT32 flipy, INT32 width, INT32 height, INT32 offset, INT32 priority, UINT8 *gfx)
++static void RenderTileCPMP(const UINT8 *gfx, INT32 color, INT32 sx, INT32 sy, INT32 flipx, INT32 flipy, INT32 priority)
+ {
+-	UINT16 *dest = pTransDraw;
++	if (sx <= -16 || sx >= nScreenWidth || sy <= -16 || sy >= nScreenHeight) return;
+ 
+-	INT32 flip = 0;
+-	if (flipy) flip |= (height - 1) * width;
+-	if (flipx) flip |= width - 1;
++	const INT32 start = (sy < 0) ? -sy : 0;
++	const INT32 end = (sy > nScreenHeight - 16) ? (nScreenHeight - sy) : 16;
+ 
+-	gfx += code * width * height;
+-
+-	for (INT32 y = 0; y < height; y++, sy++) {
+-		if (sy < 0 || sy >= nScreenHeight) continue;
+-
+-		for (INT32 x = 0; x < width; x++, sx++) {
+-			if (sx < 0 || sx >= nScreenWidth) continue;
+-
+-			INT32 pxl = gfx[((y * width) + x) ^ flip];
+-			if (!pxl) continue; // transparency
+-
+-			dest[sy * nScreenWidth + sx] = pxl | (color << 4) | offset;
+-
+-			if (Kaneko16PrioBitmap) {
+-				UINT8 *pri = Kaneko16PrioBitmap + (sy * nScreenWidth);
+-				pri[sx] = priority;
+-			}
+-		}
+-		sx -= width;
++	for (INT32 y = start; y < end; y++) {
++		const INT32 offs = (sy + y) * nScreenWidth;
++		Kaneko16DrawTileRow(pTransDraw + offs, Kaneko16PrioBitmap ? (Kaneko16PrioBitmap + offs) : NULL, gfx + ((flipy ? (15 - y) : y) * 16), sx, flipx, color, priority);
+ 	}
+ }
+ 
+@@ -6934,23 +6830,7 @@ static void Kaneko16RenderTileLayer(INT32 Layer, INT32 PriorityDraw, INT32 xScro
+ 				x -= Kaneko16TilesXOffset + xOffs;
+ 				y += Kaneko16TilesYOffset;
+ 
+-				if (Flip == 0) RenderTileCPMP(Code, Colour, x, y, 0, 0, 16, 16, Kaneko16LayersColourOffset, Priority, TILEDATA);
+-				if (Flip == 1) RenderTileCPMP(Code, Colour, x, y, 0, 1, 16, 16, Kaneko16LayersColourOffset, Priority, TILEDATA);
+-				if (Flip == 2) RenderTileCPMP(Code, Colour, x, y, 1, 0, 16, 16, Kaneko16LayersColourOffset, Priority, TILEDATA);
+-				if (Flip == 3) RenderTileCPMP(Code, Colour, x, y, 1, 1, 16, 16, Kaneko16LayersColourOffset, Priority, TILEDATA);
+-#if 0
+-				if (x > 0 && x < (nScreenWidth - 16) && y > 0 && y < (nScreenHeight - 16)) {
+-					if (Flip == 0) Render16x16Tile_Mask(pTransDraw, Code, x, y, Colour, 4, 0, Kaneko16LayersColourOffset, TILEDATA);
+-					if (Flip == 1) Render16x16Tile_Mask_FlipY(pTransDraw, Code, x, y, Colour, 4, 0, Kaneko16LayersColourOffset, TILEDATA);
+-					if (Flip == 2) Render16x16Tile_Mask_FlipX(pTransDraw, Code, x, y, Colour, 4, 0, Kaneko16LayersColourOffset, TILEDATA);
+-					if (Flip == 3) Render16x16Tile_Mask_FlipXY(pTransDraw, Code, x, y, Colour, 4, 0, Kaneko16LayersColourOffset, TILEDATA);
+-				} else {
+-					if (Flip == 0) Render16x16Tile_Mask_Clip(pTransDraw, Code, x, y, Colour, 4, 0, Kaneko16LayersColourOffset, TILEDATA);
+-					if (Flip == 1) Render16x16Tile_Mask_FlipY_Clip(pTransDraw, Code, x, y, Colour, 4, 0, Kaneko16LayersColourOffset, TILEDATA);
+-					if (Flip == 2) Render16x16Tile_Mask_FlipX_Clip(pTransDraw, Code, x, y, Colour, 4, 0, Kaneko16LayersColourOffset, TILEDATA);
+-					if (Flip == 3) Render16x16Tile_Mask_FlipXY_Clip(pTransDraw, Code, x, y, Colour, 4, 0, Kaneko16LayersColourOffset, TILEDATA);
+-				}
+-#endif
++				RenderTileCPMP(TILEDATA + (Code << 8), (Colour << 4) | Kaneko16LayersColourOffset, x, y, Flip & 2, Flip & 1, Priority);
+ 			}
+ 
+ 			TileIndex += 2;
+@@ -7004,14 +6884,30 @@ inline static UINT32 CalcCol(UINT16 nColour)
+ 
+ static INT32 Kaneko16CalcPalette(INT32 num)
+ {
+-	INT32 i;
+-	UINT16* ps;
+-	UINT32* pd;
++	// colors are recalculated in blocks, only when the palette ram behind them changed
++	static UINT16 shadow[0x10000];
++	static UINT32 *shadow_palette = NULL;
++	static UINT32 (__cdecl *shadow_highcol)(INT32 r, INT32 g, INT32 b, INT32 i) = NULL;
++	static INT32 shadow_num = 0;
++	const INT32 block = 0x100;
++
++	const UINT16 *ps = (UINT16*)Kaneko16PaletteRam;
++	const bool all = (Kaneko16RecalcPalette || shadow_palette != Kaneko16Palette || shadow_highcol != BurnHighCol || shadow_num != num);
+ 
+-	for (i = 0, ps = (UINT16*)Kaneko16PaletteRam, pd = Kaneko16Palette; i < num; i++, ps++, pd++) {
+-		*pd = CalcCol(BURN_ENDIAN_SWAP_INT16(*ps));
++	for (INT32 offs = 0; offs < num; offs += block) {
++		if (!all && memcmp(shadow + offs, ps + offs, block * sizeof(UINT16)) == 0) continue;
++
++		memcpy(shadow + offs, ps + offs, block * sizeof(UINT16));
++		for (INT32 i = offs; i < offs + block; i++) {
++			Kaneko16Palette[i] = CalcCol(BURN_ENDIAN_SWAP_INT16(ps[i]));
++		}
+ 	}
+ 
++	Kaneko16RecalcPalette = 0;
++	shadow_palette = Kaneko16Palette;
++	shadow_highcol = BurnHighCol;
++	shadow_num = num;
++
+ 	return 0;
+ }
+ 
+diff --git a/src/burn/drv/pst90s/d_suprnova.cpp b/src/burn/drv/pst90s/d_suprnova.cpp
+index e11aac5..e7890e4 100644
+--- a/src/burn/drv/pst90s/d_suprnova.cpp
++++ b/src/burn/drv/pst90s/d_suprnova.cpp
+@@ -9,6 +9,11 @@
+ #include "burn_gun.h"
+ #include "dtimer.h"
+ 
++#if (defined(__aarch64__) || defined(_M_ARM64)) && defined(LSB_FIRST)
++#include <arm_neon.h>
++#define SKNS_NEON	1
++#endif
++
+ static UINT8 *AllMem;
+ static UINT8 *MemEnd;
+ static UINT8 *AllRam;
+@@ -71,6 +76,7 @@ static UINT8 DrvReset;
+ 
+ static INT32 nGfxLen0 = 0;
+ static INT32 nRedrawTiles = 0;
++static INT32 palette_valid = 0; // cleared at reset
+ static UINT32 speedhack_address = ~0;
+ static UINT32 speedhack_pc[2] = { 0, 0 };
+ static UINT8 region = 0; /* 0 Japan, 1 Europe, 2 Asia, 3 USA, 4 Korea */
+@@ -840,7 +846,7 @@ static inline void suprnova_speedhack(UINT32 a)
+ 	UINT32 pc = Sh2GetPC(0);
+ 
+ 	if (b == speedhack_address) {
+-		if (pc == speedhack_pc[0]) {
++		if (pc == speedhack_pc[0] || pc == speedhack_pc[1]) {
+ 			Sh2BurnUntilInt(0);
+ 		}
+ 	}
+@@ -981,6 +987,7 @@ static INT32 DrvDoReset()
+ 	use_spc_bright = 1;
+ 	use_v3_bright = 1;
+ 
++	palette_valid = 0;
+ 	nRedrawTiles = 1;
+ 	olddepths[0] = olddepths[1] = 0xff;
+ 
+@@ -1338,9 +1345,60 @@ static void suprnova_draw_roz(UINT16 *source, UINT8 *flags, UINT16 *ddest, UINT8
+ 	ey = nScreenHeight-1;
+ 
+ 	{
++		// unscaled lines are copied as a whole
++		const bool straight = (incxx == (1 << 16) && incxy == 0 && !columnscroll);
++		const bool straight_column = (incxx == (1 << 16) && incxy == 0 && columnscroll);
++
+ 		/* loop over rows */
+ 		while (sy <= ey)
+ 		{
++			if (straight && (wraparound || (starty < heightshifted && startx < widthshifted && startx + ((UINT32)ex << 16) < widthshifted)))
++			{
++				const INT32 line = ((starty >> 16) & ymask) * 1024;
++				const INT32 first = ((startx >> 16) - scrollram[(starty>>16)&0x3ff]) & xmask;
++				const INT32 count = (first + nScreenWidth > 1024) ? (1024 - first) : nScreenWidth;
++
++				dest = ddest + (sy * nScreenWidth);
++				destflags = dflags + (sy * nScreenWidth);
++
++				memcpy(dest, source + line + first, count * sizeof(UINT16));
++				memcpy(destflags, flags + line + first, count);
++				if (count < nScreenWidth) {
++					memcpy(dest + count, source + line, (nScreenWidth - count) * sizeof(UINT16));
++					memcpy(destflags + count, flags + line, nScreenWidth - count);
++				}
++
++				startx += incyx;
++				starty += incyy;
++				sy++;
++				continue;
++			}
++
++			if (straight_column && (wraparound || (starty < heightshifted && startx < widthshifted && startx + ((UINT32)ex << 16) < widthshifted)))
++			{
++				dest = ddest + (sy * nScreenWidth);
++				destflags = dflags + (sy * nScreenWidth);
++
++				// neighbouring columns with the same scroll value are copied together
++				for (x = 0; x < nScreenWidth; )
++				{
++					const INT32 col = ((startx >> 16) + x) & xmask;
++					const UINT32 scroll = scrollram[col];
++					const INT32 limit = (nScreenWidth - x < 1024 - col) ? (nScreenWidth - x) : (1024 - col);
++					INT32 count = 1;
++					while (count < limit && scrollram[col + count] == scroll) count++;
++
++					const INT32 offset = (((starty >> 16) - scroll) & ymask) * 1024 + col;
++					memcpy(dest + x, source + offset, count * sizeof(UINT16));
++					memcpy(destflags + x, flags + offset, count);
++					x += count;
++				}
++
++				startx += incyx;
++				starty += incyy;
++				sy++;
++				continue;
++			}
+ 
+ 			/* initialize X counters */
+ 			x = sx;
+@@ -1437,43 +1495,49 @@ static void supernova_draw(INT32 *offs, UINT16 *bitmap, UINT8 *flags, UINT16 *db
+ 	}
+ }
+ 
+-static void DrvRecalcPalette()
+-{
+-	INT32 use_bright, brightness_r, brightness_g, brightness_b;
+-	INT32 r,g,b;
+-	UINT32 *p = (UINT32*)DrvPalRAM;
+-	for (INT32 i = 0; i < 0x20000 / 4; i++) {
+-		r = (p[i] >> 10) & 0x1f;
+-		g = (p[i] >>  5) & 0x1f;
+-		b = (p[i] >>  0) & 0x1f;
+-
+-		if (i < 0x4000) { // 1st half is for Sprites
+-			use_bright = use_spc_bright;
+-			brightness_b = bright_spc_b;
+-			brightness_g = bright_spc_g;
+-			brightness_r = bright_spc_r;
+-		} else { // V3 bg's
+-			use_bright = use_v3_bright;
+-			brightness_b = bright_v3_b;
+-			brightness_g = bright_v3_g;
+-			brightness_r = bright_v3_r;
+-		}
++static void recalc_palette_range(const UINT32 *p, INT32 start, INT32 end, INT32 use_bright, INT32 brightness_r, INT32 brightness_g, INT32 brightness_b)
++{
++	UINT8 tab_r[0x20], tab_g[0x20], tab_b[0x20];
+ 
+-		if(use_bright) {
+-			if(brightness_b) b = ((b<<3) * (brightness_b+1))>>8;
+-			else b = 0;
+-			if(brightness_g) g = ((g<<3) * (brightness_g+1))>>8;
+-			else g = 0;
+-			if(brightness_r) r = ((r<<3) * (brightness_r+1))>>8;
+-			else r = 0;
++	for (INT32 i = 0; i < 0x20; i++) {
++		if (use_bright) {
++			tab_r[i] = brightness_r ? (((i << 3) * (brightness_r + 1)) >> 8) : 0;
++			tab_g[i] = brightness_g ? (((i << 3) * (brightness_g + 1)) >> 8) : 0;
++			tab_b[i] = brightness_b ? (((i << 3) * (brightness_b + 1)) >> 8) : 0;
+ 		} else {
+-			r <<= 3;
+-			g <<= 3;
+-			b <<= 3;
++			tab_r[i] = tab_g[i] = tab_b[i] = i << 3;
+ 		}
+-
+-		DrvPalette[i] = (r << 16) | (g << 8) | b;
++	}
++
++	for (INT32 i = start; i < end; i++) {
++		DrvPalette[i] = (tab_r[(p[i] >> 10) & 0x1f] << 16) | (tab_g[(p[i] >> 5) & 0x1f] << 8) | tab_b[p[i] & 0x1f];
++	}
++}
++
++static UINT32 palette_shadow[0x20000 / 4];
++static INT32 palette_bright[2][4];
++
++// colors are recalculated in blocks, only if something they depend on has changed
++static void DrvRecalcPalette()
++{
++	const UINT32 *p = (UINT32*)DrvPalRAM;
++	const INT32 bright[2][4] = {
++		{ use_spc_bright, bright_spc_r, bright_spc_g, bright_spc_b }, // 1st half is for Sprites
++		{ use_v3_bright,  bright_v3_r,  bright_v3_g,  bright_v3_b  }  // V3 bg's
++	};
++
++	for (INT32 half = 0; half < 2; half++) {
++		const bool all = !palette_valid || memcmp(bright[half], palette_bright[half], sizeof(bright[half])) != 0;
++
++		for (INT32 i = half * 0x4000; i < (half + 1) * 0x4000; i += 0x100) {
++			if (!all && memcmp(palette_shadow + i, p + i, 0x100 * sizeof(UINT32)) == 0) continue;
++			memcpy(palette_shadow + i, p + i, 0x100 * sizeof(UINT32));
++			recalc_palette_range(p, i, i + 0x100, bright[half][0], bright[half][1], bright[half][2], bright[half][3]);
++		}
+ 	}
++
++	memcpy(palette_bright, bright, sizeof(palette_bright));
++	palette_valid = 1;
+ }
+ 
+ 
+@@ -1515,8 +1579,73 @@ static void render_and_copy_layers()
+ 
+ 				dst = DrvTmpDraw + y * nScreenWidth; //BITMAP_ADDR32(bitmap, y, 0);
+ 
+-				for (x=0;x<320;x++)
++				x = 0;
++
++#ifdef SKNS_NEON
+ 				{
++					const uint16x8_t v_7fff = vdupq_n_u16(0x7fff);
++					const uint16x8_t v_ff = vdupq_n_u16(0xff);
++					const uint16x8_t v_pa = vdupq_n_u16(supernova_pri_a);
++					const uint16x8_t v_pb = vdupq_n_u16(supernova_pri_b);
++
++					for (; x + 8 <= 320; x += 8)
++					{
++						const uint16x8_t p1 = vandq_u16(vld1q_u16(src + x), v_7fff);
++						const uint16x8_t p2 = vandq_u16(vld1q_u16(src2 + x), v_7fff);
++						const uint16x8_t s3 = vld1q_u16(src3 + x);
++						const uint16x8_t op1 = vtstq_u16(p1, v_ff);
++						const uint16x8_t op2 = vtstq_u16(p2, v_ff);
++						const uint16x8_t op3 = vtstq_u16(s3, v_ff);
++						const uint16x8_t pr1 = vorrq_u16(vshll_n_u8(vand_u8(vld1_u8(srcflags + x), vdup_n_u8(7)), 1), v_pb);
++						const uint16x8_t pr2 = vorrq_u16(vshll_n_u8(vand_u8(vld1_u8(src2flags + x), vdup_n_u8(7)), 1), v_pa);
++
++						// layer A is used if it is opaque and not below an opaque layer B
++						const uint16x8_t a_top = vcleq_u16(pr1, pr2);
++						const uint16x8_t use_a = vbslq_u16(op1, vandq_u16(a_top, op2), vorrq_u16(op2, a_top));
++						uint16x8_t idx = vbslq_u16(use_a, p2, vandq_u16(p1, op1));
++						const uint16x8_t bg = vbslq_u16(use_a, vandq_u16(pr2, op2), vandq_u16(pr1, op1));
++
++						// sprites
++						const uint16x8_t pr3 = vaddq_u16(vshlq_n_u16(vshrq_n_u16(s3, 14), 2), vdupq_n_u16(3));
++						const uint16x8_t spr = vandq_u16(op3, vcgtq_u16(pr3, bg));
++
++						UINT16 i[8];
++						if (vmaxvq_u16(spr) == 0) {
++							vst1q_u16(i, idx);
++							dst[x + 0] = clut[i[0]]; dst[x + 1] = clut[i[1]]; dst[x + 2] = clut[i[2]]; dst[x + 3] = clut[i[3]];
++							dst[x + 4] = clut[i[4]]; dst[x + 5] = clut[i[5]]; dst[x + 6] = clut[i[6]]; dst[x + 7] = clut[i[7]];
++							continue;
++						}
++
++						const uint16x8_t sidx = vandq_u16(s3, vdupq_n_u16(0x3fff));
++						UINT16 m[8], si[8];
++						vst1q_u16(i, idx);
++						vst1q_u16(si, sidx);
++						vst1q_u16(m, spr);
++
++						for (INT32 n = 0; n < 8; n++) {
++							if (!m[n]) {
++								dst[x + n] = clut[i[n]];
++							} else if (*((UINT32*)(DrvPalRAM + (si[n] * 4))) & 0x8000) { // iq_132
++								const UINT32 s = clut[i[n]];
++								const UINT32 d = clut[si[n]];
++								UINT32 r = ((s >>  0) & 0xff) + ((((d >>  0) & 0xff) * bright_spc_r_trans) >> 8);
++								UINT32 g = ((s >>  8) & 0xff) + ((((d >>  8) & 0xff) * bright_spc_g_trans) >> 8);
++								UINT32 b = ((s >> 16) & 0xff) + ((((d >> 16) & 0xff) * bright_spc_b_trans) >> 8);
++								if (r > 255) r = 255;
++								if (g > 255) g = 255;
++								if (b > 255) b = 255;
++								dst[x + n] = (r << 16) | (g << 8) | (b << 0);
++							} else {
++								dst[x + n] = clut[si[n]];
++							}
++						}
++					}
++				}
++#endif
++
++				for (;x<320;x++)
++				{
+ 					UINT16 pendata  = src[x]&0x7fff;
+ 					UINT16 pendata2 = src2[x]&0x7fff;
+ 					UINT16 bgpendata;
+@@ -2213,8 +2342,8 @@ static INT32 PuzzloopkInit()
+ 	sprite_kludge_x = -9;
+ 	sprite_kludge_y = -1;
+ 
+-//	speedhack_address = 0x6081d38;
+-//	speedhack_pc[0] = 0x401dab0 + 2;
++	speedhack_address = 0x6085cec;
++	speedhack_pc[0] = 0x401dab0 + 2;
+ 
+ 	return DrvInit(4 /*korea*/);
+ }
+@@ -3068,6 +3197,9 @@ static INT32 Galpans3Init()
+ 	sprite_kludge_x = -1;
+ 	sprite_kludge_y = -1;
+ 
++	speedhack_address = 0x60f6f80;
++	speedhack_pc[0] = 0x4107d54 + 2;
++
+ 	return DrvInit(0 /*Japan*/);
+ }
+ 
+@@ -3105,8 +3237,8 @@ static INT32 JjparadsInit()
+ 	sprite_kludge_x = 5;
+ 	sprite_kludge_y = 1;
+ 
+-//	speedhack_address = 0x6000994;
+-//	speedhack_pc[0] = 0x4015e84 + 2;
++	speedhack_address = 0x6000994;
++	speedhack_pc[0] = 0x4015e84 + 2;
+ 
+ 	return DrvInit(0 /*Japan*/);
+ }
+@@ -3146,8 +3278,8 @@ static INT32 Jjparad2Init()
+ 	sprite_kludge_x = 5;
+ 	sprite_kludge_y = 1;
+ 
+-//	speedhack_address = 0x6000994;
+-//	speedhack_pc[0] = 0x401620a + 2;
++	speedhack_address = 0x6000984;
++	speedhack_pc[0] = 0x401620a + 2;
+ 
+ 	return DrvInit(0 /*Japan*/);
+ }
+@@ -3231,6 +3363,7 @@ static INT32 RyouranInit()
+ 
+ 	speedhack_address = 0x6000a14;
+ 	speedhack_pc[0] = 0x40182ce + 2;
++	speedhack_pc[1] = 0x40182d8; // older revision
+ 
+ 	return DrvInit(0 /*Japan*/);
+ }
+@@ -3299,6 +3432,9 @@ static INT32 VblokbrkInit()
+ 	suprnova_alt_enable_background = 1;
+ 	Vblokbrk = 1;
+ 
++	speedhack_address = 0x6000028;
++	speedhack_pc[0] = 0x6f8 + 2; // bios idle loop
++
+ 	return DrvInit(1 /*Europe*/);
+ }
+ 
+@@ -3337,6 +3473,9 @@ static INT32 VblokbrkaInit()
+ 	suprnova_alt_enable_background = 1;
+ 	Vblokbrk = 1;
+ 
++	speedhack_address = 0x6000028;
++	speedhack_pc[0] = 0x6f8 + 2; // bios idle loop
++
+ 	return DrvInit(2 /*Asia*/);
+ }
+ 
+@@ -3375,6 +3514,9 @@ static INT32 SarukaniInit()
+ 	suprnova_alt_enable_background = 1;
+ 	Vblokbrk = 1;
+ 
++	speedhack_address = 0x6000028;
++	speedhack_pc[0] = 0x6f8 + 2; // bios idle loop
++
+ 	return DrvInit(0 /*Japan*/);
+ }
+ 

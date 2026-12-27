@@ -1,0 +1,66 @@
+diff --git a/src/burn/devices/c169.cpp b/src/burn/devices/c169.cpp
+index 7d73818..dcd1ddb 100644
+--- a/src/burn/devices/c169.cpp
++++ b/src/burn/devices/c169.cpp
+@@ -96,7 +96,7 @@ static void c169_roz_draw_helper()
+ 		{
+ 			UINT32 xpos = (((cx >> 16) & size_mask) + left) & 0xfff;
+ 			UINT32 ypos = (((cy >> 16) & size_mask) + top) & 0xfff;
+-			INT32 pxl = BURN_ENDIAN_SWAP_INT16(srcbitmap[(ypos * 0x1000) + xpos]);
++			INT32 pxl = BURN_ENDIAN_SWAP_INT16(srcbitmap[((ypos & 0xff0) << 12) | ((xpos & 0xff0) << 4) | ((ypos & 0xf) << 4) | (xpos & 0xf)]); // 16x16 blocks
+ 			if ((pxl & 0x8000) == 0) {
+ 				*dest = pxl + color;
+ 				*prio = global_priority;
+diff --git a/src/burn/drv/pst90s/d_namconb1.cpp b/src/burn/drv/pst90s/d_namconb1.cpp
+index 7bd20fe..569144a 100644
+--- a/src/burn/drv/pst90s/d_namconb1.cpp
++++ b/src/burn/drv/pst90s/d_namconb1.cpp
+@@ -1792,7 +1792,7 @@ static void predraw_c169_roz_bitmap()
+ 		UINT8 *gfx = DrvGfxROM[4] + (code * 0x100);
+ 		UINT8 *msk = DrvGfxROM[5] + (code_mask * 0x020);
+ 
+-		UINT16 *dst = roz_bitmap + (sy * (256 * 16)) + sx;
++		UINT16 *dst = roz_bitmap + (sy * (256 * 16)) + (sx * 16); // kept as 16x16 blocks: rotated reads stay close together
+ 
+ 		for (INT32 y = 0; y < 16; y++, gfx+=16,msk+=2)
+ 		{
+@@ -1806,7 +1806,7 @@ static void predraw_c169_roz_bitmap()
+ 				}
+ 			}
+ 
+-			dst += (256 * 16);
++			dst += 16;
+ 		}
+ 	}
+ }
+diff --git a/src/burn/drv/pst90s/d_namcos2.cpp b/src/burn/drv/pst90s/d_namcos2.cpp
+index fdc5a7e..21cdf9d 100644
+--- a/src/burn/drv/pst90s/d_namcos2.cpp
++++ b/src/burn/drv/pst90s/d_namcos2.cpp
+@@ -2524,6 +2524,8 @@ static void draw_layer_with_masking_by_line(INT32 layer, INT32 color, INT32 line
+ 		gfx += (sy & 7) * 8;
+ 		msk += (sy & 7);
+ 
++		if (*msk == 0) continue; // nothing to draw
++
+ 		INT32 zx = x - (sx & 7);
+ 
+ 		for (INT32 xx = 0; xx < 8; xx++, zx++)
+@@ -2949,7 +2951,7 @@ static void predraw_c169_roz_bitmap()
+ 		UINT8 *gfx = DrvGfxROM3 + (code * 0x100);
+ 		UINT8 *msk = DrvGfxROM5 + (code * 0x020);
+ 
+-		UINT16 *dst = roz_bitmap + (sy * (256 * 16)) + sx;
++		UINT16 *dst = roz_bitmap + (sy * (256 * 16)) + (sx * 16); // kept as 16x16 blocks: rotated reads stay close together
+ 
+ 		for (INT32 y = 0; y < 16; y++, gfx+=16,msk+=2)
+ 		{
+@@ -2963,7 +2965,7 @@ static void predraw_c169_roz_bitmap()
+ 				}
+ 			}
+ 
+-			dst += (256 * 16);
++			dst += 16;
+ 		}
+ 	}
+ 

@@ -1,0 +1,424 @@
+diff --git a/src/burn/drv/sega/d_segas32.cpp b/src/burn/drv/sega/d_segas32.cpp
+index 8be6d1b..ddc12b7 100644
+--- a/src/burn/drv/sega/d_segas32.cpp
++++ b/src/burn/drv/sega/d_segas32.cpp
+@@ -27,6 +27,11 @@ slipstrm	- gets hung booting if irq changes during RMW operation (in handler)
+ #include "burn_gun.h"
+ #include "burn_shift.h"
+ 
++#if (defined(__aarch64__) || defined(_M_ARM64)) && defined(LSB_FIRST)
++#include <arm_neon.h>
++#define S32_NEON	1
++#endif
++
+ static UINT8 *AllMem;
+ static UINT8 *AllRam;
+ static UINT8 *RamEnd;
+@@ -3047,6 +3052,22 @@ static void get_tilemaps(INT32 bgnum, INT32 *tilemaps)
+ }
+ 
+ 
++#ifdef S32_NEON
++// 8 tilemap pixels to the layer format, returns how many are transparent
++// flag: 0x2000 if tiles with name bit 13 have an opaque pen 0 in this layer
++static inline INT32 tile_pixels(UINT16 *dst, const UINT16 *src, uint16x8_t flag)
++{
++	const uint16x8_t pix = vld1q_u16(src);
++	const uint16x8_t pen = vtstq_u16(pix, vdupq_n_u16(0x000f));
++	const uint16x8_t opq = vbicq_u16(vtstq_u16(pix, flag), pen);
++	const uint16x8_t vis = vorrq_u16(pen, opq);
++	uint16x8_t out = vandq_u16(vandq_u16(pix, vdupq_n_u16(0x1fff)), vis);
++	out = vorrq_u16(out, vandq_u16(opq, vdupq_n_u16(OPAQUE_PEN0_FLAG)));
++	vst1q_u16(dst, out);
++	return 8 - vaddvq_u16(vshrq_n_u16(vis, 15));
++}
++#endif
++
+ static void update_tilemap_zoom(clip_struct cliprect, UINT16 *ram, INT32 destbmp, INT32 bgnum)
+ {
+ 	INT32 tilemaps[4];
+@@ -3136,7 +3157,27 @@ static void update_tilemap_zoom(clip_struct cliprect, UINT16 *ram, INT32 destbmp
+ 			{
+ 				if (clipdraw)
+ 				{
+-					for (INT32 x = extents[0]; x < extents[1]; x++)
++					INT32 x = extents[0];
++#ifdef S32_NEON
++					{
++						const uint16x8_t flag = vdupq_n_u16(opaque ? 0x2000 : 0);
++						for (; x + 8 <= extents[1]; x += 8)
++						{
++							if (srcxstep == (1 << 20) && ((srcx >> 20) & 0x1ff) <= 0x1f8)
++							{
++								transparent += tile_pixels(dst + x, src[(srcx >> 29) & 1] + ((srcx >> 20) & 0x1ff), flag);
++								srcx += 8 << 20;
++							}
++							else
++							{
++								UINT16 tmp[8];
++								for (INT32 i = 0; i < 8; i++, srcx += srcxstep) tmp[i] = src[(srcx >> 29) & 1][(srcx >> 20) & 0x1ff];
++								transparent += tile_pixels(dst + x, tmp, flag);
++							}
++						}
++					}
++#endif
++					for (; x < extents[1]; x++)
+ 					{
+ 						UINT16 pix = src[(srcx >> 29) & 1][(srcx >> 20) & 0x1ff];
+ 						srcx += srcxstep;
+@@ -3266,7 +3307,27 @@ static void update_tilemap_rowscroll(clip_struct cliprect, UINT16 *m_videoram, I
+ 				/* if we're drawing on this extent, draw it */
+ 				if (clipdraw)
+ 				{
+-					for (INT32 x = extents[0]; x < extents[1]; x++, srcx += srcxstep)
++					INT32 x = extents[0];
++#ifdef S32_NEON
++					if (srcxstep == 1)
++					{
++						const uint16x8_t flag = vdupq_n_u16(opaque ? 0x2000 : 0);
++						for (; x + 8 <= extents[1]; x += 8, srcx += 8)
++						{
++							if ((srcx & 0x1ff) > 0x1f8) // crosses the edge of a page
++							{
++								UINT16 tmp[8];
++								for (INT32 i = 0; i < 8; i++) tmp[i] = src[((srcx + i) >> 9) & 1][(srcx + i) & 0x1ff];
++								transparent += tile_pixels(dst + x, tmp, flag);
++							}
++							else
++							{
++								transparent += tile_pixels(dst + x, src[(srcx >> 9) & 1] + (srcx & 0x1ff), flag);
++							}
++						}
++					}
++#endif
++					for (; x < extents[1]; x++, srcx += srcxstep)
+ 					{
+ 						UINT16 pix = src[(srcx >> 9) & 1][srcx & 0x1ff];
+ 						const INT32 opaquetile = BIT(pix, 13);
+@@ -3739,6 +3800,7 @@ static INT32 draw_one_sprite(UINT16 const *data, INT32 xoffs, INT32 yoffs, const
+ 	const UINT32 *spritedata;
+ 	UINT32 addrmask;
+ 	UINT16 indtable[16];
++	UINT32 pens[16], pens_edge[16];
+ 
+ 	/* if hidden, or top greater than/equal to bottom, or invalid bank, punt */
+ 	if (srcw == 0 || srch == 0 || dstw == 0 || dsth == 0)
+@@ -3834,6 +3896,18 @@ static INT32 draw_one_sprite(UINT16 const *data, INT32 xoffs, INT32 yoffs, const
+ 			goto bail;
+ 	}
+ 
++	/* what each pen draws, bit 16 set: nothing */
++	/* pens_edge: first and last pixel of a word, where pen 15 may be the end code instead of a color */
++	if (!bpp8)
++	{
++		for (INT32 i = 0; i < 16; i++) {
++			UINT32 c = indirect ? indtable[i] : (color | i);
++			if (indirect ? ((c & transmask) == (UINT32)transmask) : (i == 0)) c |= 0x10000;
++			pens[i] = c | ((i == 0) ? 0x10000 : 0);
++			pens_edge[i] = c | ((i == transp) ? 0x10000 : 0);
++		}
++	}
++
+ 	/* loop from top to bottom */
+ 	for (INT32 y = ypos; y != ytarget; y += ydelta)
+ 	{
+@@ -3841,11 +3915,64 @@ static INT32 draw_one_sprite(UINT16 const *data, INT32 xoffs, INT32 yoffs, const
+ 		if (y >= clipin.nMiny && y <= clipin.nMaxy)
+ 		{
+ 			INT32 do_clipout = (y >= clipout.nMiny && y < clipout.nMaxy);
++			const bool plain = !bpp8 && !shadow && !do_clipout;
+ 			UINT16 *const dest = bitmap + y * 512;
+ 			INT32 xacc = 0;
+ 
++			/* 4bpp, no shadow and no exclusive clipping: the usual case */
++			if (plain)
++			{
++				UINT32 curaddr = addr - 1;
++				const INT32 minx = clipin.nMinx, maxx = clipin.nMaxx;
++
++				for (INT32 x = xpos; x != xtarget; )
++				{
++					UINT32 pixels = BURN_ENDIAN_SWAP_INT32(spritedata[++curaddr & addrmask]);
++
++					if (hzoom == 0x10000)
++					{
++						// not zoomed, a word is 8 screen pixels
++						const INT32 left = (xdelta > 0) ? (xtarget - x) : (x - xtarget);
++						if (left >= 8)
++						{
++							const INT32 x2 = x + xdelta * 7;
++							if (pixels == 0 && (pens[0] & pens_edge[0] & 0x10000)) {
++								x += xdelta * 8;
++								continue;
++							}
++							if (x >= minx && x <= maxx && x2 >= minx && x2 <= maxx)
++							{
++								const UINT32 end = pixels & 0xf;
++								for (INT32 n = 0; n < 8; n++, x += xdelta, pixels <<= 4) {
++									const UINT32 c = ((n == 0 || n == 7) ? pens_edge : pens)[pixels >> 28];
++									if (!(c & 0x10000)) dest[x] = c;
++								}
++								if (transp != 0 && end == 0x0f)
++									break;
++								continue;
++							}
++						}
++					}
++
++					const UINT32 end = pixels & 0xf;
++					for (INT32 n = 0; n < 8; n++, pixels <<= 4) {
++						const UINT32 c = ((n == 0 || n == 7) ? pens_edge : pens)[pixels >> 28];
++						while (xacc < 0x10000 && x != xtarget) {
++							if (!(c & 0x10000) && x >= minx && x <= maxx) dest[x] = c;
++							x += xdelta;
++							xacc += hzoom;
++						}
++						xacc -= 0x10000;
++					}
++
++					/* check for end code */
++					if (transp != 0 && end == 0x0f)
++						break;
++				}
++			}
++
+ 			/* 4bpp case */
+-			if (!bpp8)
++			else if (!bpp8)
+ 			{
+ 				/* start at the word before because we preincrement below */
+ 				UINT32 curaddr = addr - 1;
+@@ -4231,6 +4358,160 @@ static void mix_all_layers(INT32 which, INT32 xoffs, const clip_struct cliprect,
+ 		/* loop over columns */
+ 		for (INT32 x = cliprect.nMinx, sprx = sprx_start; x <= cliprect.nMaxx; x++, sprx += sprdx)
+ 		{
++#ifdef S32_NEON
++			/* 8 pixels at once */
++			if (x + 7 <= cliprect.nMaxx && (x & 7) == 0)
++			{
++				uint16x8_t spr;
++				if (sprdx > 0) {
++					spr = vld1q_u16(layerbase[MIXER_LAYER_SPRITES] + sprx);
++				} else {
++					spr = vrev64q_u16(vld1q_u16(layerbase[MIXER_LAYER_SPRITES] + sprx - 7));
++					spr = vextq_u16(spr, spr, 4);
++				}
++
++				const uint16x8_t v7fff = vdupq_n_u16(0x7fff);
++				uint16x8_t sprvis = vmvnq_u16(vceqq_u16(vandq_u16(spr, v7fff), v7fff));
++				uint16x8_t sprshd = vtstq_u16(vmvnq_u16(spr), vdupq_n_u16(sprshadowmask)); // darkens what is below it
++				const UINT16 any_sprite = vmaxvq_u16(vorrq_u16(sprvis, sprshd));
++
++				uint16x8_t grp = vdupq_n_u16(0);
++				INT32 group = sprgroup_mask, group_last = sprgroup_mask;
++
++				if (any_sprite) {
++					const uint16x8_t shd = vandq_u16(sprvis, vceqq_u16(vandq_u16(spr, vdupq_n_u16(sprpixmask & 0x7ffe)), vdupq_n_u16(sprshadow)));
++					sprvis = vbicq_u16(sprvis, shd);
++					sprshd = vorrq_u16(sprshd, shd);
++					grp = vandq_u16(vshlq_u16(spr, vdupq_n_s16(-(INT32)sprgroup_shift)), vdupq_n_u16(sprgroup_mask));
++					group = vminvq_u16(grp);
++					group_last = vmaxvq_u16(grp);
++				}
++
++				uint16x8_t index = vdupq_n_u16(0);
++				uint16x8_t shadows = vdupq_n_u16(0);
++				int16x8_t dr = vdupq_n_s16(0), dg = vdupq_n_s16(0), db = vdupq_n_s16(0);
++
++				// pixels of a blending layer: what is below them, and with what they blend
++				uint16x8_t index2 = vdupq_n_u16(0);
++				uint16x8_t blends = vdupq_n_u16(0);
++				uint16x8_t blendlay = vdupq_n_u16(0), blendspr = vdupq_n_u16(0);
++				int16x8_t dr2 = vdupq_n_s16(0), dg2 = vdupq_n_s16(0), db2 = vdupq_n_s16(0);
++
++				// the order of the layers depends on the group of the sprite pixel
++				for (; group <= group_last; group++)
++				{
++					uint16x8_t left = any_sprite ? vceqq_u16(grp, vdupq_n_u16(group)) : vdupq_n_u16(0xffff); // pixels that still have to be found
++					uint16x8_t below = vdupq_n_u16(0); // blending pixels that need the pixel below them
++					bool any_below = false;
++					if (vmaxvq_u16(left) == 0) continue;
++
++					for (mixer_layer_info const *layer = &layerorder[group][0]; ; layer++)
++					{
++						uint16x8_t pix, vis;
++
++						if (layer->index == MIXER_LAYER_SPRITES) {
++							if (!any_sprite) continue;
++							pix = vandq_u16(spr, vdupq_n_u16(sprpixmask));
++							vis = sprvis;
++							shadows = vorrq_u16(shadows, vandq_u16(sprshd, vorrq_u16(left, below)));
++						} else {
++							pix = vld1q_u16(layerbase[layer->index] + x);
++							vis = (layer->index == MIXER_LAYER_BACKGROUND) ? vdupq_n_u16(0xffff) : vtstq_u16(pix, vdupq_n_u16(0x1fff | OPAQUE_PEN0_FLAG));
++							pix = vandq_u16(pix, vdupq_n_u16(0x1fff));
++						}
++
++						if (any_below) {
++							const uint16x8_t m = vandq_u16(vis, below);
++
++							if (vmaxvq_u16(m)) {
++								uint16x8_t ok = vandq_u16(m, vtstq_u16(blendlay, vdupq_n_u16(1 << layer->index)));
++								if (layer->index == MIXER_LAYER_SPRITES)
++									ok = vandq_u16(ok, vtstq_u16(blendspr, vdupq_n_u16(1 << group)));
++
++								uint16x8_t i = vandq_u16(vshlq_u16(pix, vdupq_n_s16(-(INT32)layer->mixshift)), vdupq_n_u16(0xfff0));
++								i = vaddq_u16(vaddq_u16(i, vandq_u16(pix, vdupq_n_u16(0x000f))), vdupq_n_u16(layer->palbase));
++								index2 = vbslq_u16(ok, i, index2);
++								blends = vorrq_u16(blends, ok);
++
++								INT32 const *delta = &rgboffs[layer->coloroffs][0];
++								dr2 = vbslq_s16(ok, vdupq_n_s16(delta[0]), dr2);
++								dg2 = vbslq_s16(ok, vdupq_n_s16(delta[1]), dg2);
++								db2 = vbslq_s16(ok, vdupq_n_s16(delta[2]), db2);
++
++								below = vbicq_u16(below, m);
++								any_below = vmaxvq_u16(below) != 0;
++							}
++						}
++
++						const uint16x8_t m = vandq_u16(vis, left);
++
++						if (vmaxvq_u16(m)) {
++							if (layer->blendmask != 0) {
++								blendlay = vbslq_u16(m, vdupq_n_u16(layer->blendmask), blendlay);
++								blendspr = vbslq_u16(m, vdupq_n_u16(layer->sprblendmask), blendspr);
++								below = vorrq_u16(below, m);
++								any_below = true;
++							}
++
++							uint16x8_t i = vandq_u16(vshlq_u16(pix, vdupq_n_s16(-(INT32)layer->mixshift)), vdupq_n_u16(0xfff0));
++							i = vaddq_u16(vaddq_u16(i, vandq_u16(pix, vdupq_n_u16(0x000f))), vdupq_n_u16(layer->palbase));
++							index = vbslq_u16(m, i, index);
++
++							if (layer->coloroffs != 2) {
++								INT32 const *delta = &rgboffs[layer->coloroffs][0];
++								dr = vbslq_s16(m, vdupq_n_s16(delta[0]), dr);
++								dg = vbslq_s16(m, vdupq_n_s16(delta[1]), dg);
++								db = vbslq_s16(m, vdupq_n_s16(delta[2]), db);
++							}
++
++							left = vbicq_u16(left, m);
++						}
++
++						if (!any_below && vmaxvq_u16(left) == 0) break;
++
++						if (layer->index == MIXER_LAYER_BACKGROUND) break;
++					}
++				}
++
++				UINT16 i[8];
++				vst1q_u16(i, vandq_u16(index, vdupq_n_u16(0x3fff)));
++				for (INT32 n = 0; n < 8; n++) i[n] = m_paletteram[i[n]];
++				uint16x8_t col = vld1q_u16(i);
++
++				const uint16x8_t v1f = vdupq_n_u16(0x1f);
++				const int16x8_t v31 = vdupq_n_s16(31), v0 = vdupq_n_s16(0);
++				int16x8_t r = vaddq_s16(vreinterpretq_s16_u16(vandq_u16(col, v1f)), dr);
++				int16x8_t g = vaddq_s16(vreinterpretq_s16_u16(vandq_u16(vshrq_n_u16(col, 5), v1f)), dg);
++				int16x8_t b = vaddq_s16(vreinterpretq_s16_u16(vandq_u16(vshrq_n_u16(col, 10), v1f)), db);
++
++				if (vmaxvq_u16(blends)) {
++					vst1q_u16(i, vandq_u16(index2, vdupq_n_u16(0x3fff)));
++					for (INT32 n = 0; n < 8; n++) i[n] = m_paletteram[i[n]];
++					col = vld1q_u16(i);
++
++					const int16x8_t r2 = vaddq_s16(vreinterpretq_s16_u16(vandq_u16(col, v1f)), dr2);
++					const int16x8_t g2 = vaddq_s16(vreinterpretq_s16_u16(vandq_u16(vshrq_n_u16(col, 5), v1f)), dg2);
++					const int16x8_t b2 = vaddq_s16(vreinterpretq_s16_u16(vandq_u16(vshrq_n_u16(col, 10), v1f)), db2);
++					const INT16 f1 = 7 - blendfactor, f2 = blendfactor + 1;
++
++					r = vbslq_s16(blends, vshrq_n_s16(vmlaq_n_s16(vmulq_n_s16(r, f1), r2, f2), 3), r);
++					g = vbslq_s16(blends, vshrq_n_s16(vmlaq_n_s16(vmulq_n_s16(g, f1), g2, f2), 3), g);
++					b = vbslq_s16(blends, vshrq_n_s16(vmlaq_n_s16(vmulq_n_s16(b, f1), b2, f2), 3), b);
++				}
++
++				const int16x8_t half = vreinterpretq_s16_u16(shadows); // -1: shift right by one
++				r = vmaxq_s16(vminq_s16(vshlq_s16(r, half), v31), v0);
++				g = vmaxq_s16(vminq_s16(vshlq_s16(g, half), v31), v0);
++				b = vmaxq_s16(vminq_s16(vshlq_s16(b, half), v31), v0);
++
++				vst1q_u16(dest + x, vreinterpretq_u16_s16(vorrq_s16(vorrq_s16(vshlq_n_s16(r, 10), vshlq_n_s16(g, 5)), b)));
++
++				x += 7;
++				sprx += sprdx * 7;
++				continue;
++			}
++#endif
++
+ 			mixer_layer_info const *first;
+ 			INT32 laynum, firstpix;
+ 			INT32 shadow = 0;
+diff --git a/src/burn/drv/sega/d_sys24.cpp b/src/burn/drv/sega/d_sys24.cpp
+index d5b39ec..21113c4 100644
+--- a/src/burn/drv/sega/d_sys24.cpp
++++ b/src/burn/drv/sega/d_sys24.cpp
+@@ -2371,6 +2371,27 @@ static void draw_sprites(const INT32 *spri)
+ 							xmod2 = xmod1;
+ 							xpos2 = xpos1;
+ 
++							if (zoomx == 0x40 && xpos1 >= min_x && xpos1 + 7 <= max_x) {
++								// not zoomed and completely visible: one screen pixel for each source pixel
++								UINT32 row = (BURN_ENDIAN_SWAP_INT16(sprite_ram[(newoffset + 0) & 0x1ffff]) << 16) | BURN_ENDIAN_SWAP_INT16(sprite_ram[(newoffset + 1) & 0x1ffff]);
++
++								if (row != 0 || colors[0] != 0) {
++									UINT8 *pri = pPrioDraw + (ypos1 * nScreenWidth) + xpos1;
++									UINT16 *dst = pTransDraw + (ypos1 * nScreenWidth) + xpos1;
++
++									for (INT32 zx = 0; zx < 8; zx++) {
++										const INT32 pen = (row >> ((flipx ? zx : (7 - zx)) * 4)) & 0xf;
++										const UINT16 col = colors[pen];
++										if (col && !(pri[zx] & pm[pen])) {
++											dst[zx] = (col == 1) ? (dst[zx] | 0x2000) : col;
++											pri[zx] = 0xff;
++										}
++									}
++								}
++
++								xpos2 += 8;
++							}
++							else
+ 							for(INT32 zx = 0; zx < 8; zx++) {
+ 								xmod2 += zoomx;
+ 								while (xmod2 >= 0x40) {
+diff --git a/src/burn/drv/sega/sega_315_5292.cpp b/src/burn/drv/sega/sega_315_5292.cpp
+index 3b5949b..9c1f10b 100644
+--- a/src/burn/drv/sega/sega_315_5292.cpp
++++ b/src/burn/drv/sega/sega_315_5292.cpp
+@@ -4,6 +4,11 @@
+ #include "burnint.h"
+ #include "sega_315_5292.h"
+ 
++#if (defined(__aarch64__) || defined(_M_ARM64)) && defined(LSB_FIRST)
++#include <arm_neon.h>
++#define S24_NEON	1
++#endif
++
+ static UINT8 *DrvTileRAM;
+ static UINT8 *DrvCharRAM;
+ static UINT8 *DrvCharExp;
+@@ -111,6 +116,24 @@ static inline void draw_tile_span(const tile_target &t, UINT16 *src_line, INT32
+ 			}
+ 		}
+ 
++#ifdef S24_NEON
++		if (xe - x == 8 && ((srcx + x) & 0x1ff) <= 0x1f8) {
++			const uint16x8_t pix = vld1q_u16(src_line + ((srcx + x) & 0x1ff));
++			const uint16x8_t col = vandq_u16(pix, vdupq_n_u16(0xfff));
++			if (opaque == 1) {
++				vst1q_u16(dst + x, col);
++				if (pri) vst1_u8(pri + x, vorr_u8(vld1_u8(pri + x), vdup_n_u8(t.primask)));
++			} else {
++				uint16x8_t m = vceqq_u16(vandq_u16(pix, vdupq_n_u16(0x1000)), vdupq_n_u16(cat));
++				if (opaque == 0) m = vandq_u16(m, vtstq_u16(pix, vdupq_n_u16(0xf)));
++				vst1q_u16(dst + x, vbslq_u16(m, col, vld1q_u16(dst + x)));
++				if (pri) vst1_u8(pri + x, vorr_u8(vld1_u8(pri + x), vand_u8(vmovn_u16(m), vdup_n_u8(t.primask))));
++			}
++			x = xe;
++			continue;
++		}
++#endif
++
+ 		if (pri) {
+ 			for (; x < xe; x++) {
+ 				UINT16 pix = src_line[(srcx + x) & 0x1ff];

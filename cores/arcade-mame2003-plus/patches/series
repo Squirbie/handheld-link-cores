@@ -11,3 +11,5 @@
 0011-version-label-bf9.patch
 0012-sega-model1-state-bf11.patch
 0013-segas32-mixer-v60-fetch-bf12.patch
+0014-short-coin-pulse-bf13.patch
+0015-states-restore-correctly-bf14.patch

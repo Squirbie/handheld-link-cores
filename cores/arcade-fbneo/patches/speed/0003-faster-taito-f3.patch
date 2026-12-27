@@ -1,0 +1,602 @@
+diff --git a/src/burn/drv/taito/taitof3_video.cpp b/src/burn/drv/taito/taitof3_video.cpp
+index b1f2a69..8abcc56 100644
+--- a/src/burn/drv/taito/taitof3_video.cpp
++++ b/src/burn/drv/taito/taitof3_video.cpp
+@@ -5,6 +5,11 @@
+ #include "taitof3_video.h"
+ #include "taito.h"
+ 
++#if (defined(__aarch64__) || defined(_M_ARM64)) && defined(LSB_FIRST)
++#include <arm_neon.h>
++#define F3_NEON	1
++#endif
++
+ UINT32 sprite_lag;
+ UINT32 extended_layers;
+ 
+@@ -76,19 +81,16 @@ struct clip_plane_inf
+ 	INT16 r;
+ };
+ 
+-struct mix_pix
++// one scanline of the mixer, kept as separate arrays so several pixels can be handled at once
++struct mix_line_buf
+ {
+-	UINT16 src_pal;
+-	UINT16 dst_pal;
+-	UINT8 src_blend;
+-	UINT8 dst_blend;
+-};
+-
+-struct pri_mode
+-{
+-	UINT8 src_prio;
+-	UINT8 dst_prio;
+-	UINT8 src_blendmode;
++	UINT16 src_pal[H_TOTAL];
++	UINT16 dst_pal[H_TOTAL];
++	UINT8 src_blend[H_TOTAL];
++	UINT8 dst_blend[H_TOTAL];
++	UINT8 src_prio[H_TOTAL];
++	UINT8 dst_prio[H_TOTAL];
++	UINT8 src_blendmode[H_TOTAL];
+ };
+ 
+ enum { LAYER_PIVOT = 0, LAYER_SPRITE, LAYER_PF };
+@@ -232,12 +234,33 @@ static void draw_pf_layer(INT32 layer)
+ 	}
+ }
+ 
++static UINT16 vram_shadow[64 * 64];
++static UINT8 charsb_shadow[256 * 8 * 8];
++static INT32 vram_shadow_valid = 0;
++
+ static void draw_vram_layer()
+ {
+ 	UINT16 *ram = (UINT16*)TaitoVideoRam;
+ 
++	// redraw only the tiles whose map entry or graphics changed
++	UINT8 char_dirty[256];
++	INT32 any_char_dirty = 0;
++	for (INT32 i = 0; i < 256; i++) {
++		char_dirty[i] = !vram_shadow_valid || memcmp(charsb_shadow + i * 64, TaitoCharsB + i * 64, 64) != 0;
++		if (char_dirty[i]) {
++			memcpy(charsb_shadow + i * 64, TaitoCharsB + i * 64, 64);
++			any_char_dirty = 1;
++		}
++	}
++	if (vram_shadow_valid && !any_char_dirty && memcmp(vram_shadow, ram, sizeof(vram_shadow)) == 0)
++		return;
++
+ 	for (INT32 offs = 0; offs < 64 * 64; offs++)
+ 	{
++		if (vram_shadow_valid && vram_shadow[offs] == ram[offs] && !char_dirty[BURN_ENDIAN_SWAP_INT16(ram[offs]) & 0xff])
++			continue;
++		vram_shadow[offs] = ram[offs];
++
+ 		INT32 sx = (offs & 0x3f) * 8;
+ 		INT32 sy = (offs / 0x40) * 8;
+ 
+@@ -272,6 +295,8 @@ static void draw_vram_layer()
+ 			}
+ 		}
+ 	}
++
++	vram_shadow_valid = 1;
+ }
+ 
+ static void draw_pixel_layer()
+@@ -363,6 +388,32 @@ static void f3_drawgfx(const f3_tempsprite *sprite)
+ 		const UINT8 *src = code_base + ((y ^ flipy) * 16);
+ 
+ 		fixed8 dx8 = sprite->x + 128;
++#ifdef F3_NEON
++		if (sprite->scale_x == 0x100 && (dx8 >> 8) >= clip_min_x && (dx8 >> 8) + 15 <= clip_max_x)
++		{
++			// unscaled and completely visible
++			const INT32 dx = dx8 >> 8;
++			uint8x16_t c = vandq_u8(vld1q_u8(src), vdupq_n_u8(sprite_pen_mask));
++			if (flipx) {
++				c = vrev64q_u8(c);
++				c = vextq_u8(c, c, 8);
++			}
++			const uint8x16_t p = vld1q_u8(pri + dx);
++			const uint8x16_t m = vbicq_u8(vtstq_u8(c, c), vtstq_u8(p, p));
++			if (vmaxvq_u8(m)) {
++				const uint16x8_t base = vdupq_n_u16(0x1000 + (sprite->color << 4));
++				const uint16x8_t col0 = vorrq_u16(base, vmovl_u8(vget_low_u8(c)));
++				const uint16x8_t col1 = vorrq_u16(base, vmovl_high_u8(c));
++				const uint16x8_t m0 = vreinterpretq_u16_s16(vmovl_s8(vreinterpret_s8_u8(vget_low_u8(m))));
++				const uint16x8_t m1 = vreinterpretq_u16_s16(vmovl_high_s8(vreinterpretq_s8_u8(m)));
++				vst1q_u16(dest + dx, vbslq_u16(m0, col0, vld1q_u16(dest + dx)));
++				vst1q_u16(dest + dx + 8, vbslq_u16(m1, col1, vld1q_u16(dest + dx + 8)));
++				vst1q_u8(pri + dx, vbslq_u8(m, vdupq_n_u8(1), p));
++				usage |= 1 << sprite->pri;
++			}
++			continue;
++		}
++#endif
+ 		for (INT32 x = 0; x < 16; x++)
+ 		{
+ 			const INT32 dx = dx8 >> 8;
+@@ -514,10 +565,15 @@ static void get_sprite_info(UINT16 *spriteram16_ptr)
+ static void draw_sprites()
+ {
+ 	if (!sprite_trails) {
+-		memset(sprite_pri_bitmap, 0, FB_WIDTH * FB_HEIGHT);
+-		memset(sprite_pri_row_usage, 0, sizeof(sprite_pri_row_usage));
+-		for (INT32 i = 0; i < NUM_SPRITEGROUPS; i++) {
+-			memset(sprite_framebuffer[i], 0, FB_WIDTH * FB_HEIGHT * sizeof(UINT16));
++		// only rows that were drawn to need clearing
++		for (INT32 y = 0; y < FB_HEIGHT; y++) {
++			if (sprite_pri_row_usage[y] == 0) continue;
++			memset(sprite_pri_bitmap + y * FB_WIDTH, 0, FB_WIDTH);
++			for (INT32 i = 0; i < NUM_SPRITEGROUPS; i++) {
++				if (sprite_pri_row_usage[y] & (1 << i))
++					memset(sprite_framebuffer[i] + y * FB_WIDTH, 0, FB_WIDTH * sizeof(UINT16));
++			}
++			sprite_pri_row_usage[y] = 0;
+ 		}
+ 	}
+ 
+@@ -786,94 +842,209 @@ static inline bool layer_enable(const f3_layer_inf &l)
+ 	return (l.mix_value & 0x2000) && l.blend_mask() != 3;
+ }
+ 
+-template<INT32 KIND>
+-static void mix_line(const f3_layer_inf *gfx, mix_pix *z, pri_mode *pri, const f3_line_inf &line, const clip_plane_inf &range)
++// mix <count> pixels of one layer into the line buffer
++// pal: colors (0 = transparent), flags: 0x10 = opaque, 0x01 = blend value select
++template<INT32 MODE> // 0: opaque, 1: normal blend, 2: reverse blend
++static void mix_pixels(mix_line_buf *z, INT32 x, INT32 count, const UINT16 *pal_src, const UINT8 *flags, const UINT16 pal_add, const UINT8 blend_mask, const UINT8 prio, const UINT8 *blend)
+ {
+-	INT32 y;
+-	if (KIND == LAYER_PF)
+-		y = ((gfx->reg_fx_y >> 8) + gfx->colscroll) & 0x1ff;
+-	else if (KIND == LAYER_PIVOT)
+-		y = (gfx->pv_sy + line.y) & (gfx->use_pix() ? 0xff : 0x1ff);
+-	else
+-		y = line.y;
+-
+-	const UINT16 *src = gfx->src_bitmap + y * gfx->src_pitch;
+-	const UINT8 *flags = (KIND != LAYER_SPRITE) ? (gfx->flags_bitmap + y * gfx->src_pitch) : NULL;
+-
+-	const UINT8 blend_mask = gfx->blend_mask();
+-	const UINT8 prio = gfx->prio;
+-
+-	for (INT32 x = range.l; x < range.r; x++) {
+-		if (blend_mask == pri[x].src_blendmode)
+-			continue; // layers cannot blend against the same blend mode
+-
+-		const INT32 real_x = gfx->x_sample_enable ? mosaic(x, line.x_sample) : x;
+-
+-		INT32 gfx_x;
+-		if (KIND == LAYER_PF)
+-			gfx_x = (((gfx->reg_fx_x + (real_x - H_START) * gfx->x_scale) >> 8) + H_START) & gfx->width_mask;
+-		else if (KIND == LAYER_PIVOT)
+-			gfx_x = (real_x + gfx->pv_sx) & 0x1ff;
+-		else
+-			gfx_x = real_x;
+-
+-		if (KIND != LAYER_SPRITE && !(flags[gfx_x] & 0xf0))
++	// blend values for each state of the select bit
++	const UINT8 src_blend[2] = { (UINT8)((MODE == 2) ? blend[0] : blend[2]), (UINT8)((MODE == 2) ? blend[1] : blend[3]) };
++	const bool visible[2] = {
++		(MODE == 0) ? (blend[0] + blend[2]) != 0 : src_blend[0] != 0,
++		(MODE == 0) ? (blend[1] + blend[3]) != 0 : src_blend[1] != 0
++	};
++
++	INT32 i = 0;
++
++#ifdef F3_NEON
++	const uint8x8_t v_mode = vdup_n_u8(blend_mask);
++	const uint8x8_t v_prio = vdup_n_u8(prio);
++	const uint16x8_t v_add = vdupq_n_u16(pal_add);
++
++	for (; i + 8 <= count; i += 8) {
++		const INT32 p = x + i;
++		const uint8x8_t f = vld1_u8(flags + i);
++		uint8x8_t src_prio = vld1_u8(z->src_prio + p);
++		uint8x8_t dst_prio = vld1_u8(z->dst_prio + p);
++		uint8x8_t mode = vld1_u8(z->src_blendmode + p);
++
++		const uint8x8_t above = vcgt_u8(v_prio, src_prio);
++		uint8x8_t active = vand_u8(vorr_u8(above, vcge_u8(v_prio, dst_prio)), vtst_u8(f, vdup_n_u8(0xf0)));
++		active = vbic_u8(active, vceq_u8(mode, v_mode));
++		if (vget_lane_u64(vreinterpret_u64_u8(active), 0) == 0)
+ 			continue;
+ 
+-		UINT16 pal = src[gfx_x];
+-		if (KIND == LAYER_PF)
+-			pal = (UINT16)(pal + gfx->pal_add);
++		const uint16x8_t pal = vaddq_u16(vld1q_u16(pal_src + i), v_add);
++		active = vand_u8(active, vmovn_u16(vtstq_u16(pal, pal)));
++
++		const uint8x8_t sel = vtst_u8(f, vdup_n_u8(1));
++		uint8x8_t top = vand_u8(active, above);
++		const uint8x8_t bottom = vbic_u8(active, above);
++		top = vand_u8(top, vbsl_u8(sel, vdup_n_u8(visible[1] ? 0xff : 0), vdup_n_u8(visible[0] ? 0xff : 0)));
++
++		uint16x8_t dst_pal = vld1q_u16(z->dst_pal + p);
++		uint8x8_t dst_blend = vld1_u8(z->dst_blend + p);
++
++		if (vget_lane_u64(vreinterpret_u64_u8(bottom), 0)) { // destination pixels
++			const uint8x8_t same = vceq_u8(v_prio, dst_prio);
++			const uint16x8_t same16 = vreinterpretq_u16_s16(vmovl_s8(vreinterpret_s8_u8(same)));
++			const uint16x8_t bottom16 = vreinterpretq_u16_s16(vmovl_s8(vreinterpret_s8_u8(bottom)));
++			dst_pal = vbslq_u16(bottom16, vbicq_u16(pal, same16), dst_pal); // prio conflict (dariusg, bubblem)
++
++			const uint8x8_t b_lo = vbsl_u8(sel, vdup_n_u8(blend[1]), vdup_n_u8(blend[0]));
++			const uint8x8_t b_hi = vbsl_u8(sel, vdup_n_u8(blend[3]), vdup_n_u8(blend[2]));
++			dst_blend = vbsl_u8(bottom, vbsl_u8(vceq_u8(mode, vdup_n_u8(1)), b_lo, b_hi), dst_blend);
++			dst_prio = vbsl_u8(bottom, v_prio, dst_prio);
++		}
++
++		if (vget_lane_u64(vreinterpret_u64_u8(top), 0)) { // source pixels
++			const uint16x8_t top16 = vreinterpretq_u16_s16(vmovl_s8(vreinterpret_s8_u8(top)));
++			const uint8x8_t s_blend = vbsl_u8(sel, vdup_n_u8(src_blend[1]), vdup_n_u8(src_blend[0]));
++			if (MODE == 0) {
++				const uint8x8_t d_blend = vbsl_u8(sel, vdup_n_u8(blend[1]), vdup_n_u8(blend[0]));
++				dst_blend = vbsl_u8(top, d_blend, dst_blend);
++				dst_prio = vbsl_u8(top, v_prio, dst_prio);
++				dst_pal = vbslq_u16(top16, pal, dst_pal);
++			}
++			vst1_u8(z->src_blend + p, vbsl_u8(top, s_blend, vld1_u8(z->src_blend + p)));
++			vst1q_u16(z->src_pal + p, vbslq_u16(top16, pal, vld1q_u16(z->src_pal + p)));
++			vst1_u8(z->src_blendmode + p, vbsl_u8(top, v_mode, mode));
++			vst1_u8(z->src_prio + p, vbsl_u8(top, v_prio, src_prio));
++		}
++
++		vst1q_u16(z->dst_pal + p, dst_pal);
++		vst1_u8(z->dst_blend + p, dst_blend);
++		vst1_u8(z->dst_prio + p, dst_prio);
++	}
++#endif
++
++	for (; i < count; i++) {
++		const INT32 p = x + i;
++		if (!(prio > z->src_prio[p]) && !(prio >= z->dst_prio[p]))
++			continue; // both sides are already taken by higher layers
++		if (blend_mask == z->src_blendmode[p])
++			continue; // layers cannot blend against the same blend mode
++		if (!(flags[i] & 0xf0))
++			continue;
++
++		const UINT16 pal = (UINT16)(pal_src[i] + pal_add);
+ 		if (!pal)
+ 			continue;
+ 
+-		const UINT8 blend_sel = (KIND == LAYER_PF) ? (flags[gfx_x] & 1) : gfx->blend_select_v;
++		const UINT8 sel = flags[i] & 1;
+ 
+-		if (prio > pri[x].src_prio) {
++		if (prio > z->src_prio[p]) {
+ 			// submit source pixel
+-			UINT8 sel = blend_sel;
+-
+-			switch (blend_mask) {
+-				case 1: // normal blend
+-					sel = 2 + sel;
+-					// fall through
+-				case 2: // reverse blend
+-					if (line.blend[sel] == 0)
+-						continue;
+-					z[x].src_blend = line.blend[sel];
+-					break;
+-				default: // opaque layer
+-					if (line.blend[sel] + line.blend[2 + sel] == 0)
+-						continue;
+-					z[x].src_blend = line.blend[2 + sel];
+-					z[x].dst_blend = line.blend[sel];
+-					pri[x].dst_prio = prio;
+-					z[x].dst_pal = pal;
+-					break;
++			if (!visible[sel])
++				continue;
++			z->src_blend[p] = src_blend[sel];
++			if (MODE == 0) { // opaque layer
++				z->dst_blend[p] = blend[sel];
++				z->dst_prio[p] = prio;
++				z->dst_pal[p] = pal;
+ 			}
+ 
+ 			// lock in source color for blending and update the prio test buffer
+-			z[x].src_pal = pal;
+-			pri[x].src_blendmode = blend_mask;
+-			pri[x].src_prio = prio;
+-		} else if (prio >= pri[x].dst_prio) {
++			z->src_pal[p] = pal;
++			z->src_blendmode[p] = blend_mask;
++			z->src_prio[p] = prio;
++		} else {
+ 			// submit destination pixel
+-			if (prio != pri[x].dst_prio)
+-				z[x].dst_pal = pal;
++			if (prio != z->dst_prio[p])
++				z->dst_pal[p] = pal;
+ 			else // prio conflict (dariusg, bubblem)
+-				z[x].dst_pal = 0;
+-			pri[x].dst_prio = prio;
++				z->dst_pal[p] = 0;
++			z->dst_prio[p] = prio;
+ 
+-			if (pri[x].src_blendmode == 1)
+-				z[x].dst_blend = line.blend[blend_sel];
++			if (z->src_blendmode[p] == 1)
++				z->dst_blend[p] = blend[sel];
+ 			else
+-				z[x].dst_blend = line.blend[2 + blend_sel];
++				z->dst_blend[p] = blend[2 + sel];
+ 		}
+ 	}
+ }
+ 
+ template<INT32 KIND>
+-static void draw_layer(const f3_layer_inf *gfx, mix_pix *z, pri_mode *pri, const f3_line_inf &line)
++static void mix_line(const f3_layer_inf *gfx, mix_line_buf *z, const f3_line_inf &line, const clip_plane_inf &range)
+ {
++	const INT32 count = range.r - range.l;
++	if (count <= 0) return;
++
++	INT32 y;
++	if (KIND == LAYER_PF)
++		y = ((gfx->reg_fx_y >> 8) + gfx->colscroll) & 0x1ff;
++	else if (KIND == LAYER_PIVOT)
++		y = (gfx->pv_sy + line.y) & (gfx->use_pix() ? 0xff : 0x1ff);
++	else
++		y = line.y;
++
++	const UINT16 *src = gfx->src_bitmap + y * gfx->src_pitch;
++	const UINT8 *flags = (KIND != LAYER_SPRITE) ? (gfx->flags_bitmap + y * gfx->src_pitch) : NULL;
++
++	const UINT8 blend_mask = gfx->blend_mask();
++	const UINT16 pal_add = (KIND == LAYER_PF) ? gfx->pal_add : 0;
++
++	UINT16 pal_buf[H_TOTAL];
++	UINT8 flag_buf[H_TOTAL];
++
++	const UINT16 *pal_ptr = pal_buf;
++	const UINT8 *flag_ptr = flag_buf;
++
++	const bool mosaic_on = gfx->x_sample_enable != 0;
++
++	if (KIND == LAYER_SPRITE) {
++		memset(flag_buf, 0x10 | (gfx->blend_select_v & 1), count);
++		if (!mosaic_on) {
++			pal_ptr = src + range.l;
++		} else {
++			for (INT32 i = 0; i < count; i++)
++				pal_buf[i] = src[mosaic(range.l + i, line.x_sample)];
++		}
++	} else {
++		const INT32 mask = (KIND == LAYER_PF) ? gfx->width_mask : 0x1ff;
++		const bool straight = !mosaic_on && (KIND == LAYER_PIVOT || gfx->x_scale == 0x100);
++
++		if (straight) {
++			const INT32 start = ((KIND == LAYER_PF) ? (((gfx->reg_fx_x + (range.l - H_START) * 0x100) >> 8) + H_START) : (range.l + gfx->pv_sx)) & mask;
++			if (start + count <= mask + 1) {
++				pal_ptr = src + start;
++				flag_ptr = flags + start;
++			} else { // wraps around the tilemap edge
++				const INT32 first = mask + 1 - start;
++				memcpy(pal_buf, src + start, first * sizeof(UINT16));
++				memcpy(pal_buf + first, src, (count - first) * sizeof(UINT16));
++				memcpy(flag_buf, flags + start, first);
++				memcpy(flag_buf + first, flags, count - first);
++			}
++		} else {
++			for (INT32 i = 0; i < count; i++) {
++				const INT32 real_x = mosaic_on ? mosaic(range.l + i, line.x_sample) : (range.l + i);
++				const INT32 gfx_x = ((KIND == LAYER_PF) ? (((gfx->reg_fx_x + (real_x - H_START) * gfx->x_scale) >> 8) + H_START) : (real_x + gfx->pv_sx)) & mask;
++				pal_buf[i] = src[gfx_x];
++				flag_buf[i] = flags[gfx_x];
++			}
++		}
++
++		if (KIND == LAYER_PIVOT) { // the select bit comes from the layer, not from the tile
++			const UINT8 sel = gfx->blend_select_v & 1;
++			if (flag_ptr != flag_buf || sel) {
++				for (INT32 i = 0; i < count; i++)
++					flag_buf[i] = (flag_ptr[i] & 0xf0) | sel;
++				flag_ptr = flag_buf;
++			}
++		}
++	}
++
++	switch (blend_mask) {
++		case 1: mix_pixels<1>(z, range.l, count, pal_ptr, flag_ptr, pal_add, blend_mask, gfx->prio, line.blend); break;
++		case 2: mix_pixels<2>(z, range.l, count, pal_ptr, flag_ptr, pal_add, blend_mask, gfx->prio, line.blend); break;
++		default: mix_pixels<0>(z, range.l, count, pal_ptr, flag_ptr, pal_add, blend_mask, gfx->prio, line.blend); break;
++	}
++}
++
++template<INT32 KIND>
++static void draw_layer(const f3_layer_inf *gfx, mix_line_buf *z, const f3_line_inf &line)
++{
+ 	if (!layer_enable<KIND>(*gfx))
+ 		return;
+ 	if (KIND == LAYER_SPRITE && !(sprite_pri_row_usage[line.y] & (1 << gfx->index)))
+@@ -882,25 +1053,70 @@ static void draw_layer(const f3_layer_inf *gfx, mix_pix *z, pri_mode *pri, const
+ 	clip_plane_inf ranges[MAX_CLIP_RANGES];
+ 	const INT32 count = calc_clip(ranges, line.clip, gfx->mix_value);
+ 	for (INT32 i = 0; i < count; i++) {
+-		mix_line<KIND>(gfx, z, pri, line, ranges[i]);
++		mix_line<KIND>(gfx, z, line, ranges[i]);
+ 	}
+ }
+ 
+-static void render_line(UINT32 *dst, const mix_pix *z)
+-{
+-	for (INT32 x = H_START; x < H_START + H_VIS; x++) {
+-		const mix_pix &mix = z[x];
+-		const UINT32 s = BURN_ENDIAN_SWAP_INT32(TaitoPalette[mix.src_pal & 0x1fff]);
+-		const UINT32 d = BURN_ENDIAN_SWAP_INT32(TaitoPalette[mix.dst_pal & 0x1fff]);
+-
+-		INT32 r = ((((s >> 16) & 0xff) * mix.src_blend) >> 8) + ((((d >> 16) & 0xff) * mix.dst_blend) >> 8);
+-		INT32 g = ((((s >>  8) & 0xff) * mix.src_blend) >> 8) + ((((d >>  8) & 0xff) * mix.dst_blend) >> 8);
+-		INT32 b = ((((s >>  0) & 0xff) * mix.src_blend) >> 8) + ((((d >>  0) & 0xff) * mix.dst_blend) >> 8);
++// dst: first visible pixel
++static void render_line(UINT32 *dst, const mix_line_buf *z)
++{
++	INT32 x = H_START;
++
++#ifdef F3_NEON
++	static const UINT8 spread_tab[2][16] = {
++		{ 0, 0, 0, 0xff, 1, 1, 1, 0xff, 2, 2, 2, 0xff, 3, 3, 3, 0xff },
++		{ 4, 4, 4, 0xff, 5, 5, 5, 0xff, 6, 6, 6, 0xff, 7, 7, 7, 0xff }
++	};
++	const uint8x16_t spread0 = vld1q_u8(spread_tab[0]);
++	const uint8x16_t spread1 = vld1q_u8(spread_tab[1]);
++
++	for (; x + 8 <= H_START + H_VIS; x += 8, dst += 8) {
++		const uint8x8_t sb = vld1_u8(z->src_blend + x);
++		const uint8x8_t db = vld1_u8(z->dst_blend + x);
++		uint8x16_t out0 = vdupq_n_u8(0);
++		uint8x16_t out1 = vdupq_n_u8(0);
++
++		if (vget_lane_u64(vreinterpret_u64_u8(sb), 0)) {
++			UINT32 c[8];
++			for (INT32 i = 0; i < 8; i++) c[i] = TaitoPalette[z->src_pal[x + i] & 0x1fff];
++			const uint8x16_t c0 = vreinterpretq_u8_u32(vld1q_u32(c));
++			const uint8x16_t c1 = vreinterpretq_u8_u32(vld1q_u32(c + 4));
++			const uint8x16_t bb = vcombine_u8(sb, sb);
++			const uint8x16_t b0 = vqtbl1q_u8(bb, spread0);
++			const uint8x16_t b1 = vqtbl1q_u8(bb, spread1);
++			out0 = vshrn_high_n_u16(vshrn_n_u16(vmull_u8(vget_low_u8(c0), vget_low_u8(b0)), 8), vmull_high_u8(c0, b0), 8);
++			out1 = vshrn_high_n_u16(vshrn_n_u16(vmull_u8(vget_low_u8(c1), vget_low_u8(b1)), 8), vmull_high_u8(c1, b1), 8);
++		}
++		if (vget_lane_u64(vreinterpret_u64_u8(db), 0)) {
++			UINT32 c[8];
++			for (INT32 i = 0; i < 8; i++) c[i] = TaitoPalette[z->dst_pal[x + i] & 0x1fff];
++			const uint8x16_t c0 = vreinterpretq_u8_u32(vld1q_u32(c));
++			const uint8x16_t c1 = vreinterpretq_u8_u32(vld1q_u32(c + 4));
++			const uint8x16_t bb = vcombine_u8(db, db);
++			const uint8x16_t b0 = vqtbl1q_u8(bb, spread0);
++			const uint8x16_t b1 = vqtbl1q_u8(bb, spread1);
++			out0 = vqaddq_u8(out0, vshrn_high_n_u16(vshrn_n_u16(vmull_u8(vget_low_u8(c0), vget_low_u8(b0)), 8), vmull_high_u8(c0, b0), 8));
++			out1 = vqaddq_u8(out1, vshrn_high_n_u16(vshrn_n_u16(vmull_u8(vget_low_u8(c1), vget_low_u8(b1)), 8), vmull_high_u8(c1, b1), 8));
++		}
++		vst1q_u32(dst, vreinterpretq_u32_u8(out0));
++		vst1q_u32(dst + 4, vreinterpretq_u32_u8(out1));
++	}
++#endif
++
++	for (; x < H_START + H_VIS; x++) {
++		const UINT32 src_blend = z->src_blend[x];
++		const UINT32 dst_blend = z->dst_blend[x];
++		const UINT32 s = BURN_ENDIAN_SWAP_INT32(TaitoPalette[z->src_pal[x] & 0x1fff]);
++		const UINT32 d = BURN_ENDIAN_SWAP_INT32(TaitoPalette[z->dst_pal[x] & 0x1fff]);
++
++		INT32 r = ((((s >> 16) & 0xff) * src_blend) >> 8) + ((((d >> 16) & 0xff) * dst_blend) >> 8);
++		INT32 g = ((((s >>  8) & 0xff) * src_blend) >> 8) + ((((d >>  8) & 0xff) * dst_blend) >> 8);
++		INT32 b = ((((s >>  0) & 0xff) * src_blend) >> 8) + ((((d >>  0) & 0xff) * dst_blend) >> 8);
+ 		if (r > 0xff) r = 0xff;
+ 		if (g > 0xff) g = 0xff;
+ 		if (b > 0xff) b = 0xff;
+ 
+-		dst[x] = (r << 16) | (g << 8) | b;
++		*dst++ = (r << 16) | (g << 8) | b;
+ 	}
+ }
+ 
+@@ -910,7 +1126,7 @@ struct layer_ref
+ 	f3_layer_inf *inf;
+ };
+ 
+-static void scanline_draw()
++static void scanline_draw(const bool direct)
+ {
+ 	const UINT16 *control_1 = (const UINT16*)(TaitoF3CtrlRAM + 0x10);
+ 
+@@ -946,8 +1162,7 @@ static void scanline_draw()
+ 	}
+ 	line_data.pivot.src_pitch = 512;
+ 
+-	static mix_pix line_buf[H_TOTAL];
+-	static pri_mode line_pri[H_TOTAL];
++	static mix_line_buf line_buf;
+ 
+ 	for (INT32 screen_y = 0; screen_y != 256; screen_y++)
+ 	{
+@@ -977,15 +1192,15 @@ static void scanline_draw()
+ 
+ 		if (screen_y >= clip_min_y && screen_y <= clip_max_y)
+ 		{
++			memset(line_buf.src_pal, 0, sizeof(line_buf.src_pal));
+ 			for (INT32 x = 0; x < H_TOTAL; x++) {
+-				line_buf[x].src_pal = 0;
+-				line_buf[x].dst_pal = line_data.bg_palette;
+-				line_buf[x].src_blend = 0x00;
+-				line_buf[x].dst_blend = 0xff;
+-				line_pri[x].src_prio = 0;
+-				line_pri[x].dst_prio = 0;
+-				line_pri[x].src_blendmode = 0xff;
++				line_buf.dst_pal[x] = line_data.bg_palette;
+ 			}
++			memset(line_buf.src_blend, 0x00, sizeof(line_buf.src_blend));
++			memset(line_buf.dst_blend, 0xff, sizeof(line_buf.dst_blend));
++			memset(line_buf.src_prio, 0, sizeof(line_buf.src_prio));
++			memset(line_buf.dst_prio, 0, sizeof(line_buf.dst_prio));
++			memset(line_buf.src_blendmode, 0xff, sizeof(line_buf.src_blendmode));
+ 
+ 			// sort layers by priority (stable, highest first)
+ 			layer_ref layers[NUM_SPRITEGROUPS + NUM_PLAYFIELDS + 1] = {
+@@ -1007,18 +1222,18 @@ static void scanline_draw()
+ 				const f3_layer_inf *gfx = layers[i].inf;
+ 				switch (layers[i].kind) {
+ 					case LAYER_PIVOT:
+-						if (nBurnLayer & 0x10) draw_layer<LAYER_PIVOT>(gfx, line_buf, line_pri, line_data);
++						if (nBurnLayer & 0x10) draw_layer<LAYER_PIVOT>(gfx, &line_buf, line_data);
+ 						break;
+ 					case LAYER_SPRITE:
+-						if (nSpriteEnable & (1 << gfx->index)) draw_layer<LAYER_SPRITE>(gfx, line_buf, line_pri, line_data);
++						if (nSpriteEnable & (1 << gfx->index)) draw_layer<LAYER_SPRITE>(gfx, &line_buf, line_data);
+ 						break;
+ 					case LAYER_PF:
+-						if (nBurnLayer & (1 << gfx->index)) draw_layer<LAYER_PF>(gfx, line_buf, line_pri, line_data);
++						if (nBurnLayer & (1 << gfx->index)) draw_layer<LAYER_PF>(gfx, &line_buf, line_data);
+ 						break;
+ 				}
+ 			}
+ 
+-			render_line(output_bitmap + screen_y * 512, line_buf);
++			render_line(direct ? (UINT32*)(pBurnDraw + (screen_y - clip_min_y) * nBurnPitch) : (output_bitmap + screen_y * 512 + H_START), &line_buf);
+ 		}
+ 
+ 		if (screen_y != 0) {
+@@ -1123,6 +1338,7 @@ void TaitoF3DrawCommon(INT32 scanline_start)
+ 	// flipscreen is baked into the tilemap bitmaps
+ 	if (flipscreen != last_flipscreen) {
+ 		last_flipscreen = flipscreen;
++		vram_shadow_valid = 0;
+ 		memset (dirty_tiles, 1, 0x8000/4);
+ 		memset (dirty_tile_count, 1, 10);
+ 	}
+@@ -1134,10 +1350,23 @@ void TaitoF3DrawCommon(INT32 scanline_start)
+ 	draw_pixel_layer();
+ 	draw_vram_layer();
+ 
+-	memset (output_bitmap, 0, 512 * 512 * sizeof(UINT32));
+-
+-	scanline_draw();
+-
++	if (scanline_start + nScreenHeight > 256) {
++		memset (output_bitmap + 256 * 512, 0, 256 * 512 * sizeof(UINT32));
++	}
++
++	// 32bpp surfaces of the right width are drawn directly
++	const bool direct = (nBurnBpp == 4 && nScreenWidth == H_VIS);
++
++	scanline_draw(direct);
++
++	if (direct) {
++		// lines past the end of the tilemap area
++		for (INT32 y = clip_max_y + 1 - scanline_start; y < nScreenHeight; y++) {
++			memset (pBurnDraw + y * nBurnPitch, 0, nScreenWidth * sizeof(UINT32));
++		}
++		return;
++	}
++
+ 	// copy video to draw surface
+ 	{
+ 		UINT32 *src = output_bitmap + (scanline_start * 512) + H_START;

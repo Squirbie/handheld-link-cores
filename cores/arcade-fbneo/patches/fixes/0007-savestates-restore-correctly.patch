@@ -1,0 +1,2865 @@
+diff --git a/src/burn/devices/ad59mc07.cpp b/src/burn/devices/ad59mc07.cpp
+index effbbaa..d2001f4 100644
+--- a/src/burn/devices/ad59mc07.cpp
++++ b/src/burn/devices/ad59mc07.cpp
+@@ -13,6 +13,8 @@
+ static UINT8 soundlatch;
+ static UINT8 dac_latch;
+ static UINT8 i8155_port_b;
++static INT32 i8155_port_a = -1; // -1: not written yet
++static INT32 i8155_port_c = -1;
+ static UINT8 ay_port_a;
+ static UINT8 ay_port_b;
+ static INT32 msm_tuning = 0; // default  equites: 34, hvoltage 25
+@@ -143,6 +145,8 @@ static UINT8 AD59MC07_sound_read_port(UINT16 port)
+ 
+ static void i8155_pa_write(INT32 port, UINT8 data)
+ {
++	i8155_port_a = data;
++
+ 	MSM5232SetRoute(((data >> 4) / 15.0), BURN_SND_MSM5232_ROUTE_0);
+ 	MSM5232SetRoute(((data >> 4) / 15.0), BURN_SND_MSM5232_ROUTE_1);
+ 	MSM5232SetRoute(((data >> 4) / 15.0), BURN_SND_MSM5232_ROUTE_2);
+@@ -161,6 +165,8 @@ static void i8155_pb_write(INT32 port, UINT8 data)
+ 
+ static void i8155_pc_write(INT32 port, UINT8 data)
+ {
++	i8155_port_c = data;
++
+    // bprintf(0, _T("pc write: %x    fr %d\n"), data, nCurrentFrame);
+ 
+ 	const float bass_boost = ((data & 0xf) > 0x00) ? 1.25 : 0.00;
+@@ -360,6 +366,8 @@ void AD59MC07Reset()
+ 	soundlatch = 0;
+ 	dac_latch = 0;
+ 	i8155_port_b = 0;
++	i8155_port_a = -1;
++	i8155_port_c = -1;
+ }
+ 
+ void AD59MC07SetRate(INT32 rate)
+@@ -478,6 +486,8 @@ INT32 AD59MC07Scan(INT32 nAction, INT32 *pnMin)
+ 		SCAN_VAR(soundlatch);
+ 		SCAN_VAR(dac_latch);
+ 		SCAN_VAR(i8155_port_b);
++		SCAN_VAR(i8155_port_a);
++		SCAN_VAR(i8155_port_c);
+ 		SCAN_VAR(ay_port_a);
+ 		SCAN_VAR(ay_port_b);
+ 		SCAN_VAR(clap);
+@@ -494,6 +504,14 @@ INT32 AD59MC07Scan(INT32 nAction, INT32 *pnMin)
+ 
+ 		biquad_hihat.scan();
+ 		biquad_clap.scan();
++
++		if (nAction & ACB_WRITE) {
++			if (i8155_port_a != -1) i8155_pa_write(0, i8155_port_a);
++			if (i8155_port_c != -1) {
++				MSM5232SetRoute(bass_vol, 8);
++				MSM5232SetRoute((i8155_port_c & 0x20) ? ((i8155_port_c & 0x0f) / 15.0) : 0.0, 9);
++			}
++		}
+ 	}
+ 
+ 	return 0;
+diff --git a/src/burn/devices/midssio.cpp b/src/burn/devices/midssio.cpp
+index e026206..2cc3b4c 100644
+--- a/src/burn/devices/midssio.cpp
++++ b/src/burn/devices/midssio.cpp
+@@ -359,6 +359,10 @@ void ssio_scan(INT32 nAction, INT32 *pnMin)
+         SCAN_VAR(ssio_duty_cycle);
+         SCAN_VAR(ssio_mute);
+         SCAN_VAR(ssio_overall);
++
++        if (nAction & ACB_WRITE) {
++            ssio_update_volumes();
++        }
+     }
+ }
+ 
+diff --git a/src/burn/devices/pandora.cpp b/src/burn/devices/pandora.cpp
+index 4a35e84..acba39b 100644
+--- a/src/burn/devices/pandora.cpp
++++ b/src/burn/devices/pandora.cpp
+@@ -108,6 +108,16 @@ void pandora_buffer_sprites()
+ 	}
+ }
+ 
++void pandora_scan(INT32 nAction)
++{
++	if (nAction & ACB_VOLATILE) {
++		// the sprite bitmap is not redrawn from scratch when pandora_clear is off
++		ScanVar(pandora_temp, nScreenWidth * nScreenHeight * sizeof(UINT16), "Pandora Sprite Bitmap");
++
++		SCAN_VAR(pandora_clear);
++	}
++}
++
+ // must be called after GenericTilesInit()
+ void pandora_init(UINT8 *ram, UINT8 *gfx, INT32 gfx_mod, INT32 color_offset, INT32 x, INT32 y)
+ {
+diff --git a/src/burn/devices/pandora.h b/src/burn/devices/pandora.h
+index 4937499..6bee07d 100644
+--- a/src/burn/devices/pandora.h
++++ b/src/burn/devices/pandora.h
+@@ -5,3 +5,4 @@ void pandora_update(UINT16 *dest);
+ void pandora_buffer_sprites();
+ void pandora_init(UINT8 *ram, UINT8 *gfx, INT32 gfx_mod, INT32 color_offset, INT32 x, INT32 y);
+ void pandora_exit();
++void pandora_scan(INT32 nAction);
+diff --git a/src/burn/devices/qs1000.cpp b/src/burn/devices/qs1000.cpp
+index a34796a..2fb20d9 100644
+--- a/src/burn/devices/qs1000.cpp
++++ b/src/burn/devices/qs1000.cpp
+@@ -243,6 +243,7 @@ static UINT8 *sample_rom;
+ static UINT32 sample_len;
+ 
+ static UINT8 *banked_rom = NULL;
++static UINT8 *rom_base = NULL;
+ 
+ static UINT8 ram[0x100];
+ static UINT8 serial_data_in;
+@@ -669,6 +670,8 @@ void qs1000_init(UINT8 *program_rom, UINT8 *samples, INT32 samplesize)
+ {
+ 	sample_rom = samples;
+ 	sample_len = samplesize;
++	rom_base = program_rom;
++	banked_rom = NULL;
+ 
+ 	i8052Init(0);
+ 	mcs51Open(0);
+@@ -721,7 +724,12 @@ void qs1000_scan(INT32 nAction, INT32 *)
+ 	SCAN_VAR(serial_data_in);
+ 	SCAN_VAR(wave_regs);
+ 
++	INT32 banked_offset = (banked_rom) ? (INT32)(banked_rom - rom_base) : -1;
++	SCAN_VAR(banked_offset);
++
+ 	if (nAction & ACB_WRITE) {
++		banked_rom = (banked_offset != -1) ? rom_base + banked_offset : NULL;
++
+ 		nFractionalPosition = 0;
+ 		nPosition = 0;
+ 		memset(mixer_buffer_left, 0, 2 * sizeof(INT16) * qs1000_rate);
+diff --git a/src/burn/drv/atari/d_rampart.cpp b/src/burn/drv/atari/d_rampart.cpp
+index 7f09879..2eaf0f8 100644
+--- a/src/burn/drv/atari/d_rampart.cpp
++++ b/src/burn/drv/atari/d_rampart.cpp
+@@ -167,6 +167,16 @@ static struct BurnDIPInfo RampartjDIPList[]=
+ 
+ STDDIPINFO(Rampartj)
+ 
++static INT32 sound_volumes = -1; // -1: not written yet
++
++static void set_volumes(INT32 data)
++{
++	sound_volumes = data;
++
++	MSM6295SetRoute(0, (data & 0x20) ? 1.0 : 0.0, BURN_SND_ROUTE_BOTH);
++	BurnYM2413SetAllRoutes(((data >> 1) & 7) / 7.0, BURN_SND_ROUTE_BOTH);
++}
++
+ static void __fastcall rampart_write_word(UINT32 address, UINT16 data)
+ {
+ 	if (address >= 0x220000 && address < 0x3e0000) return; // 220000-3bffff & 3c0800-3dffff NOP
+@@ -192,8 +202,7 @@ static void __fastcall rampart_write_word(UINT32 address, UINT16 data)
+ 		return;
+ 
+ 		case 0x640000:
+-			MSM6295SetRoute(0, (data & 0x20) ? 1.0 : 0.0, BURN_SND_ROUTE_BOTH);
+-			BurnYM2413SetAllRoutes(((data >> 1) & 7) / 7.0, BURN_SND_ROUTE_BOTH);
++			set_volumes(data);
+ 		return;
+ 
+ 		case 0x720000:
+@@ -234,8 +243,7 @@ static void __fastcall rampart_write_byte(UINT32 address, UINT8 data)
+ 
+ 		case 0x640000:
+ 			if (address & 1) {
+-				MSM6295SetRoute(0, (data & 0x20) ? 1.0 : 0.0, BURN_SND_ROUTE_BOTH);
+-				BurnYM2413SetAllRoutes(((data >> 1) & 7) / 7.0, BURN_SND_ROUTE_BOTH);
++				set_volumes(data);
+ 			}
+ 		return;
+ 
+@@ -512,6 +520,8 @@ static INT32 DrvExit()
+ 	has_trackball = 0;
+ 	is_rampartj = 0;
+ 
++	sound_volumes = -1;
++
+ 	return 0;
+ }
+ 
+@@ -691,6 +701,14 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 
+ 	AtariEEPROMScan(nAction, pnMin);
+ 
++	if (nAction & ACB_DRIVER_DATA) {
++		SCAN_VAR(sound_volumes);
++	}
++
++	if (nAction & ACB_WRITE) {
++		if (sound_volumes != -1) set_volumes(sound_volumes);
++	}
++
+ 	return 0;
+ }
+ 
+diff --git a/src/burn/drv/capcom/fcrash_snd.cpp b/src/burn/drv/capcom/fcrash_snd.cpp
+index eb2343f..49d397a 100644
+--- a/src/burn/drv/capcom/fcrash_snd.cpp
++++ b/src/burn/drv/capcom/fcrash_snd.cpp
+@@ -270,5 +270,12 @@ INT32 FcrashScanSound(INT32 nAction, INT32 *pnMin)
+ 		SCAN_VAR(FcrashSoundPos);
+ 	}
+ 
++	if (nAction & ACB_WRITE) {
++		ZetOpen(0);
++		ZetMapArea(0x8000, 0xbfff, 0, CpsZRom + FcrashZ80BankAddress);
++		ZetMapArea(0x8000, 0xbfff, 2, CpsZRom + FcrashZ80BankAddress);
++		ZetClose();
++	}
++
+ 	return 0;
+ }
+diff --git a/src/burn/drv/capcom/sf2mdt_snd.cpp b/src/burn/drv/capcom/sf2mdt_snd.cpp
+index cd9e6dd..1783878 100644
+--- a/src/burn/drv/capcom/sf2mdt_snd.cpp
++++ b/src/burn/drv/capcom/sf2mdt_snd.cpp
+@@ -245,5 +245,12 @@ INT32 Sf2mdtScanSound(INT32 nAction, INT32 *pnMin)
+ 		SCAN_VAR(Sf2mdtSoundPos);
+ 	}
+ 
++	if (nAction & ACB_WRITE) {
++		ZetOpen(0);
++		ZetMapArea(0x8000, 0xbfff, 0, CpsZRom + Sf2mdtZ80BankAddress);
++		ZetMapArea(0x8000, 0xbfff, 2, CpsZRom + Sf2mdtZ80BankAddress);
++		ZetClose();
++	}
++
+ 	return 0;
+ }
+diff --git a/src/burn/drv/cave/d_donpachi.cpp b/src/burn/drv/cave/d_donpachi.cpp
+index 4eb6788..b7646d7 100644
+--- a/src/burn/drv/cave/d_donpachi.cpp
++++ b/src/burn/drv/cave/d_donpachi.cpp
+@@ -624,6 +624,7 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		SCAN_VAR(nSoundIRQ);
+ 		SCAN_VAR(nUnknownIRQ);
+ 		SCAN_VAR(bVBlank);
++		SCAN_VAR(previous_sound_write);
+ 		SCAN_VAR(nCyclesExtra);
+ 
+ 		CaveScanGraphics();
+diff --git a/src/burn/drv/cave/d_sailormn.cpp b/src/burn/drv/cave/d_sailormn.cpp
+index 28d120c..cf68534 100644
+--- a/src/burn/drv/cave/d_sailormn.cpp
++++ b/src/burn/drv/cave/d_sailormn.cpp
+@@ -28,6 +28,7 @@ static UINT8 bDrawScreen;
+ static INT8 nVBlank;
+ 
+ static INT32 nCurrentBank;
++static UINT8 nOkiBank[2] = { 0x10, 0x10 };
+ 
+ static INT32 SoundLatch;
+ static INT32 SoundLatchReply[48];
+@@ -109,6 +110,14 @@ static void UpdateIRQStatus()
+ 	SekSetIRQLine(1, nIRQPending ? CPU_IRQSTATUS_ACK : CPU_IRQSTATUS_NONE);
+ }
+ 
++static void drvOkiBankswitch(INT32 nChip, UINT8 nValue)
++{
++	nOkiBank[nChip] = nValue;
++
++	MSM6295SetBank(nChip, MSM6295ROM + (nChip * 0x200000) + (nValue & 0x0f) * 0x20000, 0x00000, 0x1ffff);
++	MSM6295SetBank(nChip, MSM6295ROM + (nChip * 0x200000) + (nValue & 0xf0) * 0x02000, 0x20000, 0x3ffff);
++}
++
+ static void drvZ80Bankswitch(INT32 nBank)
+ {
+ 	nBank &= 0x1F;
+@@ -203,16 +212,14 @@ static void __fastcall sailormnZOut(UINT16 nAddress, UINT8 nValue)
+ 			MSM6295Write(0, nValue);
+ 			break;
+ 		case 0x70:
+-			MSM6295SetBank(0, MSM6295ROM + 0x000000 + (nValue & 0x0f) * 0x20000, 0x00000, 0x1ffff);
+-			MSM6295SetBank(0, MSM6295ROM + 0x000000 + (nValue & 0xf0) * 0x02000, 0x20000, 0x3ffff);
++			drvOkiBankswitch(0, nValue);
+ 			break;
+ 		case 0x80:
+ //			bprintf(PRINT_NORMAL, "MSM6295 #1 command sent.\n");
+ 			MSM6295Write(1, nValue);
+ 			break;
+ 		case 0xC0:
+-			MSM6295SetBank(1, MSM6295ROM + 0x200000 + (nValue & 0x0f) * 0x20000, 0x00000, 0x1ffff);
+-			MSM6295SetBank(1, MSM6295ROM + 0x200000 + (nValue & 0xf0) * 0x02000, 0x20000, 0x3ffff);
++			drvOkiBankswitch(1, nValue);
+ 			break;
+ 	}
+ }
+@@ -490,6 +497,8 @@ static INT32 DrvExit()
+ 
+ 	nRom01Len = 0;
+ 
++	nOkiBank[0] = nOkiBank[1] = 0x10; // linear
++
+ 	return 0;
+ }
+ 
+@@ -903,6 +912,15 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		}
+ 	}
+ 
++	if (nAction & ACB_DRIVER_DATA) {
++		SCAN_VAR(nOkiBank);
++	}
++
++	if (nAction & ACB_WRITE) {
++		drvOkiBankswitch(0, nOkiBank[0]);
++		drvOkiBankswitch(1, nOkiBank[1]);
++	}
++
+ 	return 0;
+ }
+ 
+diff --git a/src/burn/drv/dataeast/d_bwing.cpp b/src/burn/drv/dataeast/d_bwing.cpp
+index 18a6a39..565691e 100644
+--- a/src/burn/drv/dataeast/d_bwing.cpp
++++ b/src/burn/drv/dataeast/d_bwing.cpp
+@@ -806,6 +806,8 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		M6809Open(0);
+ 		bankswitch(scroll[7]);
+ 		M6809Close();
++
++		DrvGfxRamDecode(); // background tiles live in ram
+ 	}
+ 
+ 	return 0;
+diff --git a/src/burn/drv/dataeast/d_chanbara.cpp b/src/burn/drv/dataeast/d_chanbara.cpp
+index 4fac894..2d391ce 100644
+--- a/src/burn/drv/dataeast/d_chanbara.cpp
++++ b/src/burn/drv/dataeast/d_chanbara.cpp
+@@ -537,6 +537,12 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		SCAN_VAR(bankdata);
+ 	}
+ 
++	if (nAction & ACB_WRITE) {
++		M6809Open(0);
++		bankswitch(bankdata);
++		M6809Close();
++	}
++
+ 	return 0;
+ }
+ 
+diff --git a/src/burn/drv/dataeast/d_dec0.cpp b/src/burn/drv/dataeast/d_dec0.cpp
+index 816ce30..74be48b 100644
+--- a/src/burn/drv/dataeast/d_dec0.cpp
++++ b/src/burn/drv/dataeast/d_dec0.cpp
+@@ -5943,7 +5943,15 @@ static INT32 SlyspyScan(INT32 nAction, INT32 *pnMin)
+ 		h6280Scan(nAction);
+ 	}
+ 
+-	return DrvScan(nAction, pnMin);
++	INT32 nRet = DrvScan(nAction, pnMin);
++
++	if ((nAction & ACB_WRITE) && slyspy_mode) {
++		SekOpen(0);
++		SlyspySetProtectionMap(DrvSlyspyProtValue);
++		SekClose();
++	}
++
++	return nRet;
+ }
+ 
+ struct BurnDriver BurnDrvBaddudes = {
+diff --git a/src/burn/drv/dataeast/d_decocass.cpp b/src/burn/drv/dataeast/d_decocass.cpp
+index 2b985fd..614a002 100644
+--- a/src/burn/drv/dataeast/d_decocass.cpp
++++ b/src/burn/drv/dataeast/d_decocass.cpp
+@@ -133,6 +133,8 @@ static UINT8 type3_d0_latch = 0;
+ 
+ static UINT16 type4_ctrs = 0;
+ static UINT8 type4_latch = 0;
++static UINT32 widel_ctrs = 0;
++static UINT8 widel_latch = 0;
+ 
+ static UINT8 DrvJoy1[8];
+ static UINT8 DrvJoy2[8];
+@@ -3558,6 +3560,8 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 
+ 		SCAN_VAR(type4_ctrs);
+ 		SCAN_VAR(type4_latch);
++		SCAN_VAR(widel_ctrs);
++		SCAN_VAR(widel_latch);
+ 
+ 		SCAN_VAR(tape_time0);
+ 		SCAN_VAR(tape_speed);
+@@ -5288,8 +5292,6 @@ struct BurnDriver BurnDrvCflyball = {
+ 
+ 
+ 
+-static UINT32 widel_ctrs = 0;
+-static UINT8 widel_latch = 0;
+ 
+ static UINT8 decocass_widel_read(UINT16 offset)
+ {
+diff --git a/src/burn/drv/dataeast/d_decomlc.cpp b/src/burn/drv/dataeast/d_decomlc.cpp
+index b41afe7..aeb2d0a 100644
+--- a/src/burn/drv/dataeast/d_decomlc.cpp
++++ b/src/burn/drv/dataeast/d_decomlc.cpp
+@@ -149,6 +149,16 @@ static void mlc_irq_write(INT32 offset)
+ 	}
+ }
+ 
++static INT32 sound_volume = -1; // -1: not written yet
++
++static void set_volume(INT32 data)
++{
++	sound_volume = data;
++
++	YMZ280BSetRoute(BURN_SND_YMZ280B_YMZ280B_ROUTE_1, (255.00 - data) / 255.00, (game_select == 2) ? BURN_SND_ROUTE_BOTH : BURN_SND_ROUTE_LEFT);
++	YMZ280BSetRoute(BURN_SND_YMZ280B_YMZ280B_ROUTE_2, (255.00 - data) / 255.00, (game_select == 2) ? BURN_SND_ROUTE_BOTH : BURN_SND_ROUTE_RIGHT);
++}
++
+ static void decomlc_write_byte(UINT32 address, UINT8 data)
+ {
+ 	if (address < 0xfffff) {
+@@ -198,8 +208,7 @@ static void decomlc_write_byte(UINT32 address, UINT8 data)
+ 		return;		// nop
+ 
+ 		case 0x500000:
+-			YMZ280BSetRoute(BURN_SND_YMZ280B_YMZ280B_ROUTE_1, (255.00 - data) / 255.00, (game_select == 2) ? BURN_SND_ROUTE_BOTH : BURN_SND_ROUTE_LEFT);
+-			YMZ280BSetRoute(BURN_SND_YMZ280B_YMZ280B_ROUTE_2, (255.00 - data) / 255.00, (game_select == 2) ? BURN_SND_ROUTE_BOTH : BURN_SND_ROUTE_RIGHT);
++			set_volume(data);
+ 		return;
+ 
+ 		case 0x500001: 
+@@ -755,6 +764,8 @@ static INT32 DrvExit()
+ 
+ 	use_sh2 = 0;
+ 
++	sound_volume = -1;
++
+ 	return 0;
+ }
+ 
+@@ -1264,6 +1275,14 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		SCAN_VAR(scanline_timer);
+ 	}
+ 
++	if (nAction & ACB_DRIVER_DATA) {
++		SCAN_VAR(sound_volume);
++	}
++
++	if (nAction & ACB_WRITE) {
++		if (sound_volume != -1) set_volume(sound_volume);
++	}
++
+ 	return 0;
+ }
+ 
+diff --git a/src/burn/drv/dataeast/d_liberate.cpp b/src/burn/drv/dataeast/d_liberate.cpp
+index 26eb424..8e2d2c6 100644
+--- a/src/burn/drv/dataeast/d_liberate.cpp
++++ b/src/burn/drv/dataeast/d_liberate.cpp
+@@ -1120,6 +1120,12 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		SCAN_VAR(nCyclesExtra);
+ 	}
+ 
++	if (nAction & ACB_WRITE) {
++		M6502Open(0);
++		bankswitch(input_bank);
++		M6502Close();
++	}
++
+ 	return 0;
+ }
+ 
+diff --git a/src/burn/drv/dataeast/d_metlclsh.cpp b/src/burn/drv/dataeast/d_metlclsh.cpp
+index ea7eb06..e7e3444 100644
+--- a/src/burn/drv/dataeast/d_metlclsh.cpp
++++ b/src/burn/drv/dataeast/d_metlclsh.cpp
+@@ -605,6 +605,7 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		SCAN_VAR(scrollx);
+ 		SCAN_VAR(bankdata);
+ 		SCAN_VAR(gfxbank);
++		SCAN_VAR(write_mask);
+ 
+ 		SCAN_VAR(nCyclesExtra);
+ 	}
+diff --git a/src/burn/drv/dataeast/d_pktgaldx.cpp b/src/burn/drv/dataeast/d_pktgaldx.cpp
+index 6e8a004..36ec5ff 100644
+--- a/src/burn/drv/dataeast/d_pktgaldx.cpp
++++ b/src/burn/drv/dataeast/d_pktgaldx.cpp
+@@ -31,6 +31,8 @@ static UINT8 DrvJoy1[16];
+ static UINT8 DrvJoy2[16];
+ static UINT8 DrvDips[2];
+ static UINT8 DrvReset;
++
++static INT32 oki1_bank;
+ static UINT16 DrvInputs[2];
+ 
+ static struct BurnInputInfo PktgaldxInputList[] = {
+@@ -119,6 +121,13 @@ static struct BurnDIPInfo PktgaldxDIPList[]=
+ 
+ STDDIPINFO(Pktgaldx)
+ 
++static void oki1_bankswitch(INT32 data)
++{
++	oki1_bank = data & 3;
++
++	MSM6295SetBank(1, DrvSndROM1 + (oki1_bank * 0x40000), 0x00000, 0x3ffff);
++}
++
+ static void __fastcall pktgaldx_write_word(UINT32 address, UINT16 data)
+ {
+ 	if ((address & 0xfffff0) == 0x140000) {
+@@ -134,7 +143,7 @@ static void __fastcall pktgaldx_write_word(UINT32 address, UINT16 data)
+ 	deco16_write_control_word(0, address, 0x161800, data);
+ 
+ 	if ((address & 0xfffff0) == 0x164800) {
+-		MSM6295SetBank(1, DrvSndROM1 + ((data & 3) * 0x40000), 0x00000, 0x3ffff);
++		oki1_bankswitch(data);
+ 		return;
+ 	}
+ }
+@@ -154,7 +163,7 @@ static void __fastcall pktgaldx_write_byte(UINT32 address, UINT8 data)
+ 	deco16_write_control_word(0, address, 0x161800, data);
+ 
+ 	if ((address & 0xfffff0) == 0x164800) {
+-		MSM6295SetBank(1, DrvSndROM1 + ((data & 3) * 0x40000), 0x00000, 0x3ffff);
++		oki1_bankswitch(data);
+ 		return;
+ 	}
+ }
+@@ -359,6 +368,8 @@ static INT32 DrvExit()
+ 
+ 	MSM6295ROM = NULL;
+ 
++	oki1_bank = 0;
++
+ 	return 0;
+ }
+ 
+@@ -525,6 +536,14 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		MSM6295Scan(nAction, pnMin);
+ 	}
+ 
++	if (nAction & ACB_DRIVER_DATA) {
++		SCAN_VAR(oki1_bank);
++	}
++
++	if (nAction & ACB_WRITE) {
++		oki1_bankswitch(oki1_bank);
++	}
++
+ 	return 0;
+ }
+ 
+diff --git a/src/burn/drv/dataeast/d_progolf.cpp b/src/burn/drv/dataeast/d_progolf.cpp
+index 734651b..5096cf3 100644
+--- a/src/burn/drv/dataeast/d_progolf.cpp
++++ b/src/burn/drv/dataeast/d_progolf.cpp
+@@ -537,6 +537,12 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		SCAN_VAR(soundlatch);
+ 	}
+ 
++	if (nAction & ACB_WRITE) {
++		M6502Open(0);
++		bankswitch();
++		M6502Close();
++	}
++
+ 	return 0;
+ }
+ 
+diff --git a/src/burn/drv/dataeast/d_shootout.cpp b/src/burn/drv/dataeast/d_shootout.cpp
+index 74e4f24..ccbc37a 100644
+--- a/src/burn/drv/dataeast/d_shootout.cpp
++++ b/src/burn/drv/dataeast/d_shootout.cpp
+@@ -812,6 +812,8 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		SCAN_VAR(soundlatch);
+ 		SCAN_VAR(flipscreen);
+ 		SCAN_VAR(bankdata);
++		SCAN_VAR(ym2203portainit);
++		SCAN_VAR(ym2203portbinit);
+ 	}
+ 
+ 	if (nAction & ACB_WRITE) {
+diff --git a/src/burn/drv/galaxian/d_galaxian.cpp b/src/burn/drv/galaxian/d_galaxian.cpp
+index b4e9523..1556c1a 100644
+--- a/src/burn/drv/galaxian/d_galaxian.cpp
++++ b/src/burn/drv/galaxian/d_galaxian.cpp
+@@ -15167,11 +15167,19 @@ static void RockclimPostLoad()
+ 	ZetClose();
+ }
+ 
++static void RockclimScan(INT32 nAction)
++{
++	if (nAction & ACB_MEMORY_RAM) {
++		ScanVar(GalVideoRam2, 0x800, "Background Ram");
++	}
++}
++
+ static INT32 RockclimInit()
+ {
+ 	INT32 nRet;
+ 	
+ 	GalPostLoadCallbackFunction = RockclimPostLoad;
++	GalDriverScanFunction = RockclimScan;
+ 	RockclimTiles = (UINT8*)BurnMalloc(0x100 * 8 * 8);
+ 	
+ 	nRet = GalInit();
+diff --git a/src/burn/drv/galaxian/gal_run.cpp b/src/burn/drv/galaxian/gal_run.cpp
+index 9d51df5..97cc1ac 100644
+--- a/src/burn/drv/galaxian/gal_run.cpp
++++ b/src/burn/drv/galaxian/gal_run.cpp
+@@ -2125,6 +2125,7 @@ INT32 GalScan(INT32 nAction, INT32 *pnMin)
+ 		SCAN_VAR(GalStarsScrollPos);
+ 		SCAN_VAR(GalStarsBlinkState);
+ 		SCAN_VAR(GalStarsLastFrame);
++		SCAN_VAR(GalBlinkTimerStartFrame);
+ 		SCAN_VAR(GalVBlank);
+ 	}
+ 
+diff --git a/src/burn/drv/galaxian/gal_sound.cpp b/src/burn/drv/galaxian/gal_sound.cpp
+index 2df2f6b..4c5c8fd 100644
+--- a/src/burn/drv/galaxian/gal_sound.cpp
++++ b/src/burn/drv/galaxian/gal_sound.cpp
+@@ -517,7 +517,7 @@ void GalSoundScan(INT32 nAction, INT32 *pnMin)
+ 	if (GalSoundType == GAL_SOUND_HARDWARE_TYPE_FROGGERAY8910 || GalSoundType == GAL_SOUND_HARDWARE_TYPE_KONAMIAY8910 ||
+ 		GalSoundType == GAL_SOUND_HARDWARE_TYPE_EXPLORERAY8910 || GalSoundType == GAL_SOUND_HARDWARE_TYPE_ZIGZAGAY8910 ||
+ 		GalSoundType == GAL_SOUND_HARDWARE_TYPE_SCORPIONAY8910 || GalSoundType == GAL_SOUND_HARDWARE_TYPE_FROGGERAY8910 ||
+-		GalSoundType == GAL_SOUND_HARDWARE_TYPE_HUNCHBACKAY8910) {
++		GalSoundType == GAL_SOUND_HARDWARE_TYPE_HUNCHBACKAY8910 || GalSoundType == GAL_SOUND_HARDWARE_TYPE_SFXAY8910DAC) {
+ 		ppi8255_scan();
+ 	}
+ 
+@@ -540,6 +540,8 @@ void GalSoundScan(INT32 nAction, INT32 *pnMin)
+ 	if (GalSoundType == GAL_SOUND_HARDWARE_TYPE_RACKNROLSN76496 || GalSoundType == GAL_SOUND_HARDWARE_TYPE_BMXSTUNTSSN76489A) {
+ 		SN76496Scan(nAction, pnMin);
+ 	}
++
++	filter_rc_scan(nAction, pnMin);
+ }
+ 
+ // AY8910 Port Handlers
+diff --git a/src/burn/drv/irem/d_m90.cpp b/src/burn/drv/irem/d_m90.cpp
+index 2611e55..83478ba 100644
+--- a/src/burn/drv/irem/d_m90.cpp
++++ b/src/burn/drv/irem/d_m90.cpp
+@@ -901,6 +901,17 @@ static UINT8 __fastcall m90_main_read(UINT32 /*address*/)
+ 	return 0;
+ }
+ 
++static INT32 main_bank = 0;
++
++static void main_bankswitch(INT32 data)
++{
++	main_bank = data & 0x0f;
++
++	INT32 bankaddress = 0x100000 + 0x10000 * main_bank;
++	VezMapArea(0x80000, 0x8ffff, 0, DrvV30ROM + bankaddress);
++	VezMapArea(0x80000, 0x8ffff, 2, DrvV30ROM + bankaddress);
++}
++
+ static void __fastcall m90_main_write_port(UINT32 port, UINT8 data)
+ {
+ 	if ((port & 0xf0) == 0x80) {
+@@ -923,11 +934,7 @@ static void __fastcall m90_main_write_port(UINT32 port, UINT8 data)
+ 
+ 		case 0x04:
+ 		//case 0x05:
+-		{
+-			INT32 bankaddress = 0x100000 + 0x10000 * (data & 0x0f);
+-			VezMapArea(0x80000, 0x8ffff, 0, DrvV30ROM + bankaddress);
+-			VezMapArea(0x80000, 0x8ffff, 2, DrvV30ROM + bankaddress);
+-		}
++			main_bankswitch(data);
+ 		return;
+ 
+ 		case 0x90:
+@@ -1247,6 +1254,8 @@ static INT32 DrvExit()
+ 
+ 	is_bbmanw = 0;
+ 
++	main_bank = 0;
++
+ 	return 0;
+ }
+ 
+@@ -1544,6 +1553,16 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		SCAN_VAR(irqvector);
+ 	}
+ 
++	if (nAction & ACB_DRIVER_DATA) {
++		SCAN_VAR(main_bank);
++	}
++
++	if (nAction & ACB_WRITE) {
++		VezOpen(0);
++		main_bankswitch(main_bank);
++		VezClose();
++	}
++
+ 	return 0;
+ }
+ 
+diff --git a/src/burn/drv/irem/d_m92.cpp b/src/burn/drv/irem/d_m92.cpp
+index 8623445..6ab4848 100644
+--- a/src/burn/drv/irem/d_m92.cpp
++++ b/src/burn/drv/irem/d_m92.cpp
+@@ -2304,6 +2304,7 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		SCAN_VAR(m92_sprite_buffer_busy);
+ 		SCAN_VAR(m92_sprite_buffer_timer);
+ 		SCAN_VAR(m92_main_bank);
++		SCAN_VAR(m92_video_reg);
+ 
+ 		if (nAction & ACB_WRITE) {
+ 			VezOpen(0);
+diff --git a/src/burn/drv/konami/d_combatsc.cpp b/src/burn/drv/konami/d_combatsc.cpp
+index e69e45b..e31836c 100644
+--- a/src/burn/drv/konami/d_combatsc.cpp
++++ b/src/burn/drv/konami/d_combatsc.cpp
+@@ -778,6 +778,8 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		SCAN_VAR(soundlatch);
+ 		SCAN_VAR(video_reg);
+ 		SCAN_VAR(bank_data);
++		SCAN_VAR(priority_select);
++		SCAN_VAR(video_circuit);
+ 		SCAN_VAR(nExtraCycles);
+ 	}
+ 
+diff --git a/src/burn/drv/konami/d_ddribble.cpp b/src/burn/drv/konami/d_ddribble.cpp
+index b1a2867..195fafc 100644
+--- a/src/burn/drv/konami/d_ddribble.cpp
++++ b/src/burn/drv/konami/d_ddribble.cpp
+@@ -707,6 +707,7 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 
+ 		BurnYM2203Scan(nAction, pnMin);
+ 		vlm5030Scan(nAction, pnMin);
++		filter_rc_scan(nAction, pnMin);
+ 
+ 		BurnRandomScan(nAction);
+ 
+diff --git a/src/burn/drv/konami/d_gyruss.cpp b/src/burn/drv/konami/d_gyruss.cpp
+index 138212a..31afa53 100644
+--- a/src/burn/drv/konami/d_gyruss.cpp
++++ b/src/burn/drv/konami/d_gyruss.cpp
+@@ -980,6 +980,7 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 
+ 		AY8910Scan(nAction, pnMin);
+ 		DACScan(nAction, pnMin);
++		filter_rc_scan(nAction, pnMin);
+ 
+ 		SCAN_VAR(nExtraCycles);
+ 	}
+diff --git a/src/burn/drv/konami/d_jackal.cpp b/src/burn/drv/konami/d_jackal.cpp
+index b6cf6ba..5990f74 100644
+--- a/src/burn/drv/konami/d_jackal.cpp
++++ b/src/burn/drv/konami/d_jackal.cpp
+@@ -1076,6 +1076,7 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		SCAN_VAR(DrvSprRAMBank);
+ 		SCAN_VAR(DrvROMBank);
+ 		SCAN_VAR(DrvIRQEnable);
++		SCAN_VAR(flipscreen);
+ 		SCAN_VAR(nRotate);
+ 		SCAN_VAR(nRotateTarget);
+ 		SCAN_VAR(nRotateTry);
+diff --git a/src/burn/drv/konami/d_junofrst.cpp b/src/burn/drv/konami/d_junofrst.cpp
+index 884f2d2..cc43b14 100644
+--- a/src/burn/drv/konami/d_junofrst.cpp
++++ b/src/burn/drv/konami/d_junofrst.cpp
+@@ -676,6 +676,7 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 
+ 		AY8910Scan(nAction, pnMin);
+ 		DACScan(nAction, pnMin);
++		filter_rc_scan(nAction, pnMin);
+ 
+ 		SCAN_VAR(soundlatch);
+ 		SCAN_VAR(soundlatch2);
+diff --git a/src/burn/drv/konami/d_megazone.cpp b/src/burn/drv/konami/d_megazone.cpp
+index bd775ff..4b69cc4 100644
+--- a/src/burn/drv/konami/d_megazone.cpp
++++ b/src/burn/drv/konami/d_megazone.cpp
+@@ -762,6 +762,7 @@ static INT32 DrvScan(INT32 nAction,INT32 *pnMin)
+ 		ZetClose();
+ 
+ 		DACScan(nAction, pnMin);
++		filter_rc_scan(nAction, pnMin);
+ 
+ 		SCAN_VAR(scrollx);
+ 		SCAN_VAR(scrolly);
+diff --git a/src/burn/drv/konami/d_moo.cpp b/src/burn/drv/konami/d_moo.cpp
+index 76e2837..2120625 100644
+--- a/src/burn/drv/konami/d_moo.cpp
++++ b/src/burn/drv/konami/d_moo.cpp
+@@ -56,6 +56,7 @@ static UINT16 control_data = 0;
+ static INT32 fogcnt = 0;
+ static INT32 alpha = 0;
+ static UINT8 z80_bank;
++static INT32 oki_bank;
+ 
+ static UINT16 zmask; // 0xffff moomesa, 0x00ff bucky
+ 
+@@ -264,6 +265,8 @@ static void moomesabl_sndbank(INT32 bank)
+ {
+ 	if (!moomesabl) return;
+ 
++	oki_bank = bank & 0xf;
++
+ 	MSM6295SetBank(0, DrvSndROM + ((bank&0xf) * 0x40000), 0, 0x3ffff);
+ }
+ 
+@@ -1144,6 +1147,8 @@ static INT32 DrvExit()
+ 
+ 	moomesabl = 0;
+ 
++	oki_bank = 0;
++
+ 	return 0;
+ }
+ 
+@@ -1364,6 +1369,14 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 
+ 	EEPROMScan(nAction, pnMin);
+ 
++	if (nAction & ACB_DRIVER_DATA) {
++		SCAN_VAR(oki_bank);
++	}
++
++	if (nAction & ACB_WRITE) {
++		moomesabl_sndbank(oki_bank);
++	}
++
+ 	return 0;
+ }
+ 
+diff --git a/src/burn/drv/konami/d_nemesis.cpp b/src/burn/drv/konami/d_nemesis.cpp
+index 594024d..0909e27 100644
+--- a/src/burn/drv/konami/d_nemesis.cpp
++++ b/src/burn/drv/konami/d_nemesis.cpp
+@@ -3930,6 +3931,7 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		if (ym2151_enable) BurnYM2151Scan(nAction, pnMin);
+ 		if (ym3812_enable) BurnYM3812Scan(nAction, pnMin);
+ 		if (ay8910_enable) AY8910Scan(nAction, pnMin);
++		if (ay8910_enable) filter_rc_scan(nAction, pnMin);
+ 		if (k005289_enable) K005289Scan(nAction, pnMin);
+ 		if (k007232_enable) K007232Scan(nAction, pnMin);
+ 		if (k051649_enable) K051649Scan(nAction, pnMin);
+diff --git a/src/burn/drv/konami/d_tmnt.cpp b/src/burn/drv/konami/d_tmnt.cpp
+index 45f12b5..1509384 100644
+--- a/src/burn/drv/konami/d_tmnt.cpp
++++ b/src/burn/drv/konami/d_tmnt.cpp
+@@ -6586,6 +6586,7 @@ static INT32 SsridersScan(INT32 nAction, INT32 *pnMin)
+ 		K053260Scan(nAction, pnMin);
+ 
+ 		SCAN_VAR(InitEEPROMCount);
++		SCAN_VAR(BlswhstlTileRomBank);
+ 
+ 		EEPROMScan(nAction, pnMin);
+ 	}
+diff --git a/src/burn/drv/konami/d_tp84.cpp b/src/burn/drv/konami/d_tp84.cpp
+index 9e3cfd2..9a1ef7c 100644
+--- a/src/burn/drv/konami/d_tp84.cpp
++++ b/src/burn/drv/konami/d_tp84.cpp
+@@ -959,6 +959,7 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		ZetScan(nAction);
+ 
+ 		SN76496Scan(nAction, pnMin);
++		filter_rc_scan(nAction, pnMin);
+ 
+ 		SCAN_VAR(palettebank);
+ 		SCAN_VAR(flipscreenx);
+diff --git a/src/burn/drv/konami/d_trackfld.cpp b/src/burn/drv/konami/d_trackfld.cpp
+index f484638..853e98d 100644
+--- a/src/burn/drv/konami/d_trackfld.cpp
++++ b/src/burn/drv/konami/d_trackfld.cpp
+@@ -646,8 +646,12 @@ static UINT8 __fastcall reaktor_main_read(UINT16 address)
+ 	return 0;
+ }
+ 
++static UINT8 wizzquiz_bankdata;
++
+ static void wizzquiz_bank(UINT8 data)
+ {
++	wizzquiz_bankdata = data;
++
+ 	for (INT32 i = 0; i < 8; i++)
+ 	{
+ 		if ((data & (1 << i)) == 0)
+@@ -1774,6 +1778,18 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		BurnAcb(&ba);
+ 	}
+ 
++	if (nAction & ACB_DRIVER_DATA) {
++		SCAN_VAR(wizzquiz_bankdata);
++	}
++
++	if (nAction & ACB_WRITE) {
++		if (game_select == 4) {
++			M6800Open(0);
++			wizzquiz_bank(wizzquiz_bankdata);
++			M6800Close();
++		}
++	}
++
+ 	return 0;
+ }
+ 
+diff --git a/src/burn/drv/konami/d_ultraman.cpp b/src/burn/drv/konami/d_ultraman.cpp
+index 75e32d7..eba8a12 100644
+--- a/src/burn/drv/konami/d_ultraman.cpp
++++ b/src/burn/drv/konami/d_ultraman.cpp
+@@ -641,11 +641,12 @@ static INT32 DrvScan(INT32 nAction,INT32 *pnMin)
+ 		MSM6295Scan(nAction, pnMin);
+ 
+ 		KonamiICScan(nAction);
+-		K051316Scan(nAction);
+ 
+ 		SCAN_VAR(bank0);
+ 		SCAN_VAR(bank1);
+ 		SCAN_VAR(bank2);
++
++		K051316Scan(nAction); // redraws its tiles on load, needs the banks above
+ 	}
+ 
+ 	return 0;
+diff --git a/src/burn/drv/midway/midtunit.cpp b/src/burn/drv/midway/midtunit.cpp
+index 9069c24..0a0b26a 100644
+--- a/src/burn/drv/midway/midtunit.cpp
++++ b/src/burn/drv/midway/midtunit.cpp
+@@ -227,6 +227,7 @@ static void MKsound_statescan(INT32 nAction, INT32 *pnMin)
+ 		SCAN_VAR(sound_irqstate);
+ 		SCAN_VAR(sound_bank);
+ 		SCAN_VAR(sound_msm6295bank);
++		SCAN_VAR(sound_inreset);
+ 	}
+ 
+ 	if (nAction & ACB_WRITE) {
+@@ -934,6 +935,24 @@ static UINT16 JdreddpProtRead(UINT32 address)
+ 	return result;
+ }
+ 
++// the table pointer differs from one run to the next: keep its number in the state
++static const UINT8 *JdreddpProtTables[6] = { NULL, jdredd_prot_values_10740, jdredd_prot_values_13240, jdredd_prot_values_76540, jdredd_prot_values_77760, jdredd_prot_values_80020 };
++
++static void JdreddpProtScan(INT32 nAction, INT32 *pnMin)
++{
++	INT32 nTable = 0;
++
++	for (INT32 i = 1; i < 6; i++) {
++		if (JdreddpProtTable == JdreddpProtTables[i]) nTable = i;
++	}
++
++	SCAN_VAR(nTable);
++
++	if (nAction & ACB_WRITE) {
++		JdreddpProtTable = (nTable > 0 && nTable < 6) ? JdreddpProtTables[nTable] : NULL;
++	}
++}
++
+ static void JdreddpProtWrite(UINT32 address, UINT16 value)
+ {
+ 	UINT32 offset = (address - 0x1b00000) >> 4;
+@@ -1342,7 +1361,7 @@ INT32 TUnitScan(INT32 nAction, INT32 *pnMin)
+ 		SCAN_VAR(NbajamProtIndex);
+ 		SCAN_VAR(JdreddpProtIndex);
+ 		SCAN_VAR(JdreddpProtMax);
+-		SCAN_VAR(JdreddpProtTable);
++		JdreddpProtScan(nAction, pnMin);
+ 
+ 		SCAN_VAR(nExtraCycles);
+ 
+diff --git a/src/burn/drv/pre90s/d_astrocde.cpp b/src/burn/drv/pre90s/d_astrocde.cpp
+index 3132fa3..835608d 100644
+--- a/src/burn/drv/pre90s/d_astrocde.cpp
++++ b/src/burn/drv/pre90s/d_astrocde.cpp
+@@ -88,6 +88,7 @@ static INT32 ram_write_enable;
+ static INT32 trackball_select;
+ 
+ static UINT8 profpac_bankdata;
++static INT32 has_bank = 0; // 1: profpac, 2: demndrgn
+ static UINT8 profpac_readshift;
+ static UINT8 profpac_readpage;
+ static UINT8 profpac_vispage;
+@@ -2134,6 +2135,8 @@ static INT32 RobbyInit()
+ 
+ static INT32 ProfpacInit()
+ {
++	has_bank = 1;
++
+ 	BurnAllocMemIndex();
+ 
+ 	{
+@@ -2195,6 +2198,8 @@ static INT32 ProfpacInit()
+ 
+ static INT32 DemndrgnInit()
+ {
++	has_bank = 2;
++
+ 	BurnAllocMemIndex();
+ 
+ 	{
+@@ -2259,6 +2264,7 @@ static INT32 DrvExit()
+ 	has_stars = 0;
+ 	has_tball = 0;
+ 	has_outputs = 0;
++	has_bank = 0;
+ 
+ 	y_offset = 0;
+ 
+@@ -2560,6 +2566,13 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 
+ 		if (nAction & ACB_WRITE) {
+ 			outputs_refresh(); // restore the artwork lamps / leds
++
++			if (has_bank) {
++				ZetOpen(0);
++				if (has_bank == 1) profpac_bank(profpac_bankdata);
++				if (has_bank == 2) demndrgn_bank(profpac_bankdata);
++				ZetClose();
++			}
+ 		}
+ 	}
+ 
+diff --git a/src/burn/drv/pre90s/d_bagman.cpp b/src/burn/drv/pre90s/d_bagman.cpp
+index eb627bb..1676304 100644
+--- a/src/burn/drv/pre90s/d_bagman.cpp
++++ b/src/burn/drv/pre90s/d_bagman.cpp
+@@ -1148,6 +1148,9 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		SCAN_VAR(video_enable);
+ 		SCAN_VAR(speech_rom_address);
+ 		SCAN_VAR(ls259_buf);
++		SCAN_VAR(pal16r6_andmap);
++		SCAN_VAR(pal16r6_columnvalue);
++		SCAN_VAR(pal16r6_outvalue);
+ 		SCAN_VAR(PaddleX);
+ 		SCAN_VAR(m_p1_old_val);
+ 		SCAN_VAR(m_p2_old_val);
+diff --git a/src/burn/drv/pre90s/d_cabal.cpp b/src/burn/drv/pre90s/d_cabal.cpp
+index f75f3f6..c08d966 100644
+--- a/src/burn/drv/pre90s/d_cabal.cpp
++++ b/src/burn/drv/pre90s/d_cabal.cpp
+@@ -880,6 +880,7 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		seibu_sound_scan(nAction, pnMin);
+ 
+ 		SCAN_VAR(TballPrev); // joy and tball!
++		SCAN_VAR(flipscreen);
+ 
+ 		if (!is_joyver)	{
+ 			BurnTrackballScan();
+diff --git a/src/burn/drv/pre90s/d_galaga.cpp b/src/burn/drv/pre90s/d_galaga.cpp
+index 3e05a6f..baa4f6e 100644
+--- a/src/burn/drv/pre90s/d_galaga.cpp
++++ b/src/burn/drv/pre90s/d_galaga.cpp
+@@ -1415,6 +1415,10 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		SCAN_VAR(namcoCustomIC.n06xx.CPU1FireNMI);
+ 		SCAN_VAR(namcoCustomIC.n51xx.mode);
+ 		SCAN_VAR(namcoCustomIC.n51xx.credits);
++		SCAN_VAR(namcoCustomIC.n51xx.leftCoinsInserted);
++		SCAN_VAR(namcoCustomIC.n51xx.rightCoinsInserted);
++		SCAN_VAR(namcoCustomIC.n51xx.startEnable);
++		SCAN_VAR(namcoCustomIC.n51xx.remapJoystick);
+ 		SCAN_VAR(namcoCustomIC.n51xx.leftCoinPerCredit);
+ 		SCAN_VAR(namcoCustomIC.n51xx.leftCreditPerCoins);
+ 		SCAN_VAR(namcoCustomIC.n51xx.rightCoinPerCredit);
+@@ -1424,10 +1428,18 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		SCAN_VAR(namcoCustomIC.n51xx.coinCreditDataIndex);
+ 		SCAN_VAR(namcoCustomIC.n51xx.coinCreditDataCount);
+ 		SCAN_VAR(namcoCustomIC.n06xx.buffer);
++		SCAN_VAR(namcoCustomIC.n50xx.input);
+ 		SCAN_VAR(input.ports);
+ 
+ 		SCAN_VAR(namcoCustomIC.n54xx.fetch);
+-		SCAN_VAR(namcoCustomIC.n54xx.fetchDestination);
++
++		// a pointer is only good in this process, so keep the offset instead
++		INT32 fetchOffset = (namcoCustomIC.n54xx.fetchDestination != NULL) ? (INT32)(namcoCustomIC.n54xx.fetchDestination - (UINT8*)&namcoCustomIC.n54xx) : -1;
++		SCAN_VAR(fetchOffset);
++		if (nAction & ACB_WRITE) {
++			namcoCustomIC.n54xx.fetchDestination = (fetchOffset >= 0 && fetchOffset <= (INT32)sizeof(struct N54XX_Def)) ? (UINT8*)&namcoCustomIC.n54xx + fetchOffset : NULL;
++		}
++
+ 		SCAN_VAR(namcoCustomIC.n54xx.config1);
+ 		SCAN_VAR(namcoCustomIC.n54xx.config2);
+ 		SCAN_VAR(namcoCustomIC.n54xx.config3);
+@@ -4287,6 +4299,7 @@ struct Xevious_ROM
+ };
+ 
+ static struct Xevious_RAM xeviousRAM;
++static INT32 xeviousScroll[4]; // bg x, fg x, bg y, fg y
+ static struct Xevious_ROM xeviousROM;
+ 
+ static struct CPU_Config_Def xeviousCPU[NAMCO_BRD_CPU_COUNT] =
+@@ -4842,25 +4855,29 @@ static void xevious_vh_latch_w(UINT16 offset, UINT8 dta)
+ 		case 0:
+ 			{
+ 				// set bg tilemap x
+-				GenericTilemapSetScrollX(0, dta16 + 20);
++				xeviousScroll[0] = dta16 + 20;
++				GenericTilemapSetScrollX(0, xeviousScroll[0]);
+ 				break;
+ 			}
+ 		case 1:
+ 			{
+ 				// set fg tilemap x
+-				GenericTilemapSetScrollX(1, dta16 + 32);
++				xeviousScroll[1] = dta16 + 32;
++				GenericTilemapSetScrollX(1, xeviousScroll[1]);
+ 				break;
+ 			}
+ 		case 2:
+ 			{
+ 				// set bg tilemap y
+-				GenericTilemapSetScrollY(0, dta16 + 16);
++				xeviousScroll[2] = dta16 + 16;
++				GenericTilemapSetScrollY(0, xeviousScroll[2]);
+ 				break;
+ 			}
+ 		case 3:
+ 			{
+ 				// set fg tilemap y
+-				GenericTilemapSetScrollY(1, dta16 + 18);
++				xeviousScroll[3] = dta16 + 18;
++				GenericTilemapSetScrollY(1, xeviousScroll[3]);
+ 				break;
+ 			}
+ 		case 7:
+@@ -5025,13 +5042,30 @@ static UINT32 xeviousGetSpriteParams(struct Namco_Sprite_Params *spriteParams, U
+ 	return 0;
+ }
+ 
++static INT32 xeviousScan(INT32 nAction, INT32 *pnMin)
++{
++	if (nAction & ACB_DRIVER_DATA) {
++		SCAN_VAR(xeviousRAM.bs);
++		SCAN_VAR(xeviousScroll);
++	}
++
++	if (nAction & ACB_WRITE) {
++		GenericTilemapSetScrollX(0, xeviousScroll[0]);
++		GenericTilemapSetScrollX(1, xeviousScroll[1]);
++		GenericTilemapSetScrollY(0, xeviousScroll[2]);
++		GenericTilemapSetScrollY(1, xeviousScroll[3]);
++	}
++
++	return DrvScan(nAction, pnMin);
++}
++
+ struct BurnDriver BurnDrvXevious = {
+ 	"xevious", NULL, NULL, "xevious", "1982",
+ 	"Xevious (Namco)\0", NULL, "Namco", "Miscellaneous",
+ 	NULL, NULL, NULL, NULL,
+ 	BDF_GAME_WORKING | BDF_ORIENTATION_VERTICAL | BDF_ORIENTATION_FLIPPED | BDF_HISCORE_SUPPORTED, 2, HARDWARE_MISC_PRE90S, GBF_VERSHOOT, 0,
+ 	NULL, XeviousRomInfo, XeviousRomName, NULL, NULL, XeviousSampleInfo, XeviousSampleName, XeviousInputInfo, XeviousDIPInfo,
+-	xeviousInit, DrvExit, DrvFrame, DrvDraw, DrvScan, NULL,
++	xeviousInit, DrvExit, DrvFrame, DrvDraw, xeviousScan, NULL,
+ 	XEVIOUS_PALETTE_SIZE, NAMCO_SCREEN_WIDTH, NAMCO_SCREEN_HEIGHT, 3, 4
+ };
+ 
+@@ -5041,7 +5075,7 @@ struct BurnDriver BurnDrvXeviousa = {
+ 	NULL, NULL, NULL, NULL,
+ 	BDF_GAME_WORKING | BDF_CLONE | BDF_ORIENTATION_VERTICAL | BDF_ORIENTATION_FLIPPED | BDF_HISCORE_SUPPORTED, 2, HARDWARE_MISC_PRE90S, GBF_VERSHOOT, 0,
+ 	NULL, XeviousaRomInfo, XeviousaRomName, NULL, NULL, XeviousSampleInfo, XeviousSampleName, XeviousInputInfo, XeviousaDIPInfo,
+-	xeviousaInit, DrvExit, DrvFrame, DrvDraw, DrvScan, NULL,
++	xeviousaInit, DrvExit, DrvFrame, DrvDraw, xeviousScan, NULL,
+ 	XEVIOUS_PALETTE_SIZE, NAMCO_SCREEN_WIDTH, NAMCO_SCREEN_HEIGHT, 3, 4
+ };
+ 
+@@ -5051,7 +5085,7 @@ struct BurnDriver BurnDrvXeviousb = {
+ 	NULL, NULL, NULL, NULL,
+ 	BDF_GAME_WORKING | BDF_CLONE | BDF_ORIENTATION_VERTICAL | BDF_ORIENTATION_FLIPPED | BDF_HISCORE_SUPPORTED, 2, HARDWARE_MISC_PRE90S, GBF_VERSHOOT, 0,
+ 	NULL, XeviousbRomInfo, XeviousbRomName, NULL, NULL, XeviousSampleInfo, XeviousSampleName, XeviousInputInfo, XeviousbDIPInfo,
+-	xeviousaInit, DrvExit, DrvFrame, DrvDraw, DrvScan, NULL,
++	xeviousaInit, DrvExit, DrvFrame, DrvDraw, xeviousScan, NULL,
+ 	XEVIOUS_PALETTE_SIZE, NAMCO_SCREEN_WIDTH, NAMCO_SCREEN_HEIGHT, 3, 4
+ };
+ 
+@@ -5061,7 +5095,7 @@ struct BurnDriver BurnDrvXeviousc = {
+ 	NULL, NULL, NULL, NULL,
+ 	BDF_GAME_WORKING | BDF_CLONE | BDF_ORIENTATION_VERTICAL | BDF_ORIENTATION_FLIPPED | BDF_HISCORE_SUPPORTED, 2, HARDWARE_MISC_PRE90S, GBF_VERSHOOT, 0,
+ 	NULL, XeviouscRomInfo, XeviouscRomName, NULL, NULL, XeviousSampleInfo, XeviousSampleName, XeviousInputInfo, XeviousaDIPInfo,
+-	xeviousInit, DrvExit, DrvFrame, DrvDraw, DrvScan, NULL,
++	xeviousInit, DrvExit, DrvFrame, DrvDraw, xeviousScan, NULL,
+ 	XEVIOUS_PALETTE_SIZE, NAMCO_SCREEN_WIDTH, NAMCO_SCREEN_HEIGHT, 3, 4
+ };
+ 
+@@ -5071,7 +5105,7 @@ struct BurnDriver BurnDrvXeviousd = {
+ 	NULL, NULL, NULL, NULL,
+ 	BDF_GAME_WORKING | BDF_CLONE | BDF_ORIENTATION_VERTICAL | BDF_ORIENTATION_FLIPPED | BDF_HISCORE_SUPPORTED, 2, HARDWARE_MISC_PRE90S, GBF_VERSHOOT, 0,
+ 	NULL, XeviousdRomInfo, XeviousdRomName, NULL, NULL, XeviousSampleInfo, XeviousSampleName, XeviousInputInfo, XeviousaDIPInfo,
+-	xeviousaInit, DrvExit, DrvFrame, DrvDraw, DrvScan, NULL,
++	xeviousaInit, DrvExit, DrvFrame, DrvDraw, xeviousScan, NULL,
+ 	XEVIOUS_PALETTE_SIZE, NAMCO_SCREEN_WIDTH, NAMCO_SCREEN_HEIGHT, 3, 4
+ };
+ 
+@@ -5081,7 +5115,7 @@ struct BurnDriver BurnDrvSxevious = {
+ 	NULL, NULL, NULL, NULL,
+ 	BDF_GAME_WORKING | BDF_ORIENTATION_VERTICAL | BDF_ORIENTATION_FLIPPED | BDF_HISCORE_SUPPORTED, 2, HARDWARE_MISC_PRE90S, GBF_VERSHOOT, 0,
+ 	NULL, SxeviousRomInfo, SxeviousRomName, NULL, NULL, XeviousSampleInfo, XeviousSampleName, XeviousInputInfo, SxeviousDIPInfo,
+-	xeviousInit, DrvExit, DrvFrame, DrvDraw, DrvScan, NULL,
++	xeviousInit, DrvExit, DrvFrame, DrvDraw, xeviousScan, NULL,
+ 	XEVIOUS_PALETTE_SIZE, NAMCO_SCREEN_WIDTH, NAMCO_SCREEN_HEIGHT, 3, 4
+ };
+ 
+@@ -5091,7 +5125,7 @@ struct BurnDriver BurnDrvSxeviousj = {
+ 	NULL, NULL, NULL, NULL,
+ 	BDF_GAME_WORKING | BDF_CLONE | BDF_ORIENTATION_VERTICAL | BDF_ORIENTATION_FLIPPED | BDF_HISCORE_SUPPORTED, 2, HARDWARE_MISC_PRE90S, GBF_VERSHOOT, 0,
+ 	NULL, SxeviousjRomInfo, SxeviousjRomName, NULL, NULL, XeviousSampleInfo, XeviousSampleName, XeviousInputInfo, SxeviousDIPInfo,
+-	xeviousInit, DrvExit, DrvFrame, DrvDraw, DrvScan, NULL,
++	xeviousInit, DrvExit, DrvFrame, DrvDraw, xeviousScan, NULL,
+ 	XEVIOUS_PALETTE_SIZE, NAMCO_SCREEN_WIDTH, NAMCO_SCREEN_HEIGHT, 3, 4
+ };
+ 
+@@ -5101,7 +5135,7 @@ struct BurnDriver BurnDrvHyxevious = {
+ 	NULL, NULL, NULL, NULL,
+ 	BDF_GAME_WORKING | BDF_CLONE | BDF_HACK | BDF_ORIENTATION_VERTICAL | BDF_ORIENTATION_FLIPPED | BDF_HISCORE_SUPPORTED, 2, HARDWARE_MISC_PRE90S, GBF_VERSHOOT, 0,
+ 	NULL, HyxeviousRomInfo, HyxeviousRomName, NULL, NULL, XeviousSampleInfo, XeviousSampleName, XeviousInputInfo, SxeviousDIPInfo,
+-	xeviousInit, DrvExit, DrvFrame, DrvDraw, DrvScan, NULL,
++	xeviousInit, DrvExit, DrvFrame, DrvDraw, xeviousScan, NULL,
+ 	XEVIOUS_PALETTE_SIZE, NAMCO_SCREEN_WIDTH, NAMCO_SCREEN_HEIGHT, 3, 4
+ };
+ 
+@@ -5111,7 +5145,7 @@ struct BurnDriver BurnDrvHyexevious = {
+ 	NULL, NULL, NULL, NULL,
+ 	BDF_GAME_WORKING | BDF_CLONE | BDF_HACK | BDF_ORIENTATION_VERTICAL | BDF_ORIENTATION_FLIPPED | BDF_HISCORE_SUPPORTED, 2, HARDWARE_MISC_PRE90S, GBF_VERSHOOT, 0,
+ 	NULL, HyexeviousRomInfo, HyexeviousRomName, NULL, NULL, XeviousSampleInfo, XeviousSampleName, XeviousInputInfo, SxeviousDIPInfo,
+-	xeviousInit, DrvExit, DrvFrame, DrvDraw, DrvScan, NULL,
++	xeviousInit, DrvExit, DrvFrame, DrvDraw, xeviousScan, NULL,
+ 	XEVIOUS_PALETTE_SIZE, NAMCO_SCREEN_WIDTH, NAMCO_SCREEN_HEIGHT, 3, 4
+ };
+ 
+diff --git a/src/burn/drv/pre90s/d_kingofbox.cpp b/src/burn/drv/pre90s/d_kingofbox.cpp
+index 718610a..c1bde6e 100644
+--- a/src/burn/drv/pre90s/d_kingofbox.cpp
++++ b/src/burn/drv/pre90s/d_kingofbox.cpp
+@@ -892,6 +892,7 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		SCAN_VAR(soundlatch);
+ 		SCAN_VAR(palette_bank);
+ 		SCAN_VAR(flipscreen);
++		SCAN_VAR(scrolly);
+ 
+ 		SCAN_VAR(nCyclesExtra);
+ 	}
+diff --git a/src/burn/drv/pre90s/d_mcr.cpp b/src/burn/drv/pre90s/d_mcr.cpp
+index 7bb867d..dbca8d5 100644
+--- a/src/burn/drv/pre90s/d_mcr.cpp
++++ b/src/burn/drv/pre90s/d_mcr.cpp
+@@ -1609,6 +1609,7 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		BurnTrackballScan();
+ 
+ 		SCAN_VAR(input_playernum);
++		SCAN_VAR(flipscreen);
+ 
+ 		SCAN_VAR(nCyclesExtra);
+ 	}
+diff --git a/src/burn/drv/pre90s/d_metlfrzr.cpp b/src/burn/drv/pre90s/d_metlfrzr.cpp
+index 32ce3f1..844bb84 100644
+--- a/src/burn/drv/pre90s/d_metlfrzr.cpp
++++ b/src/burn/drv/pre90s/d_metlfrzr.cpp
+@@ -563,6 +563,7 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 
+ 		SCAN_VAR(z80_bank);
+ 		SCAN_VAR(fg_tilebank);
++		SCAN_VAR(rowscroll_enable);
+ 
+ 	}
+ 
+diff --git a/src/burn/drv/pre90s/d_mrflea.cpp b/src/burn/drv/pre90s/d_mrflea.cpp
+index 94f2a94..9fb749d 100644
+--- a/src/burn/drv/pre90s/d_mrflea.cpp
++++ b/src/burn/drv/pre90s/d_mrflea.cpp
+@@ -428,7 +428,7 @@ static void draw_sprites()
+ static INT32 DrvDraw()
+ {
+ 	if (DrvRecalc) {
+-		for (INT32 i = 0; i < 0x100; i+=2) {
++		for (INT32 i = 0; i < 0x40; i+=2) { // 32 colours; more would run into the work ram
+ 			palette_write(i);
+ 		}
+ 		DrvRecalc = 0;
+diff --git a/src/burn/drv/pre90s/d_pkunwar.cpp b/src/burn/drv/pre90s/d_pkunwar.cpp
+index f293b86..7115197 100644
+--- a/src/burn/drv/pre90s/d_pkunwar.cpp
++++ b/src/burn/drv/pre90s/d_pkunwar.cpp
+@@ -1923,7 +1923,7 @@ struct BurnDriver BurnDrvRaiders5 = {
+ 	NULL, NULL, NULL, NULL,
+ 	BDF_GAME_WORKING | BDF_ORIENTATION_FLIPPED | BDF_HISCORE_SUPPORTED, 2, HARDWARE_MISC_PRE90S, GBF_MAZE, 0,
+ 	NULL, raiders5RomInfo, raiders5RomName, NULL, NULL, NULL, NULL, Raiders5InputInfo, Raiders5DIPInfo,
+-	Raiders5Init, DrvExit, Raiders5Frame, Raiders5Draw, NULL, &DrvRecalc, 0x300,
++	Raiders5Init, DrvExit, Raiders5Frame, Raiders5Draw, DrvScan, &DrvRecalc, 0x300,
+ 	256, 192, 4, 3
+ };
+ 
+@@ -1951,7 +1951,7 @@ struct BurnDriver BurnDrvRaidrs5t = {
+ 	NULL, NULL, NULL, NULL,
+ 	BDF_GAME_WORKING | BDF_ORIENTATION_FLIPPED | BDF_CLONE | BDF_HISCORE_SUPPORTED, 2, HARDWARE_MISC_PRE90S, GBF_MAZE, 0,
+ 	NULL, raiders5tRomInfo, raiders5tRomName, NULL, NULL, NULL, NULL, Raiders5InputInfo, Raiders5DIPInfo,
+-	Raiders5Init, DrvExit, Raiders5Frame, Raiders5Draw, NULL, &DrvRecalc, 0x300,
++	Raiders5Init, DrvExit, Raiders5Frame, Raiders5Draw, DrvScan, &DrvRecalc, 0x300,
+ 	256, 192, 4, 3
+ };
+ 
+@@ -1980,6 +1980,6 @@ struct BurnDriver BurnDrvRaidrs5ta = {
+ 	NULL, NULL, NULL, NULL,
+ 	BDF_GAME_WORKING | BDF_ORIENTATION_FLIPPED | BDF_CLONE | BDF_BOOTLEG | BDF_HISCORE_SUPPORTED, 2, HARDWARE_MISC_PRE90S, GBF_MAZE, 0,
+ 	NULL, raiders5taRomInfo, raiders5taRomName, NULL, NULL, NULL, NULL, Raiders5InputInfo, Raiders5taDIPInfo,
+-	Raiders5Init, DrvExit, Raiders5Frame, Raiders5Draw, NULL, &DrvRecalc, 0x300,
++	Raiders5Init, DrvExit, Raiders5Frame, Raiders5Draw, DrvScan, &DrvRecalc, 0x300,
+ 	256, 192, 4, 3
+ };
+diff --git a/src/burn/drv/pre90s/d_rallyx.cpp b/src/burn/drv/pre90s/d_rallyx.cpp
+index f5ba611..1c1ccd4 100644
+--- a/src/burn/drv/pre90s/d_rallyx.cpp
++++ b/src/burn/drv/pre90s/d_rallyx.cpp
+@@ -2199,6 +2199,7 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		SCAN_VAR(yScroll);
+ 		SCAN_VAR(DrvLastBang);
+ 		SCAN_VAR(stars_enable);
++		SCAN_VAR(junglerflip);
+ 	}
+ 	
+ 	return 0;
+diff --git a/src/burn/drv/pre90s/d_safarir.cpp b/src/burn/drv/pre90s/d_safarir.cpp
+index aaa93bf..9492338 100644
+--- a/src/burn/drv/pre90s/d_safarir.cpp
++++ b/src/burn/drv/pre90s/d_safarir.cpp
+@@ -428,6 +428,12 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		SCAN_VAR(m_port_last);
+ 		SCAN_VAR(m_port_last2);
+ 	}
++
++	if (nAction & ACB_WRITE) {
++		ZetOpen(0);
++		ram_bank(nRamBank);
++		ZetClose();
++	}
+ 	
+ 	return 0;
+ }
+diff --git a/src/burn/drv/pre90s/d_skykid.cpp b/src/burn/drv/pre90s/d_skykid.cpp
+index ad968bc..54852ee 100644
+--- a/src/burn/drv/pre90s/d_skykid.cpp
++++ b/src/burn/drv/pre90s/d_skykid.cpp
+@@ -893,8 +893,10 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 	}
+ 
+ 	if (nAction & ACB_WRITE) {
++		UINT8 bank = m6809_bank[0];
++		m6809_bank[0] = ~0; // force the bank to be set
+ 		M6809Open(0);
+-		m6809Bankswitch(m6809_bank[0]);
++		m6809Bankswitch(bank);
+ 		M6809Close();
+ 	}
+ 
+diff --git a/src/burn/drv/pre90s/d_suna8.cpp b/src/burn/drv/pre90s/d_suna8.cpp
+index 5ad5e0d..b752bf6 100644
+--- a/src/burn/drv/pre90s/d_suna8.cpp
++++ b/src/burn/drv/pre90s/d_suna8.cpp
+@@ -3166,6 +3166,7 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		SCAN_VAR(disable_mainram_write);
+ 		SCAN_VAR(protection_val);
+ 		SCAN_VAR(hardhead_ip);
++		SCAN_VAR(sample_number);
+ 
+ 		SCAN_VAR(nCyclesExtra);
+ 
+diff --git a/src/burn/drv/pre90s/d_tehkanwc.cpp b/src/burn/drv/pre90s/d_tehkanwc.cpp
+index 24a3765..24b27f7 100644
+--- a/src/burn/drv/pre90s/d_tehkanwc.cpp
++++ b/src/burn/drv/pre90s/d_tehkanwc.cpp
+@@ -1420,7 +1420,7 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		MSM5205Scan(nAction, pnMin);
+ 
+ 		SCAN_VAR(DrvScrollXLo);
+-		SCAN_VAR(DrvScrollXLo);
++		SCAN_VAR(DrvScrollXHi);
+ 		SCAN_VAR(DrvScrollY);
+ 		SCAN_VAR(DrvSoundLatch);
+ 		SCAN_VAR(DrvSoundLatch2);
+diff --git a/src/burn/drv/pre90s/d_tempest.cpp b/src/burn/drv/pre90s/d_tempest.cpp
+index ef35f21..0543aa6 100644
+--- a/src/burn/drv/pre90s/d_tempest.cpp
++++ b/src/burn/drv/pre90s/d_tempest.cpp
+@@ -610,6 +610,7 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		BurnTrackballScan();
+ 
+ 		SCAN_VAR(nExtraCycles);
++		SCAN_VAR(player);
+ 	}
+ 
+ 	earom_scan(nAction, pnMin); // here.
+diff --git a/src/burn/drv/pre90s/d_toki.cpp b/src/burn/drv/pre90s/d_toki.cpp
+index eca22cf..8710c48 100644
+--- a/src/burn/drv/pre90s/d_toki.cpp
++++ b/src/burn/drv/pre90s/d_toki.cpp
+@@ -47,6 +47,7 @@ static UINT8 *soundlatch;
+ static INT32 is_bootleg = 0;
+ 
+ static UINT8 TokibMSM5205Next = 0;
++static UINT8 TokibZ80Bank = 0;
+ static UINT8 TokibMSM5205Toggle = 0;
+ 
+ static INT32 nCyclesExtra;
+@@ -406,14 +407,19 @@ static UINT16 __fastcall toki_read_word(UINT32 address)
+ 	return 0;
+ }
+ 
+-static void toki_adpcm_control_w(INT32 data)
++static void tokib_bankswitch(INT32 data)
+ {
+-	INT32 bankaddress = data & 1;
++	TokibZ80Bank = data & 1;
+ 
+-	UINT8 *RAM = DrvZ80ROM + 0x8000 + bankaddress * 0x4000;
++	UINT8 *RAM = DrvZ80ROM + 0x8000 + TokibZ80Bank * 0x4000;
+ 
+ 	ZetMapArea(0x8000, 0xbfff, 0, RAM);
+ 	ZetMapArea(0x8000, 0xbfff, 2, RAM);
++}
++
++static void toki_adpcm_control_w(INT32 data)
++{
++	tokib_bankswitch(data);
+ 
+ 	MSM5205ResetWrite(0, data & 0x08);
+ }
+@@ -990,6 +996,8 @@ static INT32 DrvExit()
+ 	TokibMSM5205Toggle = 0;
+ 	is_bootleg = 0;
+ 
++	TokibZ80Bank = 0;
++
+ 	return 0;
+ }
+ 
+@@ -1416,11 +1424,20 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		}
+ 
+ 		SCAN_VAR(TokibMSM5205Next);
++		SCAN_VAR(TokibZ80Bank);
+ 		SCAN_VAR(TokibMSM5205Toggle);
+ 
+ 		SCAN_VAR(nCyclesExtra);
+ 	}
+ 
++	if (nAction & ACB_WRITE) {
++		if (is_bootleg) {
++			ZetOpen(0);
++			tokib_bankswitch(TokibZ80Bank);
++			ZetClose();
++		}
++	}
++
+ 	return 0;
+ }
+ 
+diff --git a/src/burn/drv/pre90s/d_usgames.cpp b/src/burn/drv/pre90s/d_usgames.cpp
+index ec13bc7..81f5df7 100644
+--- a/src/burn/drv/pre90s/d_usgames.cpp
++++ b/src/burn/drv/pre90s/d_usgames.cpp
+@@ -384,7 +384,7 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		M6809Close();
+ 
+ 		for (INT32 i = 0; i < 0x800; i++) {
+-			usgames_write(0x2800 + i, DrvCharRAM[i]);
++			decode_char(i, DrvCharRAM[i]);
+ 		}
+ 	}
+ 
+diff --git a/src/burn/drv/pre90s/d_wc90b.cpp b/src/burn/drv/pre90s/d_wc90b.cpp
+index 2c7241f..3e7ceaa 100644
+--- a/src/burn/drv/pre90s/d_wc90b.cpp
++++ b/src/burn/drv/pre90s/d_wc90b.cpp
+@@ -42,6 +42,7 @@ static UINT8 Wc90b1ScrollXLo;
+ 
+ static UINT8 Wc90b1SoundLatch = 0;
+ static INT32 Wc90b1MSM5205Next;
++static UINT8 Wc90b1Bank[2];
+ 
+ static INT32 nCyclesDone[3], nCyclesTotal[3];
+ static INT32 nCyclesSegment;
+@@ -430,6 +431,16 @@ static INT32 Wc90b1DoReset()
+ 	return 0;
+ }
+ 
++static void Wc90b1Bankswitch(INT32 nCpu, UINT8 d)
++{
++	UINT8 *Rom = (nCpu ? Wc90b1Z80Rom2 : Wc90b1Z80Rom1) + 0x10000 + ((d & 0xf8) << 8);
++
++	Wc90b1Bank[nCpu] = d;
++
++	ZetMapArea(0xf000, 0xf7ff, 0, Rom);
++	ZetMapArea(0xf000, 0xf7ff, 2, Rom);
++}
++
+ UINT8 __fastcall Wc90b1Read1(UINT16 a)
+ {
+ 	switch (a) {
+@@ -466,11 +477,7 @@ void __fastcall Wc90b1Write1(UINT16 a, UINT8 d)
+ {
+ 	switch (a) {
+ 		case 0xfc00: {
+-			INT32 BankAddress;
+-
+-			BankAddress = 0x10000 + ((d & 0xf8) << 8);
+-			ZetMapArea(0xf000, 0xf7ff, 0, Wc90b1Z80Rom1 + BankAddress);
+-			ZetMapArea(0xf000, 0xf7ff, 2, Wc90b1Z80Rom1 + BankAddress);
++			Wc90b1Bankswitch(0, d);
+ 			return;
+ 		}
+ 		
+@@ -526,11 +533,7 @@ void __fastcall Wc90b1Write2(UINT16 a, UINT8 d)
+ {
+ 	switch (a) {
+ 		case 0xfc00: {
+-			INT32 BankAddress;
+-
+-			BankAddress = 0x10000 + ((d & 0xf8) << 8);
+-			ZetMapArea(0xf000, 0xf7ff, 0, Wc90b1Z80Rom2 + BankAddress);
+-			ZetMapArea(0xf000, 0xf7ff, 2, Wc90b1Z80Rom2 + BankAddress);
++			Wc90b1Bankswitch(1, d);
+ 			return;
+ 		}
+ 		
+@@ -801,6 +804,8 @@ static INT32 Wc90b1Exit()
+ 	Wc90b1ScrollXLo = 0;
+ 	Wc90b1SoundLatch = 0;
+ 	Wc90b1MSM5205Next = 0;
++
++	Wc90b1Bank[0] = Wc90b1Bank[1] = 0;
+ 	
+ 	return 0;
+ }
+@@ -1090,6 +1095,18 @@ static INT32 Wc90b1Scan(INT32 nAction,INT32 *pnMin)
+ 		SCAN_VAR(Wc90b1ScrollXLo);
+ 	}
+ 
++	if (nAction & ACB_DRIVER_DATA) {
++		SCAN_VAR(Wc90b1Bank);
++	}
++
++	if (nAction & ACB_WRITE) {
++		for (INT32 i = 0; i < 2; i++) {
++			ZetOpen(i);
++			Wc90b1Bankswitch(i, Wc90b1Bank[i]);
++			ZetClose();
++		}
++	}
++
+ 	return 0;
+ }
+ 
+diff --git a/src/burn/drv/pre90s/d_williams.cpp b/src/burn/drv/pre90s/d_williams.cpp
+index 65f3113..665a5f8 100644
+--- a/src/burn/drv/pre90s/d_williams.cpp
++++ b/src/burn/drv/pre90s/d_williams.cpp
+@@ -2758,6 +2758,7 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		SCAN_VAR(rom_bank);
+ 		SCAN_VAR(blaster_video_control);
+ 		SCAN_VAR(blaster_color0);
++		SCAN_VAR(blitter_remap_index);
+ 
+ 		if (lottofun) {
+ 			SCAN_VAR(lotto_motor);
+diff --git a/src/burn/drv/psikyo/d_psikyo.cpp b/src/burn/drv/psikyo/d_psikyo.cpp
+index d47bf0c..aac8e7a 100644
+--- a/src/burn/drv/psikyo/d_psikyo.cpp
++++ b/src/burn/drv/psikyo/d_psikyo.cpp
+@@ -28,6 +28,7 @@ static UINT8 DrvReset = 0;
+ static UINT16 bVBlank;
+ 
+ static INT32 nPsikyoZ80Bank;
++static INT32 nS1945blOkiBank = 0;
+ 
+ static INT32 nSoundlatch, nSoundlatchAck;
+ 
+@@ -782,6 +783,13 @@ static UINT16 __fastcall samuraiaReadWord(UINT32 sekAddress)
+ 
+ // ----------------------------------------------------------------------------
+ 
++static void s1945blOkiBankswitch(INT32 nBank)
++{
++	nS1945blOkiBank = nBank;
++
++	MSM6295SetBank(0, PsikyoSampleROM01 + 0x30000 + nBank * 0x10000, 0x30000, 0x3FFFF);
++}
++
+ static UINT8 __fastcall gunbirdReadByte(UINT32 sekAddress)
+ {
+ 	switch (sekAddress) {
+@@ -860,7 +868,7 @@ static void __fastcall gunbirdWriteByte(UINT32 sekAddress, UINT8 byteValue)
+ 
+ 		case 0xC00019:
+ 			if ((byteValue & 7) >= 5) return;
+-			if (PsikyoHardwareVersion == PSIKYO_HW_S1945BL) MSM6295SetBank(0, PsikyoSampleROM01 + 0x30000 + (byteValue & 7) * 0x10000, 0x30000, 0x3FFFF);
++			if (PsikyoHardwareVersion == PSIKYO_HW_S1945BL) s1945blOkiBankswitch(byteValue & 7);
+ 			break;
+ 
+ 		default: {
+@@ -879,7 +887,7 @@ static void __fastcall gunbirdWriteWord(UINT32 sekAddress, UINT16 wordValue)
+ 		case 0xC00018:
+ 			if (PsikyoHardwareVersion == PSIKYO_HW_S1945BL) MSM6295Write(0, wordValue >> 8);
+ 			if ((wordValue & 7) >= 5) return;
+-			if (PsikyoHardwareVersion == PSIKYO_HW_S1945BL) MSM6295SetBank(0, PsikyoSampleROM01 + 0x30000 + (wordValue & 7) * 0x10000, 0x30000, 0x3FFFF);
++			if (PsikyoHardwareVersion == PSIKYO_HW_S1945BL) s1945blOkiBankswitch(wordValue & 7);
+ 			break;
+ 
+ 		default: {
+@@ -1644,6 +1652,8 @@ static INT32 DrvExit()
+ 
+ 	BurnFree(Mem);
+ 
++	nS1945blOkiBank = 0;
++
+ 	return 0;
+ }
+ 
+@@ -1905,6 +1915,16 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		}
+ 	}
+ 
++	if (nAction & ACB_DRIVER_DATA) {
++		SCAN_VAR(nS1945blOkiBank);
++	}
++
++	if (nAction & ACB_WRITE) {
++		if (PsikyoHardwareVersion == PSIKYO_HW_S1945BL) {
++			s1945blOkiBankswitch(nS1945blOkiBank);
++		}
++	}
++
+ 	return 0;
+ }
+ 
+diff --git a/src/burn/drv/pst90s/d_aerofgt.cpp b/src/burn/drv/pst90s/d_aerofgt.cpp
+index ed9ce85..b4f5702 100644
+--- a/src/burn/drv/pst90s/d_aerofgt.cpp
++++ b/src/burn/drv/pst90s/d_aerofgt.cpp
+@@ -45,6 +45,7 @@ static INT32 scrolly[2];
+ static INT32 bitmap_enable;
+ static INT32 spikes91_lookup;
+ static INT32 bankdata;
++static INT32 okibank = 1; // linear
+ 
+ //#define USE_GGA
+ 
+@@ -967,6 +968,8 @@ static UINT16 __fastcall pspikes_main_read_word(UINT32 address)
+ 
+ static void set_okibank(INT32 data)
+ {
++	okibank = data;
++
+ 	MSM6295SetBank(0, DrvSndROM[0] + data * 0x20000, 0x20000, 0x3ffff);
+ }
+ 
+@@ -3656,6 +3659,8 @@ static INT32 DrvExit()
+ 
+ 	screen_offsets[0] = screen_offsets[1] = 0;
+ 
++	okibank = 1;
++
+ 	return 0;
+ }
+ 
+@@ -4464,6 +4469,7 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		}
+ 
+ 		SCAN_VAR(bankdata);
++		SCAN_VAR(okibank);
+ 		SCAN_VAR(gfxbank);
+ 		SCAN_VAR(spritepalettebank);
+ 		SCAN_VAR(charpalettebank);
+@@ -4486,6 +4492,11 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 				sound_bankswitch(bankdata); // spinalbrk
+ 				ZetClose();
+ 			break;
++
++			case NOZ80_MSM6295:
++			case Z80_MSM6295:
++				set_okibank(okibank);
++			break;
+ 		}
+ 	}
+ 
+diff --git a/src/burn/drv/pst90s/d_airbustr.cpp b/src/burn/drv/pst90s/d_airbustr.cpp
+index d0f1f4c..1e75eee 100644
+--- a/src/burn/drv/pst90s/d_airbustr.cpp
++++ b/src/burn/drv/pst90s/d_airbustr.cpp
+@@ -764,6 +764,7 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 
+ 		BurnYM2203Scan(nAction, pnMin);
+ 		MSM6295Scan(nAction, pnMin);
++		pandora_scan(nAction);
+ 
+ 		BurnRandomScan(nAction);
+ 
+diff --git a/src/burn/drv/pst90s/d_artmagic.cpp b/src/burn/drv/pst90s/d_artmagic.cpp
+index 621082f..10ff4b0 100644
+--- a/src/burn/drv/pst90s/d_artmagic.cpp
++++ b/src/burn/drv/pst90s/d_artmagic.cpp
+@@ -1186,6 +1186,14 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		BurnAcb(&ba);
+ 	}
+ 
++	if (nAction & ACB_DRIVER_DATA) {
++		SCAN_VAR(oki_bank);
++	}
++
++	if (nAction & ACB_WRITE) {
++		set_oki_bank(oki_bank);
++	}
++
+ 	return 0;
+ }
+ 
+diff --git a/src/burn/drv/pst90s/d_discoboy.cpp b/src/burn/drv/pst90s/d_discoboy.cpp
+index a4bb1a2..ceca8e1 100644
+--- a/src/burn/drv/pst90s/d_discoboy.cpp
++++ b/src/burn/drv/pst90s/d_discoboy.cpp
+@@ -533,6 +533,7 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		SCAN_VAR(soundlatch);
+ 		SCAN_VAR(adpcm_toggle);
+ 		SCAN_VAR(adpcm_data);
++		SCAN_VAR(gfxbank);
+ 
+ 		hold_coin.scan();
+ 	}
+diff --git a/src/burn/drv/pst90s/d_f1gp.cpp b/src/burn/drv/pst90s/d_f1gp.cpp
+index 670d274..47538f4 100644
+--- a/src/burn/drv/pst90s/d_f1gp.cpp
++++ b/src/burn/drv/pst90s/d_f1gp.cpp
+@@ -1224,6 +1224,8 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 	}
+ 
+ 	if (nAction & ACB_WRITE) {
++		memset (DrvBgDirty, 1, 0x1000); // the background is drawn once and kept
++
+ 		if (nScreenStartY) {
+ 			for (INT32 i = 0; i < 0x40000; i+=2) {
+ 				expand_dynamic_tiles(i);
+diff --git a/src/burn/drv/pst90s/d_galpanic.cpp b/src/burn/drv/pst90s/d_galpanic.cpp
+index d4ef02c..9bc2de1 100644
+--- a/src/burn/drv/pst90s/d_galpanic.cpp
++++ b/src/burn/drv/pst90s/d_galpanic.cpp
+@@ -545,6 +545,7 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		MSM6295Scan(nAction, pnMin);
+ 		BurnWatchdogScan(nAction);
+ 		kaneko_hit_calc_scan(nAction);
++		pandora_scan(nAction);
+ 
+ 		SCAN_VAR(nOKIBank);
+ 
+diff --git a/src/burn/drv/pst90s/d_gstream.cpp b/src/burn/drv/pst90s/d_gstream.cpp
+index f93106b..996c5d3 100644
+--- a/src/burn/drv/pst90s/d_gstream.cpp
++++ b/src/burn/drv/pst90s/d_gstream.cpp
+@@ -494,7 +494,9 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 	}
+ 
+ 	if (nAction & ACB_WRITE) {
+-		set_okibank(okibank);
++		UINT8 bank = okibank;
++		okibank = ~bank; // force the banks to be set
++		set_okibank(bank);
+ 	}
+ 
+ 	if (nAction & ACB_NVRAM) {
+diff --git a/src/burn/drv/pst90s/d_hyperpac.cpp b/src/burn/drv/pst90s/d_hyperpac.cpp
+index 588e928..5251114 100644
+--- a/src/burn/drv/pst90s/d_hyperpac.cpp
++++ b/src/burn/drv/pst90s/d_hyperpac.cpp
+@@ -59,6 +59,8 @@ static INT32 nCyclesSegment;
+ 
+ static INT32 Snowbro3MusicPlaying;
+ static INT32 Snowbro3Music;
++static INT32 Snowbro3MusicBank = 0;
++static INT32 TwinadvOkiBank = 0;
+ 
+ static struct BurnInputInfo HyperpacInputList[] = {
+ 	{"P1 Coin"           , BIT_DIGITAL  , HyperpacInputPort2 + 2, "p1 coin"   },
+@@ -1512,6 +1514,13 @@ static INT32 HoneydolSynchroniseStream(INT32 nSoundRate)
+ 	return (INT64)ZetTotalCycles() * nSoundRate / 4000000;
+ }
+ 
++static void Snowbro3SetMusicBank(INT32 offset)
++{
++	Snowbro3MusicBank = offset;
++
++	if (offset) memcpy(MSM6295ROM + 0x20000, MSM6295ROM + offset, 0x20000);
++}
++
+ static void Snowbro3PlayMusic(INT32 data)
+ {
+ 	Snowbro3Music = data;
+@@ -1520,25 +1529,25 @@ static void Snowbro3PlayMusic(INT32 data)
+ 
+ 	switch (data) {
+ 		case 0x23: {
+-			memcpy(MSM6295ROM + 0x20000, MSM6295ROM + 0x80000, 0x20000);
++			Snowbro3SetMusicBank(0x80000);
+ 			Snowbro3MusicPlaying = 1;
+ 			break;
+ 		}
+ 
+ 		case 0x24: {
+-			memcpy(MSM6295ROM + 0x20000, MSM6295ROM + 0xa0000, 0x20000);
++			Snowbro3SetMusicBank(0xa0000);
+ 			Snowbro3MusicPlaying = 1;
+ 			break;
+ 		}
+ 
+ 		case 0x25: {
+-			memcpy(MSM6295ROM + 0x20000, MSM6295ROM + 0xc0000, 0x20000);
++			Snowbro3SetMusicBank(0xc0000);
+ 			Snowbro3MusicPlaying = 1;
+ 			break;
+ 		}
+ 
+ 		case 0x26: {
+-			memcpy(MSM6295ROM + 0x20000, MSM6295ROM + 0x80000, 0x20000);
++			Snowbro3SetMusicBank(0x80000);
+ 			Snowbro3MusicPlaying = 1;
+ 			break;
+ 		}
+@@ -1550,7 +1559,7 @@ static void Snowbro3PlayMusic(INT32 data)
+ 		case 0x2b:
+ 		case 0x2c:
+ 		case 0x2d: {
+-			memcpy(MSM6295ROM + 0x20000, MSM6295ROM + 0xc0000, 0x20000);
++			Snowbro3SetMusicBank(0xc0000);
+ 			Snowbro3MusicPlaying = 1;
+ 			break;
+ 		}
+@@ -1923,6 +1932,13 @@ static UINT8 __fastcall TwinadvZ80PortRead(UINT16 a)
+ 	return 0;
+ }
+ 
++static void TwinadvSetOkiBank(INT32 data)
++{
++	TwinadvOkiBank = data & 0x02;
++
++	MSM6295SetBank(0, MSM6295ROM + (TwinadvOkiBank ? 0x40000 : 0), 0x00000, 0x3ffff);
++}
++
+ static void __fastcall TwinadvZ80PortWrite(UINT16 a, UINT8 d)
+ {
+ 	a &= 0xff;
+@@ -1934,8 +1950,7 @@ static void __fastcall TwinadvZ80PortWrite(UINT16 a, UINT8 d)
+ 		}
+ 
+ 		case 0x04: {
+-			INT32 bank = (d &0x02) >> 1;
+-			memcpy(MSM6295ROM + 0x00000, MSM6295ROM + (0x40000 * bank), 0x40000);
++			TwinadvSetOkiBank(d);
+ 			return;
+ 		}
+ 
+@@ -3169,6 +3184,8 @@ static INT32 HyperpacExit()
+ 	Snowbro3 = 0;
+ 	ballboy3p = 0;
+ 
++	TwinadvOkiBank = 0;
++
+ 	return 0;
+ }
+ 
+@@ -3193,6 +3210,8 @@ static INT32 SnowbrosExit()
+ 	Snowbro3MusicPlaying = 0;
+ 	Snowbro3 = 0;
+ 
++	Snowbro3MusicBank = 0;
++
+ 	return 0;
+ }
+ 
+@@ -4187,6 +4206,14 @@ static INT32 HyperpacScan(INT32 nAction, INT32 *pnMin)
+ 		SCAN_VAR(HyperpacDip);
+ 	}
+ 
++	if (nAction & ACB_DRIVER_DATA) {
++		SCAN_VAR(TwinadvOkiBank);
++	}
++
++	if (nAction & ACB_WRITE) {
++		if (Twinadv) TwinadvSetOkiBank(TwinadvOkiBank);
++	}
++
+ 	return 0;
+ }
+ 
+@@ -4252,6 +4279,14 @@ static INT32 Snowbro3Scan(INT32 nAction, INT32 *pnMin)
+ 		SCAN_VAR(Snowbro3MusicPlaying);
+ 	}
+ 
++	if (nAction & ACB_DRIVER_DATA) {
++		SCAN_VAR(Snowbro3MusicBank);
++	}
++
++	if (nAction & ACB_WRITE) {
++		Snowbro3SetMusicBank(Snowbro3MusicBank);
++	}
++
+ 	return 0;
+ }
+ 
+diff --git a/src/burn/drv/pst90s/d_legionna.cpp b/src/burn/drv/pst90s/d_legionna.cpp
+index b0baade..c3c4bea 100644
+--- a/src/burn/drv/pst90s/d_legionna.cpp
++++ b/src/burn/drv/pst90s/d_legionna.cpp
+@@ -2103,6 +2103,12 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		SCAN_VAR(nExtraCycles);
+ 	}
+ 
++	if (nAction & ACB_WRITE) {
++		INT32 bank = sample_bank;
++		sample_bank = -1;
++		sample_bankswitch(bank);
++	}
++
+ 	return 0;
+ }
+ 
+diff --git a/src/burn/drv/pst90s/d_metro.cpp b/src/burn/drv/pst90s/d_metro.cpp
+index 2f2c0ff..244a3fe 100644
+--- a/src/burn/drv/pst90s/d_metro.cpp
++++ b/src/burn/drv/pst90s/d_metro.cpp
+@@ -3163,8 +3163,12 @@ static UINT8 __fastcall vmetal_read_byte(UINT32 address)
+ 	return 0;
+ }
+ 
++static INT32 sound_bankdata;
++
+ static void z80_bankswitch(INT32 data)
+ {
++	sound_bankdata = data;
++
+ 	INT32 bank = (data & 0x3) * 0x4000 + 0x10000;
+ 
+ 	ZetMapMemory(DrvZ80ROM + bank,	0x8000, 0xbfff, MAP_ROM);
+@@ -3642,6 +3646,8 @@ static INT32 metro_upd7810_callback(INT32 , INT32 )
+ 
+ static void metro_sound_bankswitch(INT32 data)
+ {
++	sound_bankdata = data;
++
+ 	INT32 bank = ((data >> 4) & 0x7) * 0x4000;
+ 
+ 	upd7810MapMemory(DrvUpdROM + bank, 0x4000, 0x7fff, MAP_ROM);
+@@ -4419,6 +4425,8 @@ static INT32 DrvExit()
+ 	ymf278bint = 0;
+ 	bangballmode = 0;
+ 
++	sound_bankdata = 0;
++
+ 	return 0;
+ }
+ 
+@@ -4792,6 +4800,30 @@ static INT32 DrvScan(INT32 nAction,INT32 *pnMin)
+ 		SCAN_VAR(updportB_data);
+ 	}
+ 
++	if (nAction & ACB_WRITE && ~nAction & ACB_RUNAHEAD) {
++		if (has_zoom) GenericTilemapAllTilesDirty(0); // redraw roz layer
++	}
++
++	if (nAction & ACB_DRIVER_DATA) {
++		SCAN_VAR(sound_bankdata);
++	}
++
++	if (nAction & ACB_WRITE) {
++		switch (sound_system)
++		{
++			case 1:
++				ZetOpen(0);
++				z80_bankswitch(sound_bankdata);
++				ZetClose();
++			break;
++
++			case 2:
++			case 5:
++				metro_sound_bankswitch(sound_bankdata);
++			break;
++		}
++	}
++
+  	return 0;
+ }
+ 
+diff --git a/src/burn/drv/pst90s/d_nmk16.cpp b/src/burn/drv/pst90s/d_nmk16.cpp
+index aba60f1..098db6d 100644
+--- a/src/burn/drv/pst90s/d_nmk16.cpp
++++ b/src/burn/drv/pst90s/d_nmk16.cpp
+@@ -3756,9 +3756,13 @@ static void __fastcall hachamf_main_write_byte(UINT32 address, UINT8 data)
+ //-----------------------------------------------------------------------------------------------------
+ 
+ 
++static INT32 oki_copy_bank[2] = { -1, -1 }; // nothing copied yet
++static INT32 firehawk_bank = -1;
++
+ static void tharrier_sound_bankswitch(UINT8 *rom, INT32 bank)
+ {
+ 	if (bank < 3) {
++		oki_copy_bank[(rom == DrvSndROM1) ? 1 : 0] = bank;
+ 		memcpy (rom + 0x20000, rom + 0x40000 + (bank * 0x20000), 0x20000);
+ 	}
+ }
+@@ -3905,15 +3909,20 @@ static UINT8 __fastcall afega_sound_read(UINT16 address)
+ 	return 0;
+ }
+ 
++static void firehawk_okibank(INT32 bank)
++{
++	firehawk_bank = bank;
++
++	memcpy (DrvSndROM1, DrvSndROM1 + 0x40000 + (bank * 0x40000), 0x40000);
++}
++
+ static void __fastcall firehawk_sound_write(UINT16 address, UINT8 data)
+ {
+ 	switch (address)
+ 	{
+ 		case 0xfff2:
+-			if (data == 0xfe)
+-				memcpy (DrvSndROM1, DrvSndROM1 + 0x40000, 0x40000);
+-			else if(data == 0xff)
+-				memcpy (DrvSndROM1, DrvSndROM1 + 0x80000, 0x40000);
++			if (data == 0xfe || data == 0xff)
++				firehawk_okibank(data & 1);
+ 		return;
+ 
+ 		case 0xfff8:
+@@ -4769,6 +4778,8 @@ static INT32 CommonExit()
+ 
+ 	Dolmenk = 0;
+ 
++	oki_copy_bank[0] = oki_copy_bank[1] = firehawk_bank = -1;
++
+ 	return 0;
+ }
+ 
+@@ -5571,6 +5582,9 @@ static INT32 DrvFrame() // tharrier, manybloc
+ 	return 0;
+ }
+ 
++static INT32 raphero_bank = -1; // not mapped yet
++static void raphero_sound_bankswitch(INT32 data);
++
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
+@@ -5593,6 +5607,13 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		SekScan(nAction);
+ 		if (strcmp(BurnDrvGetTextA(DRV_NAME), "raphero") == 0 || strcmp(BurnDrvGetTextA(DRV_NAME), "rapheroa") == 0 || strcmp(BurnDrvGetTextA(DRV_NAME), "arcadian") == 0) {
+ 			tlcs90Scan(nAction);
++			SCAN_VAR(raphero_bank);
++
++			if ((nAction & ACB_WRITE) && raphero_bank != -1) {
++				tlcs90Open(0);
++				raphero_sound_bankswitch(raphero_bank);
++				tlcs90Close();
++			}
+ 		}
+ 
+ 		if (AFEGA_SYS) {
+@@ -5630,6 +5651,14 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		}
+ 
+ 		SCAN_VAR(nExtraCycles);
++		if (Tharriermode) {
++			SCAN_VAR(prot_count);
++			SCAN_VAR(oki_copy_bank);
++		}
++
++		if (AFEGA_SYS) {
++			SCAN_VAR(firehawk_bank);
++		}
+ 	}
+ 
+ 	if (nAction & ACB_WRITE) {
+@@ -5637,6 +5666,10 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 			ssmissin_okibank(*okibank);
+ 		}
+ 
++		if (oki_copy_bank[0] != -1) tharrier_sound_bankswitch(DrvSndROM0, oki_copy_bank[0]);
++		if (oki_copy_bank[1] != -1) tharrier_sound_bankswitch(DrvSndROM1, oki_copy_bank[1]);
++		if (firehawk_bank != -1) firehawk_okibank(firehawk_bank);
++
+ 		if (Macross2Sound || Tomagicmode) {
+ 			ZetOpen(0);
+ 			macross2_sound_bank(*soundbank);
+@@ -10968,6 +11001,8 @@ static UINT16 __fastcall raphero_main_read_word(UINT32 address)
+ 
+ static void raphero_sound_bankswitch(INT32 data)
+ {
++	raphero_bank = data & 0x07;
++
+ 	INT32 nBank = ((data & 0x07) * 0x4000) + 0x10000;
+ 
+ 	tlcs90MapMemory(DrvZ80ROM + nBank, 0x8000, 0xbfff, MAP_ROM);
+@@ -11112,6 +11147,8 @@ static INT32 RapheroInit()
+ 	SekClose();
+ 
+ 	tlcs90Init(0, 8000000);
++	raphero_bank = -1;
++
+ 	tlcs90Open(0);
+ 	tlcs90MapMemory(DrvZ80ROM,	0x0000, 0x7fff, MAP_ROM);
+ 	tlcs90MapMemory(DrvZ80RAM,	0xe000, 0xffff, MAP_RAM);
+diff --git a/src/burn/drv/pst90s/d_shadfrce.cpp b/src/burn/drv/pst90s/d_shadfrce.cpp
+index b1b0b88..5accbbc 100644
+--- a/src/burn/drv/pst90s/d_shadfrce.cpp
++++ b/src/burn/drv/pst90s/d_shadfrce.cpp
+@@ -862,6 +862,8 @@ static INT32 shadfrceScan(INT32 nAction,INT32 *pnMin)
+ 		// recalc palette and brightness
+ 		for(INT32 i=0;i<0x4000;i++) CalcCol(i);
+ 
++		GenericTilemapSetScrollRows(1, raster_irq_enable ? 16*32 : 1);
++
+ 		shadfrceZWrite(0xe800, okibank); // set oki bank
+ 	}
+ 
+diff --git a/src/burn/drv/pst90s/d_speedspn.cpp b/src/burn/drv/pst90s/d_speedspn.cpp
+index 33a1a00..ac6b903 100644
+--- a/src/burn/drv/pst90s/d_speedspn.cpp
++++ b/src/burn/drv/pst90s/d_speedspn.cpp
+@@ -569,6 +569,8 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		ZetScan(nAction);
+ 
+ 		MSM6295Scan(nAction, pnMin);
++
++		SCAN_VAR(black_color);
+ 	}
+ 
+ 	if (nAction & ACB_WRITE) {
+diff --git a/src/burn/drv/pst90s/d_ssv.cpp b/src/burn/drv/pst90s/d_ssv.cpp
+index 6fa4269..daadb56 100644
+--- a/src/burn/drv/pst90s/d_ssv.cpp
++++ b/src/burn/drv/pst90s/d_ssv.cpp
+@@ -4042,15 +4042,17 @@ static INT32 eaglshtScan(INT32 nAction, INT32 *pnMin)
+ 		BurnAcb(&ba);
+ 	}
+ 
+-	if (nAction & ACB_WRITE)
++	INT32 nRet = DrvScan(nAction,pnMin);
++
++	if (nAction & ACB_WRITE) // after DrvScan(), the banks are in its ram
+ 	{
+ 		v60Open(0);
+ 		eaglshot_gfxram_bank(eaglshot_bank[0]);
+-		eaglshot_gfxram_bank(eaglshot_bank[1]);
++		eaglshot_gfxrom_bank(eaglshot_bank[1]);
+ 		v60Close();
+ 	}
+ 
+-	return DrvScan(nAction,pnMin);
++	return nRet;
+ }
+ 
+ 
+diff --git a/src/burn/drv/pst90s/d_unico.cpp b/src/burn/drv/pst90s/d_unico.cpp
+index ca1fead..5bec6f0 100644
+--- a/src/burn/drv/pst90s/d_unico.cpp
++++ b/src/burn/drv/pst90s/d_unico.cpp
+@@ -1724,6 +1724,12 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		SCAN_VAR(DrvInput);
+ 		SCAN_VAR(DrvOkiBank);
+ 		SCAN_VAR(gun_entropy);
++		SCAN_VAR(DrvScrollX0);
++		SCAN_VAR(DrvScrollX1);
++		SCAN_VAR(DrvScrollX2);
++		SCAN_VAR(DrvScrollY0);
++		SCAN_VAR(DrvScrollY1);
++		SCAN_VAR(DrvScrollY2);
+ 	}
+ 
+ 	return 0;
+diff --git a/src/burn/drv/pst90s/d_vamphalf.cpp b/src/burn/drv/pst90s/d_vamphalf.cpp
+index 783e684..abd10de 100644
+--- a/src/burn/drv/pst90s/d_vamphalf.cpp
++++ b/src/burn/drv/pst90s/d_vamphalf.cpp
+@@ -1410,6 +1410,7 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 			break;
+ 
+ 			case 2:
++				mcs51_scan(nAction);
+ 				qs1000_scan(nAction, pnMin);
+ 			break;
+ 		}
+diff --git a/src/burn/drv/sega/d_segas32.cpp b/src/burn/drv/sega/d_segas32.cpp
+index ddc12b7..02d4a38 100644
+--- a/src/burn/drv/sega/d_segas32.cpp
++++ b/src/burn/drv/sega/d_segas32.cpp
+@@ -5080,6 +5080,13 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		ZetMapMemory(DrvZ80ROM + sound_bank * 0x2000, 0xa000, 0xbfff, MAP_ROM);
+ 		ZetClose();
+ 
++		if (~nAction & ACB_RUNAHEAD) {
++			// the cached pages were drawn from the previous video ram
++			for (INT32 i = 0; i < 32; i++) {
++				tmap_cache[i].page = 0xff;
++			}
++		}
++
+ 		// force sprite update
+ 		sprite_erase_buffer();
+ 		sprite_swap_buffers();
+diff --git a/src/burn/drv/sega/d_turbo.cpp b/src/burn/drv/sega/d_turbo.cpp
+index ebf9669..b6fb1d8 100644
+--- a/src/burn/drv/sega/d_turbo.cpp
++++ b/src/burn/drv/sega/d_turbo.cpp
+@@ -2451,6 +2451,7 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		SCAN_VAR(turbo_bsel);
+ 		SCAN_VAR(turbo_accel);
+ 		SCAN_VAR(sound_data);
++		SCAN_VAR(sound_mute);
+ 		SCAN_VAR(ppi_data);
+ 		
+ 		SCAN_VAR(subroc3d_ply);
+diff --git a/src/burn/drv/taito/d_ashnojoe.cpp b/src/burn/drv/taito/d_ashnojoe.cpp
+index 15fcb33..844013a 100644
+--- a/src/burn/drv/taito/d_ashnojoe.cpp
++++ b/src/burn/drv/taito/d_ashnojoe.cpp
+@@ -218,10 +218,14 @@ void DrvYM2203WritePortA(UINT32, UINT32 d)
+ 	MSM5205ResetWrite(0, !(d & 0x01));
+ }
+ 
++static INT32 sound_bank = 0;
++
+ void DrvYM2203WritePortB(UINT32, UINT32 d)
+ {
+ 	if (ZetGetActive() == -1) return; // fix crash on init
+ 
++	sound_bank = d & 0x0f;
++
+ 	INT32 bank = (d & 0x0f) * 0x8000;
+ 
+ 	ZetMapArea(0x8000, 0xffff, 0, DrvZ80Banks + bank);
+@@ -420,6 +424,8 @@ static INT32 DrvExit()
+ 
+ 	BurnFree(AllMem);
+ 
++	sound_bank = 0;
++
+ 	return 0;
+ }
+ 
+@@ -615,6 +621,16 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		MSM5205Scan(nAction, pnMin);
+ 	}
+ 
++	if (nAction & ACB_DRIVER_DATA) {
++		SCAN_VAR(sound_bank);
++	}
++
++	if (nAction & ACB_WRITE) {
++		ZetOpen(0);
++		DrvYM2203WritePortB(0, sound_bank);
++		ZetClose();
++	}
++
+ 	return 0;
+ }
+ 
+diff --git a/src/burn/drv/taito/d_bublbobl.cpp b/src/burn/drv/taito/d_bublbobl.cpp
+index 6b267ff..9d51336 100644
+--- a/src/burn/drv/taito/d_bublbobl.cpp
++++ b/src/burn/drv/taito/d_bublbobl.cpp
+@@ -3066,9 +3066,11 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		SCAN_VAR(IC43A);
+ 		SCAN_VAR(IC43B);
+ 		SCAN_VAR(DrvSoundStatus);
++		SCAN_VAR(DrvSoundStatusPending);
+ 		SCAN_VAR(DrvSoundNmiEnable);
+ 		SCAN_VAR(DrvSoundNmiPending);
+ 		SCAN_VAR(DrvSoundLatch);
++		SCAN_VAR(DrvSoundLatchPending);
+ 		SCAN_VAR(ddr1);
+ 		SCAN_VAR(ddr2);
+ 		SCAN_VAR(ddr3);
+diff --git a/src/burn/drv/taito/d_buggychl.cpp b/src/burn/drv/taito/d_buggychl.cpp
+index 5c0b926..b6bb91c 100644
+--- a/src/burn/drv/taito/d_buggychl.cpp
++++ b/src/burn/drv/taito/d_buggychl.cpp
+@@ -1005,6 +1005,10 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		bankswitch(bankdata);
+ 		spritelut_bankswitch(spritelut_bank << 4);
+ 		ZetClose();
++
++		sound_control_0_w(ta7630_snd_ctrl0);
++		AY0_PortA_write(0, ta7630_snd_ctrl1);
++		AY1_PortA_write(0, ta7630_snd_ctrl2);
+ 	}
+ 
+ 	return 0;
+diff --git a/src/burn/drv/taito/d_darius2.cpp b/src/burn/drv/taito/d_darius2.cpp
+index 8dfc48d..560ab35 100644
+--- a/src/burn/drv/taito/d_darius2.cpp
++++ b/src/burn/drv/taito/d_darius2.cpp
+@@ -1252,6 +1252,20 @@ static void bank_switch(INT32 data)
+ 	ZetMapMemory(TaitoZ80Rom1 + 0x4000 + (((TaitoZ80Bank - 1) & 7) * 0x4000), 0x4000, 0x7fff, MAP_ROM);
+ }
+ 
++static INT32 Darius2Volume[4] = { -1, -1, -1, -1 }; // -1: not written yet
++
++static void Darius2SetVolume(INT32 num, INT32 d)
++{
++	Darius2Volume[num] = d;
++
++	switch (num) {
++		case 0: BurnYM2610SetLeftVolume(BURN_SND_YM2610_YM2610_ROUTE_1, Darius2YM2610Route1MasterVol * d / 255.0); return;
++		case 1: BurnYM2610SetRightVolume(BURN_SND_YM2610_YM2610_ROUTE_1, Darius2YM2610Route1MasterVol * d / 255.0); return;
++		case 2: BurnYM2610SetLeftVolume(BURN_SND_YM2610_YM2610_ROUTE_2, Darius2YM2610Route1MasterVol * d / 255.0); return;
++		case 3: BurnYM2610SetRightVolume(BURN_SND_YM2610_YM2610_ROUTE_2, Darius2YM2610Route1MasterVol * d / 255.0); return;
++	}
++}
++
+ static void __fastcall Darius2Z80Write(UINT16 a, UINT8 d)
+ {
+ 	switch (a) {
+@@ -1286,22 +1300,22 @@ static void __fastcall Darius2Z80Write(UINT16 a, UINT8 d)
+ 		}
+ 
+ 		case 0xe400: {
+-			BurnYM2610SetLeftVolume(BURN_SND_YM2610_YM2610_ROUTE_1, Darius2YM2610Route1MasterVol * d / 255.0);
++			Darius2SetVolume(0, d);
+ 			return;
+ 		}
+ 
+ 		case 0xe401: {
+-			BurnYM2610SetRightVolume(BURN_SND_YM2610_YM2610_ROUTE_1, Darius2YM2610Route1MasterVol * d / 255.0);
++			Darius2SetVolume(1, d);
+ 			return;
+ 		}
+ 
+ 		case 0xe402: {
+-			BurnYM2610SetLeftVolume(BURN_SND_YM2610_YM2610_ROUTE_2, Darius2YM2610Route1MasterVol * d / 255.0);
++			Darius2SetVolume(2, d);
+ 			return;
+ 		}
+ 
+ 		case 0xe403: {
+-			BurnYM2610SetRightVolume(BURN_SND_YM2610_YM2610_ROUTE_2, Darius2YM2610Route1MasterVol * d / 255.0);
++			Darius2SetVolume(3, d);
+ 			return;
+ 		}
+ 
+@@ -1681,6 +1695,8 @@ static INT32 Darius2Exit()
+ {
+ 	Ninjaw = 0;
+ 	Warriorb = 0;
++	for (INT32 i = 0; i < 4; i++) Darius2Volume[i] = -1;
++
+ 	return TaitoExit();
+ }
+ 
+@@ -1965,6 +1981,16 @@ static INT32 Darius2Scan(INT32 nAction, INT32 *pnMin)
+ 		ZetClose();
+ 	}
+ 
++	if (nAction & ACB_DRIVER_DATA) {
++		SCAN_VAR(Darius2Volume);
++	}
++
++	if (nAction & ACB_WRITE) {
++		for (INT32 i = 0; i < 4; i++) {
++			if (Darius2Volume[i] != -1) Darius2SetVolume(i, Darius2Volume[i]);
++		}
++	}
++
+ 	return 0;
+ }
+ 
+diff --git a/src/burn/drv/taito/d_flstory.cpp b/src/burn/drv/taito/d_flstory.cpp
+index 977dd56..ab11cc3 100644
+--- a/src/burn/drv/taito/d_flstory.cpp
++++ b/src/burn/drv/taito/d_flstory.cpp
+@@ -549,17 +549,22 @@ static struct BurnDIPInfo VictnineDIPList[]=
+ 
+ STDDIPINFO(Victnine)
+ 
+-static void gfxctrl_write(INT32 data) // victnine, rumba
++static void palette_bankswitch()
+ {
+-	m_gfxctrl = data;
+-
+-	INT32 bank = (data & 0x20) << 3;
++	INT32 bank = (m_gfxctrl & 0x20) << 3;
+ 
+ 	ZetMapArea(0xdd00, 0xddff, 0, DrvPalRAM + 0x000 + bank);
+ 	ZetMapArea(0xdd00, 0xddff, 1, DrvPalRAM + 0x000 + bank);
+ 
+ 	ZetMapArea(0xde00, 0xdeff, 0, DrvPalRAM + 0x200 + bank);
+ 	ZetMapArea(0xde00, 0xdeff, 1, DrvPalRAM + 0x200 + bank);
++}
++
++static void gfxctrl_write(INT32 data) // victnine, rumba
++{
++	m_gfxctrl = data;
++
++	palette_bankswitch();
+ 
+ 	if (select_game == 3) {
+ 		char_bank = 0;
+@@ -806,6 +811,9 @@ static INT32 DrvDoReset()
+ 	pending_nmi = 0;
+ 	char_bank = 0;
+ 
++	// the low nibble is not used: 0x01 = not written yet
++	m_snd_ctrl0 = m_snd_ctrl1 = m_snd_ctrl2 = 0x01;
++
+ 	HiscoreReset();
+ 
+ 	return 0;
+@@ -1054,6 +1062,8 @@ static INT32 DrvExit()
+ 
+ 	BurnFreeMemIndex();
+ 
++	m_gfxctrl = 0;
++
+ 	return 0;
+ }
+ 
+@@ -1340,6 +1350,20 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		SCAN_VAR(m_snd_ctrl2);
+ 	}
+ 
++	if (nAction & ACB_DRIVER_DATA) {
++		SCAN_VAR(m_gfxctrl);
++	}
++
++	if (nAction & ACB_WRITE) {
++		ZetOpen(0);
++		palette_bankswitch();
++		ZetClose();
++
++		if (m_snd_ctrl0 != 0x01) sound_volume0(m_snd_ctrl0);
++		if (m_snd_ctrl1 != 0x01) sound_volume1(m_snd_ctrl1);
++		if (m_snd_ctrl2 != 0x01) AY8910SetAllRoutes(0, m_vol_ctrl[(m_snd_ctrl2 >> 4) & 15] / ay_vol_divider, BURN_SND_ROUTE_BOTH);
++	}
++
+ 	return 0;
+ }
+ 
+diff --git a/src/burn/drv/taito/d_lkage.cpp b/src/burn/drv/taito/d_lkage.cpp
+index b972fe0..d076838 100644
+--- a/src/burn/drv/taito/d_lkage.cpp
++++ b/src/burn/drv/taito/d_lkage.cpp
+@@ -865,6 +865,7 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		SCAN_VAR(flipscreen_y);
+ 		SCAN_VAR(DrvNmiEnable);
+ 		SCAN_VAR(pending_nmi);
++		SCAN_VAR(FakeMCUVal);
+ 
+ 		SCAN_VAR(nExtraCycles);
+ 	}
+diff --git a/src/burn/drv/taito/d_othunder.cpp b/src/burn/drv/taito/d_othunder.cpp
+index 3f03c5a..2c8d5d0 100644
+--- a/src/burn/drv/taito/d_othunder.cpp
++++ b/src/burn/drv/taito/d_othunder.cpp
+@@ -973,6 +973,10 @@ static INT32 OthunderScan(INT32 nAction, INT32 *pnMin)
+ 		ZetOpen(0);
+ 		bankswitch(TaitoZ80Bank);
+ 		ZetClose();
++
++		if (OthunderPan[0] | OthunderPan[1] | OthunderPan[2] | OthunderPan[3]) {
++			OthunderZ80Write(0xe400, OthunderPan[0]);
++		}
+ 	}
+ 
+ 	return 0;
+diff --git a/src/burn/drv/taito/d_taitomisc.cpp b/src/burn/drv/taito/d_taitomisc.cpp
+index 32c469b..d0cdc7b 100644
+--- a/src/burn/drv/taito/d_taitomisc.cpp
++++ b/src/burn/drv/taito/d_taitomisc.cpp
+@@ -3718,6 +3718,15 @@ static UINT8 __fastcall OpwolfZ80Read(UINT16 a)
+ 	return 0;
+ }
+ 
++static INT32 OpwolfYM2151Volume[2] = { -1, -1 }; // -1: not written yet
++
++static void OpwolfSetYM2151Volume(INT32 num, INT32 d)
++{
++	OpwolfYM2151Volume[num] = d;
++
++	BurnYM2151SetRoute(num ? BURN_SND_YM2151_YM2151_ROUTE_2 : BURN_SND_YM2151_YM2151_ROUTE_1, (double)((double)d / 256), num ? BURN_SND_ROUTE_RIGHT : BURN_SND_ROUTE_LEFT);
++}
++
+ static void __fastcall OpwolfZ80Write(UINT16 a, UINT8 d)
+ {
+ 	switch (a) {
+@@ -3792,14 +3801,14 @@ static void __fastcall OpwolfZ80Write(UINT16 a, UINT8 d)
+ 		case 0xd000: {
+ 			MSM5205SetLeftVolume(0, (double)((double)d / 256) - 0.10);
+ 			MSM5205SetLeftVolume(1, (double)((double)d / 256) - 0.10);
+-			BurnYM2151SetRoute(BURN_SND_YM2151_YM2151_ROUTE_1, (double)((double)d / 256), BURN_SND_ROUTE_LEFT);
++			OpwolfSetYM2151Volume(0, d);
+ 			return;
+ 		}
+ 
+ 		case 0xe000: {
+ 			MSM5205SetRightVolume(0, (double)((double)d / 256) - 0.10);
+ 			MSM5205SetRightVolume(1, (double)((double)d / 256) - 0.10);
+-			BurnYM2151SetRoute(BURN_SND_YM2151_YM2151_ROUTE_2, (double)((double)d / 256), BURN_SND_ROUTE_RIGHT);
++			OpwolfSetYM2151Volume(1, d);
+ 			return;
+ 		}
+ 	}
+@@ -5263,6 +5272,8 @@ static INT32 TaitoMiscExit()
+ 
+ 	BurnFree(pTopspeedTempDraw);
+ 
++	OpwolfYM2151Volume[0] = OpwolfYM2151Volume[1] = -1;
++
+ 	return TaitoExit();
+ }
+ 
+@@ -6047,6 +6058,8 @@ static INT32 TaitoMiscScan(INT32 nAction, INT32 *pnMin)
+ 		SCAN_VAR(DariusCoinWord);
+ 		SCAN_VAR(DariusVol);
+ 		SCAN_VAR(DariusPan);
++		SCAN_VAR(VolfiedVidCtrl);
++		SCAN_VAR(VolfiedVidMask);
+ 		SCAN_VAR(PC090OJSpriteCtrl);	// for jumping
+ 
+ 		z80ctcmini_scan();
+@@ -6074,6 +6087,17 @@ static INT32 TaitoMiscScan(INT32 nAction, INT32 *pnMin)
+ 		ZetClose();
+ 	}
+ 
++	if (TaitoMakeInputsFunction == OpwolfMakeInputs) {
++		if (nAction & ACB_DRIVER_DATA) {
++			SCAN_VAR(OpwolfYM2151Volume);
++		}
++
++		if (nAction & ACB_WRITE) {
++			if (OpwolfYM2151Volume[0] != -1) OpwolfSetYM2151Volume(0, OpwolfYM2151Volume[0]);
++			if (OpwolfYM2151Volume[1] != -1) OpwolfSetYM2151Volume(1, OpwolfYM2151Volume[1]);
++		}
++	}
++
+ 	return 0;
+ }
+ 
+diff --git a/src/burn/drv/taito/taitof3_snd.cpp b/src/burn/drv/taito/taitof3_snd.cpp
+index 242b9c1..5a7208d 100644
+--- a/src/burn/drv/taito/taitof3_snd.cpp
++++ b/src/burn/drv/taito/taitof3_snd.cpp
+@@ -42,6 +42,7 @@ static UINT32 TaitoF3SoundIRQhz;
+ #define IRQ_DEFAULT_HZ      16000000
+ 
+ static INT32 TaitoF3CpuNum = 2;
++static INT32 TaitoF3KiramekiBank = -1;
+ 
+ static INT32 nCyclesExtra;
+ static INT32 nCyclesDone;
+@@ -325,6 +326,7 @@ void TaitoF3SoundReset()
+ 
+ void TaitoF3SoundExit()
+ {
++	TaitoF3KiramekiBank = -1;
+ 	// do not exit Sek here! All known F3 sound drivers have m68ec020 as main!
+ 
+ 	TaitoF3SoundRom = NULL;
+@@ -344,6 +346,8 @@ void TaitoF3SoundExit()
+ 
+ void TaitoF3SetBankKirameki(INT32 bank)
+ {
++	TaitoF3KiramekiBank = bank;
++
+ 	SekCPUPush(TaitoF3CpuNum);
+ 	SekMapMemory(TaitoF3SoundRom + 0x000000 + (bank * 0x20000), 0xc20000, 0xc3ffff, MAP_ROM);
+ 	SekCPUPop();
+@@ -454,5 +458,15 @@ INT32 TaitoF3SoundScan(INT32 nAction, INT32 *pnMin)
+ 		SCAN_VAR(nCyclesExtra);
+ 	}
+ 
++	if (nAction & ACB_DRIVER_DATA) {
++		SCAN_VAR(TaitoF3KiramekiBank);
++	}
++
++	if (nAction & ACB_WRITE) {
++		if (TaitoF3KiramekiBank != -1) {
++			TaitoF3SetBankKirameki(TaitoF3KiramekiBank);
++		}
++	}
++
+ 	return 0;
+ }
+diff --git a/src/burn/drv/taito/tc0480scp.cpp b/src/burn/drv/taito/tc0480scp.cpp
+index b3f1dfa..260e089 100644
+--- a/src/burn/drv/taito/tc0480scp.cpp
++++ b/src/burn/drv/taito/tc0480scp.cpp
+@@ -763,5 +763,9 @@ void TC0480SCPScan(INT32 nAction)
+ 		SCAN_VAR(CharScrollX);
+ 		SCAN_VAR(CharScrollY);
+ 		SCAN_VAR(TC0480SCPPriReg);
++
++		if (nAction & ACB_WRITE) {
++			TC0480SCPDblWidth = (TC0480SCPPriReg & 0x80) >> 7;
++		}
+ 	}
+ }
+diff --git a/src/burn/drv/toaplan/d_shippumd.cpp b/src/burn/drv/toaplan/d_shippumd.cpp
+index 0d18b7f..7a469df 100644
+--- a/src/burn/drv/toaplan/d_shippumd.cpp
++++ b/src/burn/drv/toaplan/d_shippumd.cpp
+@@ -203,6 +203,15 @@ static INT32 MemIndex()
+ }
+ 
+ // Scan ram
++static INT32 nOkiBank = 0;
++
++static void shippumdOkiBankswitch(INT32 nBank)
++{
++	nOkiBank = nBank & 0x10;
++
++	MSM6295SetBank(0, MSM6295ROM + (nOkiBank << 14), 0x00000, 0x3ffff);
++}
++
+ static INT32 DrvScan(INT32 nAction,INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
+@@ -228,6 +237,14 @@ static INT32 DrvScan(INT32 nAction,INT32 *pnMin)
+ 		SCAN_VAR(DrvInput);
+ 	}
+ 
++	if (nAction & ACB_DRIVER_DATA) {
++		SCAN_VAR(nOkiBank);
++	}
++
++	if (nAction & ACB_WRITE) {
++		shippumdOkiBankswitch(nOkiBank);
++	}
++
+ 	return 0;
+ }
+ 
+@@ -377,7 +394,7 @@ static void __fastcall shippumdWriteByte(UINT32 sekAddress, UINT8 byteValue)
+ {
+ 	switch (sekAddress) {
+ 		case 0x21C01D: {
+-			MSM6295SetBank(0, MSM6295ROM + ((byteValue & 0x10) << 14), 0x00000, 0x3ffff);
++			shippumdOkiBankswitch(byteValue);
+ 			break;
+ 		}
+ 
+@@ -396,7 +413,7 @@ static void __fastcall shippumdWriteWord(UINT32 sekAddress, UINT16 wordValue)
+ 	switch (sekAddress) {
+ 
+ 		case 0x21C01C: {
+-			MSM6295SetBank(0, MSM6295ROM + ((wordValue & 0x10) << 14), 0x00000, 0x3ffff);
++			shippumdOkiBankswitch(wordValue);
+ 			break;
+ 		}
+ 
+@@ -528,6 +545,8 @@ static INT32 DrvExit()
+ 
+ 	BurnFree(Mem);
+ 
++	nOkiBank = 0;
++
+ 	return 0;
+ }
+ 
+diff --git a/src/burn/drv/toaplan/d_snowbro2.cpp b/src/burn/drv/toaplan/d_snowbro2.cpp
+index a96e7e0..f42ece4 100644
+--- a/src/burn/drv/toaplan/d_snowbro2.cpp
++++ b/src/burn/drv/toaplan/d_snowbro2.cpp
+@@ -180,6 +180,15 @@ static struct BurnDIPInfo snowbro2DIPList[] =
+ 
+ STDDIPINFO(snowbro2)
+ 
++static INT32 nOkiBank = 0;
++
++static void snowbro2OkiBankswitch(INT32 nBank)
++{
++	nOkiBank = nBank & 0x01;
++
++	MSM6295SetBank(0, MSM6295ROM + (nOkiBank << 18), 0x00000, 0x3ffff);
++}
++
+ static UINT8 __fastcall snowbro2ReadByte(UINT32 sekAddress)
+ {
+ 	switch (sekAddress) {
+@@ -299,7 +308,7 @@ static void __fastcall snowbro2WriteWord(UINT32 sekAddress, UINT16 wordValue)
+ 			MSM6295Write(0, wordValue & 0xFF);
+ 			break;
+ 		case 0x700030: {
+-			MSM6295SetBank(0, MSM6295ROM + ((wordValue & 0x01) << 18), 0x00000, 0x3ffff);
++			snowbro2OkiBankswitch(wordValue);
+ 			break;
+ 		}
+ 
+@@ -327,6 +336,8 @@ static INT32 DrvExit()
+ 	SekExit();				// Deallocate 68000s
+ 
+ 	BurnFree(Mem);
++
++	nOkiBank = 0;
+ 	
+ 	return 0;
+ }
+@@ -510,6 +521,14 @@ static INT32 DrvScan(INT32 nAction,INT32 *pnMin)
+ 		SCAN_VAR(DrvInput);
+ 
+ 		hold_coin.scan();
++
++	if (nAction & ACB_DRIVER_DATA) {
++		SCAN_VAR(nOkiBank);
++	}
++
++	if (nAction & ACB_WRITE) {
++		snowbro2OkiBankswitch(nOkiBank);
++	}
+ 	}
+ 	return 0;
+ }
+diff --git a/src/burn/snd/flt_rc.cpp b/src/burn/snd/flt_rc.cpp
+index 3d57335..452e3a5 100644
+--- a/src/burn/snd/flt_rc.cpp
++++ b/src/burn/snd/flt_rc.cpp
+@@ -289,3 +289,17 @@ void filter_rc_exit()
+ 
+ 	DebugSnd_FilterRCInitted = 0;
+ }
++
++void filter_rc_scan(INT32 nAction, INT32 *pnMin)
++{
++	if (pnMin) {
++		*pnMin = 0x029743;
++	}
++
++	if (nAction & ACB_DRIVER_DATA) {
++		// the cut-off frequency can be switched by the game, and the sample that the filter holds
++		for (INT32 i = 0; i < num_filters; i++) {
++			SCAN_VAR(flt_rc_table[i].state);
++		}
++	}
++}
+diff --git a/src/burn/snd/flt_rc.h b/src/burn/snd/flt_rc.h
+index b2e73a3..dc2c857 100644
+--- a/src/burn/snd/flt_rc.h
++++ b/src/burn/snd/flt_rc.h
+@@ -14,3 +14,4 @@ void filter_rc_set_src_stereo(INT32 num);
+ void filter_rc_set_route(INT32 num, double nVolume, INT32 nRouteDir);
+ void filter_rc_set_limit(INT32 num, double nVolume);
+ void filter_rc_exit();
++void filter_rc_scan(INT32 nAction, INT32 *pnMin);
+diff --git a/src/burn/snd/fm.c b/src/burn/snd/fm.c
+index efccdd2..2b147e5 100644
+--- a/src/burn/snd/fm.c
++++ b/src/burn/snd/fm.c
+@@ -3375,6 +3375,7 @@ void YM2608ResetChip(int num)
+ 	/* register 0x29 - default value after reset is:
+ 		enable only 3 FM channels and enable all the status flags */
+ 	YM2608IRQMaskWrite(OPN, num, 0x1f );	/* default value for D4-D0 is 1 */
++	F2608->REGS[0x29] = 0x1f;
+ 
+ 	/* register 0x10, A1=1 - default value is 1 for D4, D3, D2, 0 for the rest */
+ 	YM2608IRQFlagWrite(OPN, num, 0x1c );	/* default: enable timer A and B, disable EOS, BRDY and ZERO */
+@@ -3392,6 +3393,8 @@ void YM2608ResetChip(int num)
+ 	{
+ 		OPNWriteReg(OPN,i      ,0xc0);
+ 		OPNWriteReg(OPN,i|0x100,0xc0);
++		/* the state is rebuilt from REGS, it has to know the reset values too */
++		F2608->REGS[i] = F2608->REGS[i|0x100] = 0xc0;
+ 	}
+ 	for(i = 0xb2 ; i >= 0x30 ; i-- )
+ 	{
+@@ -4139,6 +4142,8 @@ void YM2610ResetChip(int num)
+ 	{
+ 		OPNWriteReg(OPN,i      ,0xc0);
+ 		OPNWriteReg(OPN,i|0x100,0xc0);
++		/* the state is rebuilt from REGS, it has to know the reset values too */
++		F2610->REGS[i] = F2610->REGS[i|0x100] = 0xc0;
+ 	}
+ 	for(i = 0xb2 ; i >= 0x30 ; i-- )
+ 	{
+@@ -4655,6 +4660,8 @@ void YM2612ResetChip(int num)
+ 	{
+ 		OPNWriteReg(OPN,i      ,0xc0);
+ 		OPNWriteReg(OPN,i|0x100,0xc0);
++		/* the state is rebuilt from REGS, it has to know the reset values too */
++		F2612->REGS[i] = F2612->REGS[i|0x100] = 0xc0;
+ 	}
+ 	for(i = 0xb2 ; i >= 0x30 ; i-- )
+ 	{
+diff --git a/src/burn/snd/fmopl.c b/src/burn/snd/fmopl.c
+index 4d59cf9..3c5eb9b 100644
+--- a/src/burn/snd/fmopl.c
++++ b/src/burn/snd/fmopl.c
+@@ -2632,6 +2632,19 @@ void FMOPLScan(INT32 nType, INT32 which, INT32 nAction, INT32 *pnMin)
+ 			SCAN_VAR(DELTAT->prev_acc);
+ 			SCAN_VAR(DELTAT->adpcmd);
+ 			SCAN_VAR(DELTAT->adpcml);
++			SCAN_VAR(DELTAT->step);
++			SCAN_VAR(DELTAT->start);
++			SCAN_VAR(DELTAT->limit);
++			SCAN_VAR(DELTAT->end);
++			SCAN_VAR(DELTAT->delta);
++			SCAN_VAR(DELTAT->volume);
++			SCAN_VAR(DELTAT->now_data);
++			SCAN_VAR(DELTAT->CPU_data);
++			SCAN_VAR(DELTAT->control2);
++			SCAN_VAR(DELTAT->DRAMportshift);
++			SCAN_VAR(DELTAT->memread);
++			SCAN_VAR(DELTAT->PCM_BSY);
++			SCAN_VAR(DELTAT->reg);
+ 		}
+ #endif
+ 
+diff --git a/src/burn/snd/timeplt_snd.cpp b/src/burn/snd/timeplt_snd.cpp
+index 0cb95b3..de92031 100644
+--- a/src/burn/snd/timeplt_snd.cpp
++++ b/src/burn/snd/timeplt_snd.cpp
+@@ -245,6 +245,7 @@ INT32 TimepltSndScan(INT32 nAction, INT32 *pnMin)
+ 	if (nAction & ACB_VOLATILE) {
+ 		if (z80_select == 0) ZetScan(nAction);
+ 		AY8910Scan(nAction, pnMin);
++		filter_rc_scan(nAction, pnMin);
+ 
+ 		SCAN_VAR(soundlatch);
+ 	}
+diff --git a/src/burn/snd/ymdeltat.c b/src/burn/snd/ymdeltat.c
+index 97a0704..96a79b5 100644
+--- a/src/burn/snd/ymdeltat.c
++++ b/src/burn/snd/ymdeltat.c
+@@ -428,6 +428,7 @@ void YM_DELTAT_ADPCM_Reset(YM_DELTAT *DELTAT,int pan,int emulation_mode)
+ 	DELTAT->emulation_mode = (UINT8)emulation_mode;
+ 	DELTAT->portstate = (emulation_mode == YM_DELTAT_EMULATION_MODE_YM2610) ? 0x20 : 0;
+ 	DELTAT->control2  = (emulation_mode == YM_DELTAT_EMULATION_MODE_YM2610) ? 0x01 : 0;	/* default setting depends on the emulation mode. MSX demo called "facdemo_4" doesn't setup control2 register at all and still works */
++	DELTAT->control2 |= (UINT8)(pan << 6);	/* the pan pointer is found from here after loading a state */
+ 	DELTAT->DRAMportshift = dram_rightshift[DELTAT->control2 & 3];
+ 
+ 	/* The flag mask register disables the BRDY after the reset, however
+@@ -454,6 +455,9 @@ void YM_DELTAT_postload(YM_DELTAT *DELTAT,UINT8 *regszz)
+ 	DELTAT->reg[0] = regs[0];
+ #endif
+ 	/* now_data is saved with the state, don't reload it from sample memory */
++
++	/* the pan is a pointer, it has to be found again */
++	DELTAT->pan = &DELTAT->output_pointer[(DELTAT->control2>>6)&0x03];
+ }
+ 
+ void YM_DELTAT_savestate(const char *statename,int num,YM_DELTAT *DELTAT)
+diff --git a/src/cpu/s2650/s2650.cpp b/src/cpu/s2650/s2650.cpp
+index a5f83bc..8a66f11 100644
+--- a/src/cpu/s2650/s2650.cpp
++++ b/src/cpu/s2650/s2650.cpp
+@@ -1473,6 +1473,11 @@ int s2650Scan(int nAction)
+ 		ba.nLen	  = sizeof(S) * MAX_S2650;
+ 		ba.szName = "s2650 CPU Regs";
+ 		BurnAcb(&ba);
++
++		// drivers scan with the cpu open, s2650_close() would put the old registers back
++		if ((nAction & ACB_WRITE) && nActiveS2650 != -1) {
++			memcpy (&S, &Store[nActiveS2650], sizeof (S));
++		}
+ 	}
+ 
+ 	return 0;

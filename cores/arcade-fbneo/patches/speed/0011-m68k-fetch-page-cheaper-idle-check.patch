@@ -1,0 +1,254 @@
+diff --git a/src/cpu/m68000_intf.cpp b/src/cpu/m68000_intf.cpp
+index df7ef45..21f5cc1 100644
+--- a/src/cpu/m68000_intf.cpp
++++ b/src/cpu/m68000_intf.cpp
+@@ -261,13 +261,19 @@ inline static UINT8* SekFindPage(UINT32 a, INT32 nOffset)
+ // that is any access that goes through a handler, and any write that changes the memory.
+ #ifdef EMU_M68K
+ extern "C" { INT32 nSekIdleBreak = 0; }
++
++// The page the last instruction was fetched from (see M68KFetchWord() in m68k/m68kconf.h).
++// Has to be forgotten whenever the memory map or the active cpu changes. An address never has bit 1 set after masking, so 2 = none.
++extern "C" { UINT32 nSekFetchPage = 2; UINT8* pSekFetchPage = NULL; }
++#define SEK_FORGET_FETCH_PAGE() do { nSekFetchPage = 2; } while (0)
+ #else
++#define SEK_FORGET_FETCH_PAGE() do { } while (0)
+ INT32 nSekIdleBreak = 0;
+ #endif
+ 
+ #define SEK_DIRECT_WRITE(type, ptr, data) do {			\
+ 	type *_p = (type*)(ptr); type _d = (type)(data);	\
+-	if (*_p != _d) { *_p = _d; nSekIdleBreak++; }		\
++	nSekIdleBreak |= (*_p != _d); *_p = _d;		\
+ } while (0)
+ 
+ // Normal memory access functions
+@@ -763,7 +769,19 @@ UINT32 __fastcall M68KReadWord(UINT32 a) { return (UINT32)ReadWord(a); }
+ UINT32 __fastcall M68KReadLong(UINT32 a) { return               ReadLong(a); }
+ 
+ UINT32 __fastcall M68KFetchByte(UINT32 a) { return (UINT32)FetchByte(a); }
+-UINT32 __fastcall M68KFetchWord(UINT32 a) { return (UINT32)FetchWord(a); }
++UINT32 __fastcall M68KFetchWordMiss(UINT32 a)
++{
++	UINT32 b = a & nSekAddressMaskActive;
++	UINT8* pr = FIND_F(b);
++
++	if ((uintptr_t)pr >= SEK_MAXHANDLER && (b & 1) == 0) {
++		nSekFetchPage = a & ~(SEK_PAGEM & ~1);
++		pSekFetchPage = pr;
++	}
++
++	return (UINT32)FetchWord(a);
++}
++UINT32 __fastcall M68KFetchWord(UINT32 a) { return M68KFetchWordFast(a); }
+ UINT32 __fastcall M68KFetchLong(UINT32 a) { return               FetchLong(a); }
+ 
+ #ifdef FBNEO_DEBUG
+@@ -1335,6 +1353,7 @@ void SekExit()
+ 	}
+ 
+ 	pSekExt = NULL;
++	SEK_FORGET_FETCH_PAGE();
+ 
+ 	nSekActive = -1;
+ 	nSekCount = -1;
+@@ -1402,6 +1421,7 @@ void SekOpen(const INT32 i)
+ 		pSekExt = SekExt[nSekActive];						// Point to cpu context
+ 
+ 		nSekAddressMaskActive = nSekAddressMask[nSekActive];
++		SEK_FORGET_FETCH_PAGE();
+ 
+ #ifdef EMU_A68K
+ 		if (nSekCPUType[nSekActive] == 0) {
+@@ -2058,6 +2078,7 @@ void SekSetAddressMask(UINT32 nAddressMask)
+ #endif
+ 
+ 	nSekAddressMask[nSekActive] = nSekAddressMaskActive = nAddressMask;
++	SEK_FORGET_FETCH_PAGE();
+ }
+ 
+ // Returns the read slot for the page holding nAddress, the write and fetch slots
+@@ -2086,6 +2107,8 @@ INT32 SekMapMemory(UINT8* pMemory, UINT32 nStart, UINT32 nEnd, INT32 nType)
+ 
+ 	UINT8* Ptr = pMemory - nStart;
+ 
++	SEK_FORGET_FETCH_PAGE();
++
+ 	for (UINT64 i = (nStart & ~SEK_PAGEM); i <= nEnd; i += SEK_PAGE_SIZE) {
+ 		UINT8** pMemMap = SekGetMapSlot((UINT32)i);
+ 
+@@ -2116,6 +2139,8 @@ INT32 SekMapHandler(uintptr_t nHandler, UINT32 nStart, UINT32 nEnd, INT32 nType)
+ 	if (nEnd > nSekAddressMaskActive) bprintf(PRINT_ERROR, _T("SekMapHandler() range %x - %x is outside the cpu's address space\n"), nStart, nEnd);
+ #endif
+ 
++	SEK_FORGET_FETCH_PAGE();
++
+ 	// Add to memory map
+ 	for (UINT64 i = (nStart & ~SEK_PAGEM); i <= nEnd; i += SEK_PAGE_SIZE) {
+ 		UINT8** pMemMap = SekGetMapSlot((UINT32)i);
+diff --git a/src/cpu/m68k/m68kconf.h b/src/cpu/m68k/m68kconf.h
+index d65806c..8c873af 100644
+--- a/src/cpu/m68k/m68kconf.h
++++ b/src/cpu/m68k/m68kconf.h
+@@ -216,6 +216,14 @@
+  #define __fastcall
+ #endif
+ 
++#ifdef __cplusplus
++ }
++#endif
++#include "burn_endian.h"
++#ifdef __cplusplus
++ extern "C" {
++#endif
++
+ /* Reset callback */
+ void M68KResetCallback(void);
+ int M68KIRQAcknowledge(int nIRQ);
+@@ -225,6 +233,17 @@ int M68KTASCallback(void);
+ 
+ unsigned int __fastcall M68KFetchByte(unsigned int a);
+ unsigned int __fastcall M68KFetchWord(unsigned int a);
++unsigned int __fastcall M68KFetchWordMiss(unsigned int a);
++
++/* Most words come from the same 1KB page as the one before */
++extern unsigned int nSekFetchPage;
++extern unsigned char* pSekFetchPage;
++
++static inline unsigned int M68KFetchWordFast(unsigned int a)
++{
++	if ((a & ~0x3feu) == nSekFetchPage) return BURN_ENDIAN_SWAP_INT16(*(unsigned short*)(pSekFetchPage + (a & 0x3fe)));
++	return M68KFetchWordMiss(a);
++}
+ unsigned int __fastcall M68KFetchLong(unsigned int a);
+ 
+ extern unsigned int (*SekDbgFetchByteDisassembler)(unsigned int);
+@@ -261,7 +280,7 @@ void __fastcall M68KWriteLong(unsigned int a, unsigned int d);
+ #define m68k_read_pcrelative_32(address) M68KFetchLong(address)
+ 
+ /* Read data immediately following the PC */
+-#define m68k_read_immediate_16(address) M68KFetchWord(address)
++#define m68k_read_immediate_16(address) M68KFetchWordFast(address)
+ #define m68k_read_immediate_32(address) M68KFetchLong(address)
+ 
+ /* Memory access for the disassembler */
+diff --git a/src/cpu/m68k/m68kcpu.c b/src/cpu/m68k/m68kcpu.c
+index dc08272..c911388 100644
+--- a/src/cpu/m68k/m68kcpu.c
++++ b/src/cpu/m68k/m68kcpu.c
+@@ -467,6 +467,43 @@ void m68k_set_pc_changed_cb(void (*cbf)(UINT32)) {
+ m68ki_idle_struct m68ki_idle = { 1 };
+ int m68ki_idle_off = 0;
+ 
++void m68ki_idle_check(void)
++{
++	uint i;
++	uint flags[9];
++
++	if (m68ki_idle.pass < 0) {
++		m68ki_idle.pass++;
++		return;
++	}
++
++	flags[0] = FLAG_X; flags[1] = FLAG_N; flags[2] = FLAG_Z; flags[3] = FLAG_V; flags[4] = FLAG_C;
++	flags[5] = FLAG_S; flags[6] = FLAG_M; flags[7] = FLAG_INT_MASK; flags[8] = REG_PC;
++
++	if (m68ki_idle.pass == 1) {
++		uint diff = 0;
++
++		for (i = 0; i < 16; i++) diff |= m68ki_idle.dar[i] ^ REG_DA[i];
++		for (i = 0; i < 9; i++) diff |= m68ki_idle.flags[i] ^ flags[i];
++
++		if (diff) {
++			m68ki_idle.pass = -32; /* it only reads, but it isn't idle */
++			return;
++		}
++
++		int pass = m68ki_idle.cycles - GET_CYCLES();
++
++		if (pass > 0 && GET_CYCLES() > pass && !m68ki_idle_off)
++			USE_CYCLES(((GET_CYCLES() - 1) / pass) * pass);
++	} else {
++		for (i = 0; i < 16; i++) m68ki_idle.dar[i] = REG_DA[i];
++		for (i = 0; i < 9; i++) m68ki_idle.flags[i] = flags[i];
++		m68ki_idle.pass = 1;
++	}
++
++	m68ki_idle.cycles = GET_CYCLES();
++}
++
+ static int dummy_insn_cb(int unused) { (void)unused; return 0; }
+ static int (*insn_cb)(int) = dummy_insn_cb;
+ 
+@@ -846,7 +883,7 @@ int m68k_execute(int num_cycles)
+ 	m68ki_check_interrupts();
+ 
+ 
+-	insn_cb(insn_cycles - GET_CYCLES());
++	if (insn_cb != dummy_insn_cb) insn_cb(insn_cycles - GET_CYCLES());
+ 
+ 	/* Make sure we're not stopped */
+ 	if(!CPU_STOPPED)
+@@ -883,7 +920,7 @@ int m68k_execute(int num_cycles)
+ 			/* Trace m68k_exception, if necessary */
+ 			m68ki_exception_if_trace(); /* auto-disable (see m68kcpu.h) */
+ 
+-			insn_cb(insn_cycles - GET_CYCLES()); // dink
++			if (insn_cb != dummy_insn_cb) insn_cb(insn_cycles - GET_CYCLES()); // dink
+ 		} while(GET_CYCLES() > 0 && !m68ki_cpu.end_run);
+ 
+ 		/* set previous PC to current PC for the next entry into the loop */
+diff --git a/src/cpu/m68k/m68kcpu.h b/src/cpu/m68k/m68kcpu.h
+index 93ee1da..bef4d7c 100644
+--- a/src/cpu/m68k/m68kcpu.h
++++ b/src/cpu/m68k/m68kcpu.h
+@@ -1441,10 +1441,12 @@ INLINE void m68ki_jump_vector(uint vector)
+  * timeslice does the same: interrupts and other cpus only get their turn between timeslices.
+  * So take the cycles of these passes away at once. The last pass is left to run, thus the timeslice ends on the same
+  * instruction with the same number of cycles.
++ * Most loops write something or read a handler: they are told apart without looking at the registers.
+  */
+ typedef struct
+ {
+ 	uint branch;       /* address of the branch, 1 = none */
++	int pass;          /* clean passes seen: 0 = none, 1 = the registers are stored, < 0 = wait before they are stored again */
+ 	int cycles;        /* cycles that were left */
+ 	uint dar[16];
+ 	uint flags[9];
+@@ -1454,30 +1456,17 @@ extern m68ki_idle_struct m68ki_idle;
+ extern int m68ki_idle_off;
+ extern int nSekIdleBreak;
+ 
++extern void m68ki_idle_check(void);
++
+ INLINE void m68ki_idle_loop(void)
+ {
+-	uint i, same = (m68ki_idle.branch == REG_PPC && nSekIdleBreak == 0);
+-	uint flags[9];
+-
+-	flags[0] = FLAG_X; flags[1] = FLAG_N; flags[2] = FLAG_Z; flags[3] = FLAG_V; flags[4] = FLAG_C;
+-	flags[5] = FLAG_S; flags[6] = FLAG_M; flags[7] = FLAG_INT_MASK; flags[8] = REG_PC;
+-
+-	for (i = 0; same && i < 16; i++) same = (m68ki_idle.dar[i] == REG_DA[i]);
+-	for (i = 0; same && i < 9; i++) same = (m68ki_idle.flags[i] == flags[i]);
+-
+-	if (same) {
+-		int pass = m68ki_idle.cycles - GET_CYCLES();
+-
+-		if (pass > 0 && GET_CYCLES() > pass && !m68ki_idle_off)
+-			USE_CYCLES(((GET_CYCLES() - 1) / pass) * pass);
+-	} else {
++	if (m68ki_idle.branch != REG_PPC || nSekIdleBreak != 0) {
+ 		m68ki_idle.branch = REG_PPC;
+-		for (i = 0; i < 16; i++) m68ki_idle.dar[i] = REG_DA[i];
+-		for (i = 0; i < 9; i++) m68ki_idle.flags[i] = flags[i];
++		m68ki_idle.pass = 0;
+ 		nSekIdleBreak = 0;
++	} else {
++		m68ki_idle_check();
+ 	}
+-
+-	m68ki_idle.cycles = GET_CYCLES();
+ }
+ 
+ /* Branch to a new memory location.

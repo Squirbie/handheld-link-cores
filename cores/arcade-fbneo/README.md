@@ -56,7 +56,7 @@ Both scripts have safety checks. `patch_fbneo.py` writes only if the input file'
 - The `coin` fix changes how the coin signal works. We confirmed that the credit count matches on both devices, but there is no record of checking that one press gives exactly one credit.
 - After the `dram` fix, **old F3 state files cannot be loaded** (before installing, we confirmed there were 0 F3 save-state files on both devices).
 - The input-table fix does not make that game a three-player game. The original is a two-player game, and P3 and P4 START only show up in the service-menu input test.
-- This is a prebuilt file that was patched, not a source rebuild. The source-level changes under [Build from source](#build-from-source) mean the same thing, but they have not been compiled or tested.
+- This is a prebuilt file that was patched, not a source rebuild. If you build from source, use [`patches/fixes/0003-taito-f3-netplay-state.patch`](patches/fixes/0003-taito-f3-netplay-state.patch) for `dram` and `coin`: that patch is compiled and tested. The other source changes under [Build from source](#build-from-source) mean the same as our byte patches, but we have not compiled them ourselves.
 
 ## Source patch: faster Hyperstone games
 
@@ -123,6 +123,68 @@ git apply <this folder>/patches/speed/0001-faster-ymf271-m37710-tc0480scp-namco.
 
 Made against libretro/FBNeo `a559778`, and it applies with or without the Hyperstone patch. On an older tree the M37710 part may need `m37710.cpp` and `m37710.h` from that commit first. Like that one, it is not in the releases as a ready-made file and has not been sent upstream.
 
+## Source patch: Taito F3, Kaneko, Sega System 24/32, Namco C45/C169, and games that only wait
+
+Ten more speed patches for the same source, in [`patches/speed/`](patches/speed/) (`0002` to `0011`). Apply them in order after `0001`. As above, nothing the game can notice is skipped.
+
+| Patch | What it does |
+|---|---|
+| `0002` | Namco C169 rotating layer: the drawn map is kept in 16x16 blocks, so rotated reads stay close together in memory. Empty tiles are skipped. |
+| `0003` | Taito F3 video: keeps the drawn tilemaps and redraws only tiles that changed, clears only the rows that were used, and mixes the layers of a scanline 16 pixels at a time (NEON). |
+| `0004` | Kaneko 16-bit boards and Super Nova: faster sprite drawing and layer mixing. |
+| `0005` | Sega System 24 and 32: a faster way from tilemap to layer, and tilemap rows without anything visible are skipped. |
+| `0006` | Namco C45 road, zoomed sprites that are partly off the screen, whole-bitmap copies, hidden rows in one Pac-Man board. |
+| `0007` | Two games that wait for the next frame in a loop the speed hack did not know. |
+| `0008`, `0011` | 68000: recognizes loops that only wait for an interrupt and skips to it. Any access to a chip, or any write that changes memory, ends the skip. Instruction fetches remember the memory page they came from. |
+| `0009` | The same idea for the M37710 sound CPU (Namco). |
+| `0010` | SH-2: a wait loop that counts up while it waits. The counter ends up at the value it would have had. |
+
+Milliseconds per frame on an H700 at 1.5 GHz (16.7 is full speed), 2,200 frames with scripted input. The first column is the official prebuilt core of about the same date, the second our build with every patch in this folder:
+
+| Set | Hardware | Official core | With all patches |
+|---|---|---|---|
+| `gunlock` | Taito F3 | 21.8 | 11.6 |
+| `bublbob2` | Taito F3 | 20.4 | 13.3 |
+| `commandw` | Taito F3 | 20.1 | 13.5 |
+| `spcinv95` | Taito F3 | 21.0 | 11.0 |
+| `elvactrj` | Taito F3 | 18.7 | 9.3 |
+| `ridingf` | Taito F3 | 21.1 | 15.0 |
+| `vblokbrka` | Kaneko Super Nova | 28.7 | 8.3 |
+| `wcvol95` | Data East DECO 156 | 22.5 | 6.5 |
+| `sws97` | Namco NB-1 | 15.1 | 10.2 |
+| `outfxiesj` | Namco NB-2 | 20.1 | 14.5 |
+| `luckywld` | Namco System 2 | 24.2 | 12.2 |
+| `hotrod` | Sega System 24 | 13.3 | 8.9 |
+| `harddunk` | Sega System 32 | 21.2 | 15.4 |
+| `sonic` | Sega System 32 | 15.9 | 11.1 |
+
+**How it was checked:** 265 games that use the changed code were run before and after with the same input, and picture and sound were compared frame by frame. All were the same except for three (`livequiz`, `sbubsm`, `slipstrm`), and those three also differ by a frame or two between two runs of the unpatched core.
+
+## Source patch: seven fixes
+
+In [`patches/fixes/`](patches/fixes/). Apply them after the speed patches, in order: `0007` touches some of the same files.
+
+| Patch | What it fixes |
+|---|---|
+| `0001-finalgdr-backup-ram.patch` | `finalgdr`: the battery-backed memory is now saved. Without it every start showed "BACKUP DATA EMPTY" and waited for a button. |
+| `0002-short-coin-pulse.patch` | **Holding the coin button a little too long** (not sent upstream). On a real machine the coin closes its switch only for a moment. About 290 games in our set take a longer signal for a jammed coin: they ignore it, or stop with "COIN ERROR", when you hold the button for 0.3 to 0.7 seconds. The button now counts as pressed for 6 frames at most, until you let go. `ironfort` is left alone: it runs so slowly that it can miss a signal that short. The frame counter is part of rewind and netplay states. |
+| `0003-taito-f3-netplay-state.patch` | Taito F3: the source version of the `dram` and `coin` fixes above. The 4 MB delay memory stays out of the state, and the previous coin value goes into it. |
+| `0004-bikkuric-dip-b-default.patch` | `bikkuric`: a DIP switch bank had no default, so the game always started in its hopper test. |
+| `0005-dealer-coin-buttons-nvram.patch` | `dealer`: the coin was read from the wrong port, the NVRAM was never loaded, and the Play, Draw, Stand and Cancel buttons were missing. The game could not be started or played at all. |
+| `0006-crashes-eaglshot-neogeo-mahjong-hcrash-irq.patch` | `eaglshot` crashed on aarch64 and the text of `gdfs` was garbled, both because a power of two was rounded wrong. Four Neo Geo mahjong games crashed at start because their DIP list did not match their input list. `hcrash` ignored coins during the driving demo. |
+| `0007-savestates-restore-correctly.patch` | **Save states that came back wrong.** See below. |
+
+Six frames is a tested number. We ran about 2,200 games with it, each with a single coin at eight different moments. With 12 frames `btoads`, `lordgun`, `sbubsm` and `popper` still refuse the coin, with exactly 8 `hoccer` and `mirax` do, and in MAME 2003-Plus `mario` and `vssoccer` already do at 10.
+
+**Save states (`0007`).** Loading a state right after starting a game, or from a different scene, gave a broken picture, wrong or missing sound, or a hang in about 90 of our games (`xevious`, `galaga`, `jdreddp`, `f1gp2`, `gstrik2` and `slapshot` among them). Most drivers were missing a variable, a sample bank or a volume in their state, and some sound chips lost the values they get at power-on. To find these we ran every game twice in separate processes, loaded the same state into both, and compared picture and sound frame by frame. We also compared the memory of the two processes variable by variable. States of these games made before the patch have a different size and will not load.
+
+```sh
+git clone https://github.com/libretro/FBNeo && cd FBNeo && git checkout a559778bdc4566fe6fa6c27947a320200faf7778
+for p in <this folder>/patches/hyperstone/*.patch <this folder>/patches/speed/*.patch <this folder>/patches/fixes/*.patch; do git apply "$p"; done
+```
+
+There is no ready-made file with these patches in the releases. `0001`, `0004`, `0005` and the coin part of `0003` went upstream on 2026-12-27 as [FBNeo PR 3000](https://github.com/finalburnneo/FBNeo/pull/3000), `0006` as [PR 3001](https://github.com/finalburnneo/FBNeo/pull/3001) and `0007` as [PR 3002](https://github.com/finalburnneo/FBNeo/pull/3002).
+
 ## Core options
 
 None added or changed. The per-game RetroArch settings we used with it are in step 4 of the install notes below.
@@ -145,7 +207,7 @@ Download `arcade-fbneo-linux-aarch64.zip` from the [latest release](https://gith
 - We only tested with the same file on both devices. Because of `dram`, the F3 state layout differs from upstream's.
 - Because of `eeprom`, **the guest's save files get overwritten with the host's values.** If every player has to keep their own saves on their own handheld, you need the hook (or something that does the same job).
 - `eeprom` affects every FBNeo game that uses an EEPROM (1 KB more goes into the state), while `dram` and `coin` only affect Taito F3. Neo Geo does not call `EEPROMScan` and is not F3, so by our analysis the changed code does not run for it (we did not test Neo Geo games separately).
-- The devices also carry a separate, newer official FBNeo core (`fbneo2026`); we did not patch that one.
+- The devices also carry a second, newer FBNeo core under another name, built from source with the patches described above.
 
 ### Companion scripts
 
@@ -169,7 +231,7 @@ python3 -I patches/patch_grainbow.py step1.so                                   
 
 ### Source-level equivalents (for reference)
 
-If a byte patch is not possible for your build, these source changes mean the same thing. The paths were checked against upstream `master` on 2026-10-29; they have not been compiled or tested.
+If a byte patch is not possible for your build, these source changes mean the same thing. The paths were checked against upstream `master` on 2026-10-29. For `dram` and `coin`, use the tested patch [`patches/fixes/0003-taito-f3-netplay-state.patch`](patches/fixes/0003-taito-f3-netplay-state.patch) instead; we have not compiled the other changes ourselves.
 
 - `src/burn/drv/pst90s/d_legionna.cpp`: in `GrainbowInputList`, point `P3 Start` and `P4 Start` at `DrvJoy3 + 8` and `DrvJoy3 + 9`.
 - `src/burn/devices/eeprom.cpp`: in `EEPROMScan`, scan `eeprom_data` not only for `ACB_RUNAHEAD` but also for `ACB_NET_OPT` (our binary patch swaps the first for the second).
@@ -187,7 +249,7 @@ Run them in the order of [`patches/series`](patches/series). The header comments
 ### What is verified, and what is not
 
 - **Verified:** running the two scripts in order on the stock core gives a file that is byte-identical to the one on the devices. On 2026-10-29 all four issues were still present on upstream `master`; for the state today see [Upstream status](#upstream-status). The commit hash is the same in both repositories, libretro/FBNeo and finalburnneo/FBNeo (checked through their APIs on 2026-10-29). The evidence for the input-table fix is the service-menu test screen and the 40-frame input test.
-- **Not verified:** where the stock core came from (build server, command line); rebuilding the fixes from source and testing them; whether one press of the `coin` fix gives exactly one credit; and F3 netplay with only `dram` or only `coin` installed (we did try `eeprom` alone, `eeprom` plus `dram`, and all three).
+- **Not verified:** where the stock core came from (build server, command line); rebuilding this exact file from source (the newer core with the source patches is built and tested); whether one press of the `coin` fix gives exactly one credit; and F3 netplay with only `dram` or only `coin` installed (we did try `eeprom` alone, `eeprom` plus `dram`, and all three).
 
 ## Upstream status
 
@@ -200,7 +262,7 @@ Checked against upstream (libretro/FBNeo at `a559778`) on 2026-12-25: **two of t
 | `dram` | The "All Ram" range in F3 `DrvScan` still runs from `TaitoRamStart` to `TaitoRamEnd`, ES5510 DRAM included. |
 | `coin` | `previous_coin` is still a `static UINT8` outside the state and is not saved with `SCAN_VAR`. |
 
-- **The two that are left concern F3 netplay only.** We tested them as byte patches on a prebuilt file, and `coin` changes the meaning of the coin signal (level instead of edge). They need a source build and another round of tests before we send them.
+- **The two that are left concern F3 netplay only.** Since 2026-12-27 there is a source version of both: [`patches/fixes/0003-taito-f3-netplay-state.patch`](patches/fixes/0003-taito-f3-netplay-state.patch). The `coin` part is in [FBNeo PR 3000](https://github.com/finalburnneo/FBNeo/pull/3000); `dram` has not been sent.
 
 ## License
 

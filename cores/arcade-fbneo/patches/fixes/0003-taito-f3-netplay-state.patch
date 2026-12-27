@@ -1,0 +1,21 @@
+diff --git a/src/burn/drv/taito/d_taitof3.cpp b/src/burn/drv/taito/d_taitof3.cpp
+index 9764f33..a329dd0 100644
+--- a/src/burn/drv/taito/d_taitof3.cpp
++++ b/src/burn/drv/taito/d_taitof3.cpp
+@@ -1584,7 +1584,7 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		memset(&ba, 0, sizeof(ba));
+ 
+ 		ba.Data	  = TaitoRamStart;
+-		ba.nLen	  = TaitoRamEnd - TaitoRamStart;
++		ba.nLen	  = (UINT8*)TaitoES5510DRAM - TaitoRamStart; // not the 4MB effect delay line: the DSP isn't emulated, and netplay keeps many states
+ 		ba.szName = "All Ram";
+ 		BurnAcb(&ba);
+ 	}
+@@ -1600,6 +1600,7 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		TaitoF3VideoScan(nAction);
+ 
+ 		SCAN_VAR(nCyclesExtra);
++		SCAN_VAR(previous_coin); // coins got lost or doubled after a rollback
+ 
+ 		if (nAction & ACB_WRITE && ~nAction & ACB_RUNAHEAD) {
+ 			for (INT32 i = 0; i < 0x2000; i+=4) {
