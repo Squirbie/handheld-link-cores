@@ -13,3 +13,6 @@
 0013-segas32-mixer-v60-fetch-bf12.patch
 0014-short-coin-pulse-bf13.patch
 0015-states-restore-correctly-bf14.patch
+0016-sound-clicks-oki6295-tms5220-tms5110.patch
+0017-netplay-coin-press-timers-i8080-bf15.patch
+0018-toki-samples-analog-sticks-shackled-cameltry.patch

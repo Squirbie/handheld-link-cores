@@ -1,0 +1,106 @@
+diff -ruN a/src/burn/drv/pst90s/d_macrossp.cpp b/src/burn/drv/pst90s/d_macrossp.cpp
+--- a/src/burn/drv/pst90s/d_macrossp.cpp
++++ b/src/burn/drv/pst90s/d_macrossp.cpp
+@@ -936,7 +936,7 @@
+ 				break;
+ 
+ 			default:
+-				col = rand();
++				col = rand() & 0x1f; // unknown, keep it inside of the palette
+ 				break;
+ 		}
+ 
+diff -ruN a/src/burn/drv/midway/d_yunit.cpp b/src/burn/drv/midway/d_yunit.cpp
+--- a/src/burn/drv/midway/d_yunit.cpp
++++ b/src/burn/drv/midway/d_yunit.cpp
+@@ -1053,7 +1053,7 @@
+ 		dest = &local_videoram[ty * 512];
+ 
+ 		/* check for overruns if they are relevant */
+-		if (o >= 0x06000000 && command < 0x0c)
++		if (o >= 0x800000 && command < 0x0c)
+ 			continue;
+ 
+ 		/* switch off the zero/non-zero options */
+diff -ruN a/src/burn/drv/pst90s/d_blackt96.cpp b/src/burn/drv/pst90s/d_blackt96.cpp
+--- a/src/burn/drv/pst90s/d_blackt96.cpp
++++ b/src/burn/drv/pst90s/d_blackt96.cpp
+@@ -135,7 +135,7 @@
+ 
+ 		case 0x0e0000:
+ 		case 0x0e8000:
+-			return rand();
++			return BurnRandom();
+ 
+ 		case 0x0f0000:
+ 			return DrvDips[0] << 8;
+@@ -165,7 +165,7 @@
+ 		case 0x0e0001:
+ 		case 0x0e8000:
+ 		case 0x0e8001:
+-			return rand();
++			return BurnRandom();
+ 
+ 		case 0x0f0000:
+ 		case 0x0f0001:
+@@ -174,7 +174,7 @@
+ 
+ 		case 0x0f0008:
+ 		case 0x0f0009:
+-			return (DrvDips[1] & ~0x30) | (rand() & 0x30);
++			return (DrvDips[1] & ~0x30) | (BurnRandom() & 0x30);
+ 	}
+ 
+ 	return 0;
+@@ -659,6 +659,8 @@
+ 		SCAN_VAR(soundready);
+ 		SCAN_VAR(flipscreen);
+ 		SCAN_VAR(txt_bank);
++
++		BurnRandomScan(nAction);
+ 	}
+ 
+ 	if (nAction & ACB_WRITE)
+diff -ruN a/src/burn/drv/pre90s/d_pacman.cpp b/src/burn/drv/pre90s/d_pacman.cpp
+--- a/src/burn/drv/pre90s/d_pacman.cpp
++++ b/src/burn/drv/pre90s/d_pacman.cpp
+@@ -1915,7 +1915,7 @@
+ 	{
+ 		case ALIBABA:
+ 		{
+-			if (a == 0x50c0) return rand() & 0xff;
++			if (a == 0x50c0) return BurnRandom() & 0xff;
+ 			if (a == 0x50c1) {
+ 				alibaba_mystery++;
+ 				return (alibaba_mystery >> 10) & 1;
+@@ -3154,6 +3154,7 @@
+ 		SCAN_VAR(charbank);
+ 
+ 		SCAN_VAR(alibaba_mystery);
++		if (game_select == ALIBABA) BurnRandomScan(nAction);
+ 		SCAN_VAR(epos_hardware_counter);
+ 		SCAN_VAR(mschamp_counter);
+ 		SCAN_VAR(cannonb_bit_to_read);
+diff -ruN a/src/burn/drv/galaxian/d_galaxian.cpp b/src/burn/drv/galaxian/d_galaxian.cpp
+--- a/src/burn/drv/galaxian/d_galaxian.cpp
++++ b/src/burn/drv/galaxian/d_galaxian.cpp
+@@ -16575,7 +16575,7 @@
+ 		}
+ 		
+ 		case 0xa800: {
+-			return ((GalInput[1] | GalDip[1]) & ~0x20) | (rand() & 0x20);
++			return ((GalInput[1] | GalDip[1]) & ~0x20) | (BurnRandom() & 0x20);
+ 		}
+ 		
+ 		case 0xb000: {
+diff -ruN a/src/burn/drv/galaxian/gal_run.cpp b/src/burn/drv/galaxian/gal_run.cpp
+--- a/src/burn/drv/galaxian/gal_run.cpp
++++ b/src/burn/drv/galaxian/gal_run.cpp
+@@ -2099,6 +2099,7 @@
+ 		SCAN_VAR(GalSoundLatch2);
+ 		SCAN_VAR(KingballSound);
+ 		SCAN_VAR(KingballSpeechDip);
++		BurnRandomScan(nAction);
+ 		SCAN_VAR(KonamiSoundControl);
+ 		SCAN_VAR(SfxSampleControl);
+ 		SCAN_VAR(ScrambleProtectionState);

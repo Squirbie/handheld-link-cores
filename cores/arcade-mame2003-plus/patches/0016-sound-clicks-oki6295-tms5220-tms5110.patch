@@ -1,0 +1,87 @@
+diff --git a/src/sound/5110intf.c b/src/sound/5110intf.c
+index 08f3673..e27ca8a 100644
+--- a/src/sound/5110intf.c
++++ b/src/sound/5110intf.c
+@@ -201,8 +201,11 @@ static void tms5110_update(int ch, INT16 *buffer, int length)
+ 
+ 	/* generate them into our buffer */
+ 	tms5110_process(sample_data, new_samples);
+-	prev = curr;
+-	curr = *curr_data++;
++	if (new_samples)
++	{
++		prev = curr;
++		curr = *curr_data++;
++	}
+ 
+ 	/* then sample-rate convert with linear interpolation */
+ 	while (length > 0)
+@@ -220,7 +223,9 @@ static void tms5110_update(int ch, INT16 *buffer, int length)
+ 		{
+ 			source_pos -= FRAC_ONE;
+ 			prev = curr;
+-			curr = *curr_data++;
++			/* when the buffer ends exactly on a sample, the next one is made by the next update */
++			if (curr_data < sample_data + new_samples)
++				curr = *curr_data++;
+ 		}
+ 	}
+ 
+diff --git a/src/sound/5220intf.c b/src/sound/5220intf.c
+index 1688f56..cd1d945 100644
+--- a/src/sound/5220intf.c
++++ b/src/sound/5220intf.c
+@@ -218,8 +218,11 @@ static void tms5220_update(int ch, INT16 *buffer, int length)
+ 
+ 	/* generate them into our buffer */
+ 	tms5220_process(sample_data, new_samples);
+-	prev = curr;
+-	curr = *curr_data++;
++	if (new_samples)
++	{
++		prev = curr;
++		curr = *curr_data++;
++	}
+ 
+ 	/* then sample-rate convert with linear interpolation */
+ 	while (length > 0)
+@@ -237,7 +240,9 @@ static void tms5220_update(int ch, INT16 *buffer, int length)
+ 		{
+ 			source_pos -= FRAC_ONE;
+ 			prev = curr;
+-			curr = *curr_data++;
++			/* when the buffer ends exactly on a sample, the next one is made by the next update */
++			if (curr_data < sample_data + new_samples)
++				curr = *curr_data++;
+ 		}
+ 	}
+ 
+diff --git a/src/sound/adpcm.c b/src/sound/adpcm.c
+index 847abbf..eb6b26e 100644
+--- a/src/sound/adpcm.c
++++ b/src/sound/adpcm.c
+@@ -230,8 +230,11 @@ static void adpcm_update(int num, INT16 *buffer, int length)
+ 
+ 	/* generate them into our buffer */
+ 	generate_adpcm(voice, sample_data, new_samples);
+-	prev = curr;
+-	curr = *curr_data++;
++	if (new_samples)
++	{
++		prev = curr;
++		curr = *curr_data++;
++	}
+ 
+ 	/* then sample-rate convert with linear interpolation */
+ 	while (length > 0)
+@@ -249,7 +252,9 @@ static void adpcm_update(int num, INT16 *buffer, int length)
+ 		{
+ 			voice->source_pos -= FRAC_ONE;
+ 			prev = curr;
+-			curr = *curr_data++;
++			/* when the buffer ends exactly on a sample, the next one is made by the next update */
++			if (curr_data < sample_data + new_samples)
++				curr = *curr_data++;
+ 		}
+ 	}
+ 

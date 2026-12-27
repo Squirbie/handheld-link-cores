@@ -92,6 +92,29 @@ cd src/burner/libretro && make generate-files && make platform=unix CC=aarch64-l
 - Clang 으로 빌드할 때는 `cpu/e132xs/e132xs.o` 에 `-mllvm -enable-tail-merge=0 -mllvm -tail-dup-indirect-size=400 -mllvm -tail-dup-pred-size=40000 -mllvm -tail-dup-succ-size=40000 -mllvm -simplifycfg-sink-common=0` 을 더해 주세요. 그러지 않으면 갈림길이 하나로 합쳐져서 빨라지는 폭이 줄어요.
 - 릴리즈에는 이 패치를 건 파일이 따로 없어요. 원본에는 보내지 않았어요. 원본을 돌보는 분들이 작은 기기용 속도 고침은 따로 두는 쪽을 바라기 때문이에요.
 
+**두 번째 패치** [`0002-hyperstone-copy-loops-powerdown-masked-writes.patch`](patches/hyperstone/0002-hyperstone-copy-loops-powerdown-masked-writes.patch) 도 있어요. `0001` 다음에 걸면 돼요.
+
+- 이 게임들은 복사하고, 채우고, 스프라이트 한 줄을 그리는 일이 모두 명령 서너 개짜리 반복문으로 되어 있어요. 이제 그 반복문을 알아보고, 시간 조각 안에 들어가는 만큼을 한꺼번에 해요. 레지스터와 플래그, 메모리, 쓴 시간은 그대로예요.
+- 리멘코 게임은 할 일이 없으면 CPU 를 재워요. 전에는 이것을 무시해서 빈 반복문을 계속 돌리고 있었어요.
+- 이오리스 게임은 '이 점은 건너뛰기' 표시가 든 점을 하나씩 드라이버 함수로 넘기고 있었어요. 이제 점을 쓰는 자리에서 바로 처리해요.
+
+**세 번째 패치** [`0003-hyperstone-sprite-loop-crazywar-video-writes.patch`](patches/hyperstone/0003-hyperstone-sprite-loop-crazywar-video-writes.patch) 는 `klondkp` 의 스프라이트 반복문과 `crazywar` 가 화면에 쓰는 방식에 같은 일을 해요. 아래 표는 셋을 모두 건 값이에요.
+
+| 세트 | `0001` 만 | 셋 모두 |
+|---|---|---|
+| `ironfort` | 22.2 | 14.2 |
+| `sb2003` | 22.5 | 12.4 |
+| `legendoh` | 17.9 | 13.7 |
+| `candy` | 18.4 | 9.0 |
+| `puzzlekg` | 16.1 | 7.1 |
+| `landbrk` | 16.3 | 9.1 |
+| `nhidctch` | 13.2 | 8.1 |
+| `penfan` | 11.3 | 7.8 |
+| `klondkp` | 13.6 | 4.6 |
+| `crazywar` | 10.8 | 5.8 |
+
+(한 장에 걸린 밀리초예요. 정해 둔 입력으로 돌린 값이라 위의 표와는 숫자가 달라요.)
+
 ## 소스 패치: 자레코 MS32 · 남코 NA/NB · 타이토 TC0480SCP 게임 속도
 
 같은 소스에 거는 두 번째 속도 패치예요. 위의 하이퍼스톤 패치와는 따로예요: [`0001-faster-ymf271-m37710-tc0480scp-namco.patch`](patches/speed/0001-faster-ymf271-m37710-tc0480scp-namco.patch). 게임이 알아챌 수 있는 일은 건너뛰지 않고, 같은 일을 두 번 하던 것만 없앴어요.
@@ -160,7 +183,43 @@ H700(1.5GHz)에서 한 장을 만드는 데 걸린 시간이에요(밀리초, 16
 
 **어떻게 확인했나**: 바뀐 코드를 쓰는 게임 265개를 같은 입력으로 전과 후에 돌려서 화면과 소리를 한 장씩 견줬어요. 세 게임(`livequiz` · `sbubsm` · `slipstrm`)만 빼고 모두 똑같았고, 그 셋은 패치를 안 건 코어를 두 번 돌려도 한두 장이 달라요.
 
-## 소스 패치: 고침 일곱 가지
+## 소스 패치: 세가 시스템 16/18 · X 보드 · Y 보드, 그리고 메트로 · 터보 · M-92 · 라이덴 2 · 데코 MLC · 코나미 · 세이부 SPI · 타이토
+
+[`patches/speed/`](patches/speed/) 에 네 개를 더했어요. `0012` 부터 `0015` 까지이고, `0011` 다음에 걸면 돼요.
+
+| 패치 | 하는 일 |
+|---|---|
+| `0012` | 세가: 배경 한 줄을 점마다가 아니라 이어진 토막으로 그려요. 확대 스프라이트는 롬의 점이 아니라 화면에 찍힐 점만 따라가요. 색은 바뀐 것만 다시 계산해요. Y 보드에서는 소리 CPU 를 필요할 때만 돌리고, 68000 을 바꿔 가며 돌릴 때 옮기는 양도 줄였어요. |
+| `0013` | 메트로(`i4x00`), 터보, 아이렘 M-92, 코나미 `K056832` 배경, 라이덴 2, 데이터 이스트 MLC: 타일을 토막으로 그리고 빈 줄은 건너뛰어요. MLC 는 그 줄에 나올 수 있는 스프라이트만 살펴봐요. |
+| `0014` | 세이부 SPI: 한국판 `viprp1k` 와 `ejanhs` 는 할 일을 기다리는 반복문이 다른 자리에 있어서, 기다리는 시간을 건너뛰는 기능이 듣지 않고 있었어요. |
+| `0015` | 타이토 `TC0100SCN` 과 `TC0480SCP` 배경(F2, Z, 닌자 워리어즈, 갤럭틱 스톰, 건버스터): 한 줄을 토막으로 그리고, 빈 줄과 빈 글자는 건너뛰어요. 남코 NB-2(`outfxies`)의 돌아가는 배경도 넣었어요. |
+
+| 세트 | 기판 | 기기에 원래 있던 코어 | 모두 건 코어 |
+|---|---|---|---|
+| `cotton` | Sega System 16B | 14.8 | 8.6 |
+| `mwalk` | Sega System 18 | 13.5 | 9.1 |
+| `ddcrew1` | Sega System 18 | 14.9 | 9.0 |
+| `pdrift` | Sega Y-Board | 14.2 | 12.0 |
+| `gprider` | Sega X-Board | 11.7 | 9.7 |
+| `turbo` | Sega Turbo | 14.5 | 9.5 |
+| `pangpoms` | Metro | 11.3 | 6.8 |
+| `hyprduel` | Metro | 14.3 | 8.1 |
+| `kaiteids` | Irem M-92 | 13.2 | 10.2 |
+| `xexex` | Konami | 10.4 | 7.3 |
+| `raiden2` | Raiden II | 10.7 | 7.8 |
+| `galastrm` | Taito, TC0480SCP + TC0100SCN | 28.4 | 8.9 |
+| `gunbustr` | Taito, TC0480SCP | 17.5 | 8.5 |
+| `ninjaw` | Taito, TC0100SCN x3 | 16.5 | 6.3 |
+| `orunners` | Sega Multi 32 | 33.0 | 13.3 |
+| `harddunk` | Sega Multi 32 | 33.5 | 14.1 |
+| `viprp1k` | Seibu SPI | 26.0 | 11.5 |
+| `ejanhs` | Seibu SPI | 22.6 | 10.3 |
+| `stadhr96` | Data East MLC | 17.6 | 14.3 |
+| `outfxies` | Namco NB-2 | 14.2 | 12.3 |
+
+**어떻게 확인했나**: 이 기판의 게임 가운데 저희가 가진 것을 모두 같은 입력으로 앞뒤 두 번 돌려서 화면과 소리를 한 장씩 견줬어요. 다른 것은 `slipstrm` 하나였고, 이 게임은 같은 코어를 두 번 돌려도 달라요.
+
+## 소스 패치: 고침 열일곱 가지
 
 [`patches/fixes/`](patches/fixes/) 에 있어요. `0007` 이 속도 패치와 같은 파일을 고치기도 해서, 속도 패치 다음에 순서대로 걸어야 해요.
 
@@ -173,17 +232,43 @@ H700(1.5GHz)에서 한 장을 만드는 데 걸린 시간이에요(밀리초, 16
 | `0005-dealer-coin-buttons-nvram.patch` | `dealer`: 동전이 엉뚱한 입력에 이어져 있었고, 저장 메모리를 읽지 않았고, PLAY · DRAW · STAND · CANCEL 버튼이 아예 없었어요. 그래서 시작도 진행도 할 수 없던 게임이에요. |
 | `0006-crashes-eaglshot-neogeo-mahjong-hcrash-irq.patch` | 2의 거듭제곱으로 올림하는 계산이 틀려서 `eaglshot` 은 aarch64 에서 죽고 `gdfs` 는 글자가 깨졌어요. 네오지오 마작 게임 넷은 스위치 표와 입력 표가 서로 안 맞아 켜자마자 죽었어요. `hcrash` 는 주행 시연이 나오는 동안 동전을 안 받았어요. |
 | `0007-savestates-restore-correctly.patch` | **불러오면 이상해지던 상태 저장**이에요. 아래에 적었어요. |
+| `0008-limenko-sprite-clip.patch` | 리멘코 게임: 화면 아래쪽에 걸친 스프라이트를 화면 메모리 끝 너머까지 쓰고 있었어요. |
+| `0009-savestates-missing-chip-scans.patch` | **상태 저장 하나 더**: 소리 칩과 색, EEPROM 이 상태에 빠져 있던 게임들이에요. 아래에 적었어요. |
+| `0010-psikyo4-sound-upstream-f3b0a88d.patch` | 2026년 12월 25일 소스에서 **핫 기믹 시리즈의 소리가 전혀 안 나던 것**(`hotgmck` · `hotgmcki` · `hotgmck3` · `hotgm4ev` · `hgkairak`)이에요. FBNeo 가 직접 고친 [f3b0a88](https://github.com/finalburnneo/FBNeo/commit/f3b0a88d6ec1c8e33af5ba9761fccf7676da33f1) 을 그대로 가져왔어요. 드라이버가 속도용으로 잡아 둔 자리가 CPU 의 타이머 레지스터까지 가리고 있었어요. 12월 27일 이후의 소스에는 필요 없어요. |
+| `0011-cbombers-freeze-not-on-a-button.patch` | `cbombers`: 점검용 "멈춤" 입력이 A 버튼에 걸려 있었어요. |
+| `0012-crashes-quizmoon-totcarn-rand-in-netplay.patch` | `quizmoon` 과 `totcarn` 은 1분쯤 하다 보면 죽었어요. 하나는 색을 아무 번호나 골라 팔레트 밖을 읽었고, 하나는 그림 데이터의 끝을 넘겨 읽었어요. `blackt96` · `alibaba` · `kingball` 은 `rand()` 값을 게임에 넣고 있어서 넷플레이에서 두 기기가 어긋날 수 있었어요. 이제 두 기기가 같이 맞추는 난수를 써요. |
+| `0013-savestates-nine-more-drivers.patch` | **불러오면 이상해지던 드라이버 아홉 개 더**예요. `excelsr` 은 색이, `drgnmst` 와 `tomagic` 은 소리가 달라졌어요. `cybertnk` 의 둘째 Y8950 칩도 넣었어요. |
+| `0014-system-multi32-one-screen-per-player.patch` | **세가 시스템 멀티 32 넷플레이**(`orunners` · `scross` · `titlef` · `harddunk`)예요. 화면이 두 개 달린 오락기예요. 새 설정 "Shown Screens" 로 왼쪽이나 오른쪽 화면 하나만, 그쪽 소리와 함께 볼 수 있어요. 넷플레이에서는 게임이 저절로 두 사람용으로 돌기 때문에, 손님 쪽만 "Right" 로 두면 둘 다 자기 화면을 크게 봐요. 안 보이는 화면의 스프라이트는 그리지 않아요. `titlef` 에는 둘이 맞붙는 시작 버튼도 넣었어요. |
+| `0015-savestates-rotary-trackball-dial-pokey-aoh.patch` | **돌리는 조이스틱과 트랙볼, 다이얼**이 상태를 불러온 뒤 엉뚱한 쪽을 보던 것이에요(`midres` · `poundfor` · `darkplnt`, 이카리 워리어즈 · 헤비 배럴 · 자칼 등). `aoh` 는 다른 목소리가 나오고 있었어요. POKEY 칩에 시계를 따로 주지 않는 게임(`atetris` · `missile` · `foodf` · `cloak` · 건틀릿)은 불러온 뒤 난수가 달라져서, 넷플레이에서 두 쪽이 어긋날 수 있었어요. |
+| `0016-netplay-frames-replayed-exactly.patch` | **넷플레이에서 조금씩 어긋나던 것**이에요. 넷플레이는 상대가 누를 버튼을 어림해서 먼저 돌리고, 틀렸으면 몇 장 되감아 다시 돌려요. 처음 시험한 여럿이 하는 게임 300개 가운데 98개는 다시 돌린 결과가 처음과 달랐어요. 아래에 적었어요. |
+| `0017-load-states-written-in-netplay.patch` | **넷플레이 중에 저장한 상태를 나중에 혼자 하는 게임에서 불러오는 것**(그 반대도)이에요. `0016` 을 넣으면 두 상태의 크기가 달라지는데, FBNeo 는 늘 지금 하는 방식대로만 읽었어요. 그래서 `altbeast` · `metlclsh` · `pbobble` 은 에뮬레이터가 꺼졌고 `skykid` · `elim2` 는 화면이 깨졌어요. 이제 크기를 보고 어떤 상태인지 알아내요. 어느 쪽에도 맞지 않으면 불러오지 않고 로그에 한 줄을 남겨요. |
 
 6장은 시험해서 정한 값이에요. 게임 2,200개쯤에 이 길이로 동전 한 닢씩을 여덟 가지 때에 맞춰 넣어 봤어요. 12장이면 `btoads` · `lordgun` · `sbubsm` · `popper` 가 여전히 동전을 안 받고, 딱 8장이면 `hoccer` 와 `mirax` 가 안 받아요. MAME 2003-Plus 의 `mario` 와 `vssoccer` 는 10장만 돼도 안 받아요.
 
 **상태 저장(`0007`).** 게임을 막 켠 뒤나 다른 장면에서 상태를 불러오면 화면이 깨지거나, 소리가 달라지거나 안 나오거나, 멈추는 게임이 저희가 가진 것 가운데 90개쯤 있었어요(`xevious` · `galaga` · `jdreddp` · `f1gp2` · `gstrik2` · `slapshot` 등). 대부분은 드라이버가 변수나 소리 뱅크, 음량을 상태에 안 담은 것이었고, 소리 칩이 켜질 때 받는 값을 잃는 경우도 있었어요. 게임마다 프로그램 둘을 따로 띄워 같은 상태를 불러오고, 화면과 소리를 한 장씩 견줘서 찾았어요. 두 프로그램의 메모리도 변수마다 견줬어요. 이 게임들은 상태 크기가 달라져서 패치 전에 저장한 상태는 열리지 않아요.
+
+**상태 저장 하나 더(`0009`).** 이번에는 게임을 막 켠 자리에서 상태를 불러왔어요. 메뉴에서 저장한 곳부터 바로 시작할 때와 같은 순서예요. 이 코어로 하는 게임 1,739개를 모두 돌려 봤어요. 불러오면 소리가 안 나던 것(`btoads` · `macrossp` · `quizmoon` · `freekick` · `futspy` · `congo` · `timber` 등), 화면이 까맣던 것(`bygone`), 스프라이트가 사라지던 것(`megablst`), 그 뒤가 다르게 흘러가던 것(`asurabld` · `asurabus`)을 고쳤어요. 드라이버 아홉은 EEPROM 이 넷플레이 상태에 빠져 있었어요. 이 게임들도 패치 전에 저장한 상태는 열리지 않아요.
+
+**넷플레이(`0016`).** 같은 상태에서 게임을 두 번 돌렸어요. 한 번은 그대로, 한 번은 넷플레이처럼 여덟 장마다 여섯 장을 되감아 다른 버튼으로 돌렸다가 다시 돌렸어요. 그런 다음 두 상태를 바이트까지 견줬어요. 다른 이유는 몇 가지였어요.
+
+- **제 속도로 소리를 만드는 칩**(`K054539` · `ES5505`/`ES5506` · `C140` · `C352` · `QS1000` · `RF5C68` · 야마하 FM 칩 등)은 다음 장에 쓸 소리를 조금 남겨 둬요. 그것을 불러올 때마다 지우거나 아예 저장하지 않아서, 소리를 만든 양이 달라지고 소리 안의 위치가 밀렸어요. 대부분이 이 경우예요. 타이토 F3, 미스틱 워리어즈부터의 코나미, 남코 NB-1/NB-2, 세가 시스템 32 가 여기에 들어가요.
+- **다음 장으로 넘기는 CPU 시간**(IGS PGM · `snowbro3` · `darius`)
+- **지난 장의 버튼을 기억하는 값**: 동전 스위치, 4방향 조이스틱 처리, 돌리는 조이스틱의 시간, 총 조준점이 깜박이는 순서
+- **시계**: 골프 게임과 `opwolf3`
+- **감시 타이머**: 게임이 멈추면 기계를 다시 켜는 숫자예요. 드라이버 37개가 상태에 넣지 않아서, 다시 돌린 장이 두 번 세어졌어요. 그러면 켜지는 도중에 게임이 저절로 다시 시작할 수 있어요. `landmakr` 에서 알게 됐어요.
+- **저장하는 일이 게임을 바꾸던 것**: `fball` 은 상태를 만들 때마다 소리 뱅크가 0으로 돌아갔어요. 넷플레이는 장마다 상태를 만들어요. `honeydol` · `kyros` · `sstingry` 는 소리 칩을 아예 저장하지 않았어요.
+- **`fm.c` 의 오타**: 엔벨로프 코드의 `if ((OPN->type = TYPE_YM2612) || ...)` 는 비교여야 하는데 대입으로 적혀 있었어요. SSG-EG 음을 한 번 떼고 나면 YM2203 과 YM2610 이 게임을 끌 때까지 YM2612 로 다뤄졌어요. 이것은 넷플레이가 아니어도 생기는 일이에요.
+
+이렇게 여럿이 하는 게임 1,135개를 두 번씩 돌렸어요. 한 번은 10초쯤 지난 자리에서, 한 번은 켜진 지 0.5초 되는 자리에서요. 사람이 보게 되는 화면은 모두 같았어요. CPS-3 게임 여섯만 몇 장 동안 색이 한 단계 다른 점이 있어요. 상태도 같았고, 켜지는 중이던 게임 다섯(`p47acesa` · `sranger` · `darius` · `syvalion` · `pipibibs`)에서만 몇 바이트가 달랐어요.
+
+그 세 게임의 소리 칩을 빼면, 이 값들은 넷플레이와 미리 돌리기(run-ahead)가 쓰는 상태에만 넣었어요. **전에 저장해 둔 상태는 그대로 열려요.** 두 가지 상태를 가려서 읽는 `0017` 과 꼭 같이 쓰세요. 같이 하는 두 쪽 모두 이 패치가 있어야 해요.
 
 ```sh
 git clone https://github.com/libretro/FBNeo && cd FBNeo && git checkout a559778bdc4566fe6fa6c27947a320200faf7778
 for p in <이 폴더>/patches/hyperstone/*.patch <이 폴더>/patches/speed/*.patch <이 폴더>/patches/fixes/*.patch; do git apply "$p"; done
 ```
 
-이 패치들을 건 파일은 릴리즈에 따로 없어요. `0001` · `0004` · `0005` 와 `0003` 의 동전 부분은 2026-12-27 에 [FBNeo PR 3000](https://github.com/finalburnneo/FBNeo/pull/3000) 으로, `0006` 은 [PR 3001](https://github.com/finalburnneo/FBNeo/pull/3001) 로, `0007` 은 [PR 3002](https://github.com/finalburnneo/FBNeo/pull/3002) 로 원본에 보냈어요.
+이 패치들을 건 파일은 릴리즈에 따로 없어요. 패치는 여기에만 있어요. 2026-12-27 에 일부를 FBNeo 에 보냈다가 거두었어요. 한꺼번에 너무 많았고, 계속 관리해야 하는 쪽에 드릴 만큼 충분히 확인하지 못했어요. 이 패치에 문제가 있으면 FBNeo 가 아니라 여기에 알려 주세요. 아직 남은 것도 있어요. `0006` 은 네오지오 마작 게임이 꺼지는 것만 막고, DIP 스위치 목록은 아직 실제 기판과 맞지 않아요.
 
 ## 코어 옵션
 

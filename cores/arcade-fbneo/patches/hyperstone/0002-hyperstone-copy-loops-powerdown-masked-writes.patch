@@ -1,0 +1,402 @@
+diff -ruN a/src/burn/drv/pst90s/d_eolith.cpp b/src/burn/drv/pst90s/d_eolith.cpp
+--- a/src/burn/drv/pst90s/d_eolith.cpp
++++ b/src/burn/drv/pst90s/d_eolith.cpp
+@@ -950,6 +950,7 @@
+ //	E132XSMapMemory(DrvVidRAM,			0x90000000, 0x9003ffff, MAP_ROM); // handler ??
+ 	E132XSMapMemory(DrvMainROM,			0xfd000000, 0xfeffffff, MAP_ROM);
+ 	E132XSMapMemory(DrvBootROM,			0xfff80000, 0xffffffff, MAP_ROM);
++	E132XSMapMaskedWrite(0x90000000, 0x9003ffff);
+ 	E132XSSetWriteLongHandler(eolith_write_long);
+ 	E132XSSetWriteWordHandler(eolith_write_word);
+ 	E132XSSetWriteByteHandler(eolith_write_byte);
+diff -ruN a/src/cpu/e132xs/e132xs.cpp b/src/cpu/e132xs/e132xs.cpp
+--- a/src/cpu/e132xs/e132xs.cpp
++++ b/src/cpu/e132xs/e132xs.cpp
+@@ -506,6 +506,8 @@
+ static UINT64	utotal_cycles; // user-total cycles (E132XSTotalCycles() / E132XSNewFrame() etc..)
+ static INT32	n_cycles;
+ static INT32    sleep_until_int;
++static UINT32	masked_start;	// E132XSMapMaskedWrite()
++static UINT32	masked_size;
+ 
+ struct regs_decode
+ {
+@@ -816,6 +818,8 @@
+ 	m_local_regs[new_code] = val;
+ }
+ 
++static INT32 interrupt_waiting();
++
+ static void set_global_register(UINT8 code, UINT32 val)
+ {
+ 	//TODO: add correct FER set instruction
+@@ -911,6 +915,12 @@
+ 			case MCR_REGISTER:
+ 				// bits 14..12 EntryTableMap
+ 				hyperstone_set_trap_entry((val & 0x7000) >> 12);
++
++				// bit 22: switched from 1 to 0, the processor powers down until the next interrupt.
++				// The idle loop of some games (Limenko) does this over and over, so skip to the
++				// next timer event or to the end of this slice.
++				if ((oldval & ~val & 0x00400000) && m_icount > 0 && !interrupt_waiting())
++					m_icount -= (timer_time > 0 && timer_time < m_icount) ? timer_time : m_icount;
+ 				break;
+ 			}
+ 		}
+@@ -1557,6 +1567,22 @@
+ 	return PC;
+ }
+ 
++// Is there an interrupt that check_interrupts() would take once the lock flag is clear?
++// (a pending one that is inhibited in FCR does not wake the processor up)
++static INT32 interrupt_waiting()
++{
++	if (m_timer_int_pending && !(FCR & 0x00800000)) return 1;
++	if (IO3_LINE_STATE && (FCR & 0x00000500) == 0x00000400) return 1;
++	if (INT1_LINE_STATE && !(FCR & 0x10000000)) return 1;
++	if (INT2_LINE_STATE && !(FCR & 0x20000000)) return 1;
++	if (INT3_LINE_STATE && !(FCR & 0x40000000)) return 1;
++	if (INT4_LINE_STATE && !(FCR & 0x80000000)) return 1;
++	if (IO1_LINE_STATE && (FCR & 0x00000005) == 0x00000004) return 1;
++	if (IO2_LINE_STATE && (FCR & 0x00000050) == 0x00000040) return 1;
++
++	return 0;
++}
++
+ static void check_interrupts()
+ {
+ 	/* Interrupt-Lock flag isn't set */
+@@ -4691,6 +4717,7 @@
+ void E132XSInit(INT32 , INT32 type, INT32 )
+ {
+ 	memset (mem, 0, sizeof(mem));
++	masked_start = masked_size = 0;
+ 
+ 	write_byte_handler = NULL;
+ 	write_word_handler = NULL;
+@@ -4905,6 +4932,14 @@
+ 			E132XSRun(10);
+ 			break;
+ 	}
++}
++
++// Video memory in which writes of a 16-bit pixel with bit 15 set are ignored. The range has to
++// be mapped for reading (MAP_ROM); the driver's write handlers have to do the same thing.
++void E132XSMapMaskedWrite(UINT32 start, UINT32 end)
++{
++	masked_start = start;
++	masked_size = end - start + 1;
+ }
+ 
+ void E132XSBurnUntilInt()
+diff -ruN a/src/cpu/e132xs/e132xsfast.inc b/src/cpu/e132xs/e132xsfast.inc
+--- a/src/cpu/e132xs/e132xsfast.inc
++++ b/src/cpu/e132xs/e132xsfast.inc
+@@ -131,6 +131,12 @@
+ static FAST_COLD void fast_write_word(UINT32 address, UINT32 data)  { program_write_word_16be(address, data); }
+ static FAST_COLD void fast_write_dword(UINT32 address, UINT32 data) { program_write_dword_32be(address, data); }
+ 
++// video memory in which a pixel with bit 15 set leaves the old one in place (E132XSMapMaskedWrite)
++static inline void fast_masked(UINT8 *ptr, UINT32 data)
++{
++	if (!(data & 0x8000)) *((UINT16*)ptr) = BURN_ENDIAN_SWAP_INT16((UINT16)data);
++}
++
+ static FAST_COLD INT32 fast_break(INT32 icount)
+ {
+ 	if (!fast_stop) {
+@@ -181,12 +187,14 @@
+ 	do {                                                                    \
+ 		UINT32 a_ = (address) & ~1; UINT32 v_ = (value); UINT8 *p_ = mem[1][a_ >> 12]; \
+ 		if (FAST_LIKELY(p_ != NULL)) *((UINT16*)(p_ + (a_ & 0xffe))) = BURN_ENDIAN_SWAP_INT16((UINT16)v_); \
++		else if (a_ - masked_start < masked_size && (p_ = mem[0][a_ >> 12]) != NULL) fast_masked(p_ + (a_ & 0xffe), v_); \
+ 		else F_HANDLER(fast_write_word(a_, v_));                            \
+ 	} while (0)
+ #define F_WW(address, value)                                                \
+ 	do {                                                                    \
+ 		UINT32 a_ = (address) & ~3; UINT32 v_ = (value); UINT8 *p_ = mem[1][a_ >> 12]; \
+ 		if (FAST_LIKELY(p_ != NULL)) { v_ = (v_ << 16) | (v_ >> 16); *((UINT32*)(p_ + (a_ & 0xffe))) = BURN_ENDIAN_SWAP_INT32(v_); } \
++		else if (a_ - masked_start < masked_size && (p_ = mem[0][a_ >> 12]) != NULL) { fast_masked(p_ + (a_ & 0xffc), v_ >> 16); fast_masked(p_ + (a_ & 0xffc) + 2, v_); } \
+ 		else F_HANDLER(fast_write_dword(a_, v_));                           \
+ 	} while (0)
+ 
+@@ -334,6 +342,221 @@
+ 	*rd = base + imm;                                                       \
+ 	NEXT(len, c1); }
+ 
++// Copy and fill loops. The compiler of these games turns every memcpy, memset and sprite
++// row into a few instructions on local registers with post increment:
++//
++//   loop:  [load] [store] addi counter,-n  bne loop       or
++//   loop:  [load]         addi counter,-n  dbne loop      (store in the delay slot)
++//
++// When the branch at the end is taken, fast_loop() does as many whole iterations as fit
++// into the timeslice at once. Registers, flags, memory and cycles end up the same as if the
++// instructions had been executed one by one; the last iteration is always left to them.
++
++struct fast_mem { UINT32 size, reg, base, step, cycles, sign; };
++
++static inline INT32 fast_loop_mem(const UINT16 *w, struct fast_mem *m, INT32 store)
++{
++	const UINT32 op = BURN_ENDIAN_SWAP_INT16(w[0]), hi = op >> 8;
++
++	m->reg = op & 0x0f;
++	m->base = (op >> 4) & 0x0f;
++	m->sign = 0;
++
++	if (hi == (store ? 0xdd : 0xd5)) { m->size = m->step = 4; m->cycles = 1; return 1; }
++	if (hi == (store ? 0xdf : 0xd7)) { m->size = m->step = 8; m->cycles = 2; return 1; }
++	if (hi != (store ? 0x9f : 0x97)) return 0;
++
++	const UINT32 w1 = BURN_ENDIAN_SWAP_INT16(w[1]);
++	if (w1 & 0x8000) return 0;
++
++	UINT32 imm = w1 & 0xfff;
++	if (w1 & 0x4000) imm |= 0xfffff000;
++	m->cycles = 1;
++
++	switch ((w1 >> 12) & 3)
++	{
++		case 0: m->size = 1; m->sign = 1; break;
++		case 1: m->size = 1; break;
++		case 2: m->size = 2; m->sign = imm & 1; imm &= ~1; break;
++		case 3:
++			if (imm & 2) return 0;
++			m->size = 4;
++			if (imm & 1) { m->size = 8; m->cycles = 2; imm &= ~1; }
++			break;
++	}
++	m->step = imm;
++	return 2;
++}
++
++// returns the number of cycles that are done (in units of one instruction cycle), instrs: instructions in one iteration * iterations
++static __attribute__((noinline)) INT32 fast_loop(UINT32 *const L, UINT32 *const srp, UINT8 *const code, const UINT32 head, const UINT32 branch, const INT32 delayed, const INT32 cycles, INT32 *const instrs)
++{
++	static UINT64 rejected[256];
++	const UINT64 key = ((UINT64)branch << 32) | *((UINT32*)(code + (head & 0xffe)));
++	if (rejected[(branch >> 1) & 0xff] == key) return 0;
++
++	const UINT16 *w = (const UINT16*)(code + (head & 0xffe));
++	const UINT16 *const end = (const UINT16*)(code + (branch & 0xffe));
++	struct fast_mem ld, st;
++	INT32 have_ld = 0, have_st = 0, counter = -1, store_first = 0;
++	UINT32 imm = 0;
++
++	ld.size = ld.reg = ld.base = ld.step = ld.cycles = ld.sign = 0;
++	st = ld;
++
++	while (w < end)
++	{
++		INT32 n;
++		if (!have_ld && (n = fast_loop_mem(w, &ld, 0)) != 0) { have_ld = 1; store_first = have_st; w += n; continue; }
++		if (!have_st && (n = fast_loop_mem(w, &st, 1)) != 0) { have_st = 1; w += n; continue; }
++		const UINT32 op = BURN_ENDIAN_SWAP_INT16(w[0]);
++		if (counter >= 0 || (op >> 8) != 0x6b || ((op & 0x0f) >= 1 && (op & 0x0f) <= 3)) goto reject;
++		counter = (op >> 4) & 0x0f;
++		imm = immediate_values[0x10 + (op & 0x0f)];
++		w++;
++	}
++	if (w != end || counter < 0) goto reject;
++
++	if (delayed)
++	{
++		// from here the delay slot comes first, then the loop from its head up to the branch
++		if (have_st) goto reject;
++		if (!fast_loop_mem(end + 1, &st, 1)) goto reject;
++		have_st = 1;
++		store_first = 1;
++	}
++
++	{
++		if (!have_st) goto reject;
++		// every register has one job, and what is stored is what was loaded or never changes
++		UINT32 used = 1 << counter, m;
++		if (used & (1 << st.base)) goto reject;
++		used |= 1 << st.base;
++		m = (st.size == 8 ? 3 : 1) << st.reg;
++		if (used & m) goto reject;
++		if (have_ld)
++		{
++			if (ld.size != st.size || ld.reg != st.reg) goto reject;
++			if ((used | m) & (1 << ld.base)) goto reject;
++		}
++		const UINT32 dec = 0 - imm;
++		if (dec == 0 || dec > 32) goto reject;
++
++		const UINT32 fp = *srp >> 25;
++		#define LR(n) L[((n) + fp) & 63]
++		const UINT32 cnt = LR(counter);
++		if (cnt % dec) return 0;
++
++		const UINT32 per = ld.cycles + st.cycles + 1 + (delayed ? 1 : 2);
++		UINT32 n = cnt / dec - 1;
++		if (cycles <= 0) return 0;
++		if (n > (UINT32)cycles / per) n = (UINT32)cycles / per;
++		if (n == 0) return 0;
++
++		UINT32 src = LR(ld.base), dst = LR(st.base), v = LR(st.reg), vf = (st.size == 8) ? LR(st.reg + 1) : 0;
++		UINT32 src_page = ~src, dst_page = ~dst, k;
++		UINT8 *sp = NULL, *dp = NULL;
++		INT32 masked = 0;
++
++		for (k = 0; k < n; k++)
++		{
++			if (FAST_UNLIKELY((dst ^ dst_page) & 0xfffff000))
++			{
++				masked = 0;
++				dp = mem[1][dst >> 12];
++				if (dp == NULL)
++				{
++					if (st.size == 1 || dst - masked_start >= masked_size || (dp = mem[0][dst >> 12]) == NULL) break;
++					masked = 1;
++				}
++				if (dp == code) break; // it might overwrite itself
++				dst_page = dst;
++			}
++			if (have_ld && FAST_UNLIKELY((src ^ src_page) & 0xfffff000))
++			{
++				sp = mem[0][src >> 12];
++				if (sp == NULL) break;
++				src_page = src;
++			}
++			if (st.size == 8 && ((dst & 0xffc) == 0xffc || (have_ld && (src & 0xffc) == 0xffc))) break;
++
++			#define LOAD()                                                          \
++				if (have_ld) {                                                      \
++					switch (st.size) {                                              \
++						case 1: v = sp[(src & 0xfff) ^ 1]; if (ld.sign) v = (INT32)(INT8)v; break; \
++						case 2: v = BURN_ENDIAN_SWAP_INT16(*((UINT16*)(sp + (src & 0xffe)))); if (ld.sign) v = (INT32)(INT16)v; break; \
++						case 8: vf = BURN_ENDIAN_SWAP_INT32(*((UINT32*)(sp + (src & 0xffc) + 4))); vf = (vf << 16) | (vf >> 16); /* fall through */ \
++						case 4: v = BURN_ENDIAN_SWAP_INT32(*((UINT32*)(sp + (src & 0xffc)))); v = (v << 16) | (v >> 16); break; \
++					}                                                               \
++					src += ld.step;                                                 \
++				}
++
++			if (!store_first) LOAD()
++
++			if (st.size == 2)
++			{
++				if (!masked || !(v & 0x8000)) *((UINT16*)(dp + (dst & 0xffe))) = BURN_ENDIAN_SWAP_INT16((UINT16)v);
++			}
++			else if (st.size == 1)
++			{
++				dp[(dst & 0xfff) ^ 1] = v;
++			}
++			else if (masked)
++			{
++				UINT8 *d = dp + (dst & 0xffc);
++				fast_masked(d, v >> 16); fast_masked(d + 2, v);
++				if (st.size == 8) { fast_masked(d + 4, vf >> 16); fast_masked(d + 6, vf); }
++			}
++			else
++			{
++				UINT32 *d = (UINT32*)(dp + (dst & 0xffc));
++				d[0] = BURN_ENDIAN_SWAP_INT32((v << 16) | (v >> 16));
++				if (st.size == 8) d[1] = BURN_ENDIAN_SWAP_INT32((vf << 16) | (vf >> 16));
++			}
++			dst += st.step;
++
++			if (store_first) LOAD()
++			#undef LOAD
++		}
++		if (k == 0) return 0;
++
++		LR(st.base) = dst;
++		if (have_ld)
++		{
++			LR(ld.base) = src;
++			LR(ld.reg) = v;
++			if (ld.size == 8) LR(ld.reg + 1) = vf;
++		}
++		{
++			const UINT32 d = cnt - (k - 1) * dec, r = d + imm;
++			UINT32 sr = *srp;
++			LR(counter) = r;
++			F_ADDFLAGS(imm, d, r);
++			*srp = sr;
++		}
++		#undef LR
++		*instrs = k * (have_ld + 3);
++		return k * per;
++	}
++
++reject:
++	rejected[(branch >> 1) & 0xff] = key;
++	return 0;
++}
++
++// a short backward branch is taken: BNE and DBNE, both without extension word
++#define F_LOOP(target, isdelayed)                                           \
++	if (rel < 0 && rel >= -24 && (((target) ^ (opc + 6)) & 0xfffff000) == 0 && ((!m_timer_int_pending && !(ISR & 0x7f)) || !interrupt_waiting())) { \
++		INT32 instrs = 0;                                                   \
++		const INT32 done = fast_loop(L, &sr, code, target, opc, isdelayed, ((icount - limit) >> m_clock_scale) - 16, &instrs); \
++		icount -= done << m_clock_scale;                                    \
++		intblock -= instrs;                                                 \
++	}
++#define F_BNE() { F_PCREL() if (delayed) BAIL; if (!(sr & 2)) { pc += rel; if (len == 1) { F_LOOP(pc, 0) } sr &= ~0x10; NEXT(len, c2); } NEXT(len, c1); }
++#define F_DBNE() { F_PCREL() if (delayed) BAIL; if (!(sr & 2)) { \
++	delay_pc = pc + rel; if (len == 1) { F_LOOP(delay_pc, 1) } delayed = 1; intblock = 3; ilc = len; icount -= c1; --intblock; \
++	if (icount <= limit) goto out; FETCH(); real_limit = limit; limit = 0x7fffffff; goto *table[op >> 8]; } NEXT(len, c1); }
++
+ #define F_BCC(cond) { F_PCREL() if (delayed) BAIL; if (cond) { pc += rel; sr &= ~0x10; NEXT(len, c2); } NEXT(len, c1); }
+ #define F_DBCC(cond, cyc) { F_PCREL() if (delayed) BAIL; if (cond) { \
+ 	delay_pc = pc + rel; delayed = 1; intblock = 3; ilc = len; icount -= (cyc); --intblock; \
+@@ -358,7 +581,7 @@
+ 		T4(90,91,92,93), T4(94,95,96,97), T4(98,99,9a,9b), T4(9c,9d,9e,9f),
+ 		T4(a0,a1,a2,a3), T4(a4,a5,a6,a7), T4(a8,a9,aa,ab), TB,
+ 		T4(b0,b1,b2,b3), T4(b4,b5,b6,b7), TB, T4(bc,bd,be,bf),
+-		X8, X8,
++		X8, &&bail, &&bail, &&bail, &&bail, &&bail, &&bail, &&op_ce, &&bail,
+ 		&&op_d0, &&op_d1, &&op_d2, &&op_d3, &&op_d4, &&op_d5, &&op_d6, &&op_d7,
+ 		&&op_d8, &&op_d9, &&op_da, &&op_db, &&op_dc, &&op_dd, &&op_de, &&op_df,
+ 		T4(e0,e1,e2,e3), T4(e4,e5,e6,e7), T4(e8,e9,ea,eb), &&op_ec, &&bail, &&op_ee, &&op_ef,
+@@ -457,10 +680,27 @@
+ 	op_dc: { B_STWP(0) } op_dd: { B_STWP(1) }
+ 	op_de: { B_STDP(0) } op_df: { B_STDP(1) }
+ 
++	// extended DSP instructions: the multiplications; the complex ones are left to the normal interpreter
++	op_ce: { F_WORD(ext) const UINT32 vals = F_L(F_S), vald = F_L(F_D);
++		switch (ext) {
++			case EMUL:
++			case 0x100:  G[15] = vals * vald; break;
++			case EMAC:   G[15] += vals * vald; break;
++			case EMSUB:  G[15] -= vals * vald; break;
++			case EMULU:  { const UINT64 r = (UINT64)vals * vald; G[14] = r >> 32; G[15] = (UINT32)r; break; }
++			case EMULS:  { const UINT64 r = (INT64)(INT32)vals * (INT32)vald; G[14] = r >> 32; G[15] = (UINT32)r; break; }
++			case EMACD:  { const UINT64 r = CONCAT_64(G[14], G[15]) + (UINT64)((INT64)(INT32)vals * (INT32)vald); G[14] = r >> 32; G[15] = (UINT32)r; break; }
++			case EMSUBD: { const UINT64 r = CONCAT_64(G[14], G[15]) - (UINT64)((INT64)(INT32)vals * (INT32)vald); G[14] = r >> 32; G[15] = (UINT32)r; break; }
++			case EHMAC:  G[15] += (vald >> 16) * (vals >> 16) + (vald & 0xffff) * (vals & 0xffff); break;
++			case EHMACD: { const UINT64 r = CONCAT_64(G[14], G[15]) + (UINT64)(vald >> 16) * (vals >> 16) + (UINT64)(vald & 0xffff) * (vals & 0xffff); G[14] = r >> 32; G[15] = (UINT32)r; break; }
++			default: BAIL;
++		}
++		NEXT(2, c1); }
++
+ 	op_e0: F_DBCC(  sr & 8, c1)
+ 	op_e1: F_DBCC(!(sr & 8), c1)
+ 	op_e2: F_DBCC(  sr & 2, c1)
+-	op_e3: F_DBCC(!(sr & 2), c1)
++	op_e3: F_DBNE()
+ 	op_e4: F_DBCC(  sr & 1, c1)
+ 	op_e5: F_DBCC(!(sr & 1), c1)
+ 	op_e6: F_DBCC(  sr & 3, c1)
+@@ -485,7 +725,7 @@
+ 	op_f0: F_BCC(  sr & 8)
+ 	op_f1: F_BCC(!(sr & 8))
+ 	op_f2: F_BCC(  sr & 2)
+-	op_f3: F_BCC(!(sr & 2))
++	op_f3: F_BNE()
+ 	op_f4: F_BCC(  sr & 1)
+ 	op_f5: F_BCC(!(sr & 1))
+ 	op_f6: F_BCC(  sr & 3)
+diff -ruN a/src/cpu/e132xs_intf.h b/src/cpu/e132xs_intf.h
+--- a/src/cpu/e132xs_intf.h
++++ b/src/cpu/e132xs_intf.h
+@@ -44,6 +44,7 @@
+ // for speed hacking!
+ INT32 E132XSInterruptActive();
+ void E132XSBurnUntilInt();
++void E132XSMapMaskedWrite(UINT32 start, UINT32 end);
+ UINT32 E132XSGetPC(INT32);
+ void E132XSRunEnd();
+ void E132XSRunEndBurnAllCycles();

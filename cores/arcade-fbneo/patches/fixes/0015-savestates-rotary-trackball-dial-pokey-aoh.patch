@@ -1,0 +1,301 @@
+diff -ruN a/src/burn/drv/dataeast/d_dec0.cpp b/src/burn/drv/dataeast/d_dec0.cpp
+--- a/src/burn/drv/dataeast/d_dec0.cpp
++++ b/src/burn/drv/dataeast/d_dec0.cpp
+@@ -2490,11 +2490,12 @@
+ 
+ 	return 0xff;
+ }
++
++static UINT8 lastplayer[2][2] = { { 0, 0 }, { 0, 0 } };
+ 
+ static int dialRotation(INT32 playernum) {
+     // p1 = 0, p2 = 1
+ 	UINT8 player[2] = { 0, 0 };
+-	static UINT8 lastplayer[2][2] = { { 0, 0 }, { 0, 0 } };
+ 
+     if ((playernum != 0) && (playernum != 1)) {
+ 		//bprintf(PRINT_NORMAL, _T("Strange Rotation address => %06X\n"), playernum);
+@@ -5912,6 +5913,7 @@
+ 		SCAN_VAR(nRotateHoldInput);
+ 		SCAN_VAR(nAutoFireCounter);
+ 		SCAN_VAR(nRotateTime);
++		SCAN_VAR(lastplayer);
+ 
+ 		SCAN_VAR(nExtraCycles);
+ 	}
+diff -ruN a/src/burn/drv/dataeast/d_dec8.cpp b/src/burn/drv/dataeast/d_dec8.cpp
+--- a/src/burn/drv/dataeast/d_dec8.cpp
++++ b/src/burn/drv/dataeast/d_dec8.cpp
+@@ -3619,11 +3619,12 @@
+ 
+ 	return 0xff;
+ }
++
++static UINT8 lastplayer[2][2] = { { 0, 0 }, { 0, 0 } };
+ 
+ static int dialRotation(INT32 playernum) {
+     // p1 = 0, p2 = 1
+ 	UINT8 player[2] = { 0, 0 };
+-	static UINT8 lastplayer[2][2] = { { 0, 0 }, { 0, 0 } };
+ 
+     if ((playernum != 0) && (playernum != 1)) {
+ 		//bprintf(PRINT_NORMAL, _T("Strange Rotation address => %06X\n"), playernum);
+@@ -4361,6 +4362,7 @@
+ 			SCAN_VAR(nRotateHoldInput);
+ 			SCAN_VAR(nAutoFireCounter);
+ 			SCAN_VAR(nRotateTime);
++			SCAN_VAR(lastplayer);
+ 		}
+ 
+ 		if (nAction & ACB_WRITE) {
+diff -ruN a/src/burn/drv/irem/d_m72.cpp b/src/burn/drv/irem/d_m72.cpp
+--- a/src/burn/drv/irem/d_m72.cpp
++++ b/src/burn/drv/irem/d_m72.cpp
+@@ -63,6 +63,8 @@
+ static INT32 Kengo = 0;
+ static INT32 CosmicCop = 0;
+ static INT32 Poundfor = 0;
++static INT32 trackball_prev[4];
++static INT32 trackball_diff[4];
+ static INT32 airduelm72 = 0;
+ static INT32 m72_video_type = 0;
+ static INT32 m72_video_mask = 0;
+@@ -1105,8 +1107,8 @@
+ 
+ static UINT16 __fastcall poundfor_trackball_r(INT32 port)
+ {
+-	static INT32 prev[4] = { 0, 0, 0, 0 };
+-	static INT32 diff[4] = { 0, 0, 0, 0 };
++	INT32 *prev = trackball_prev;
++	INT32 *diff = trackball_diff;
+ 
+ 	INT32 offset = (port / 2) & 0x03;
+ 
+@@ -1293,6 +1295,9 @@
+ 	irq_raster_position = -1;
+ 	if (!CosmicCop) m72_irq_base = 0;
+ 	majtitle_rowscroll_enable = 0;
++
++	memset (trackball_prev, 0, sizeof(trackball_prev));
++	memset (trackball_diff, 0, sizeof(trackball_diff));
+ 
+ 	nExtraCycles[0] = nExtraCycles[1] = nExtraCycles[2] = 0;
+ 
+@@ -2215,8 +2220,11 @@
+ 			DrvMCUScan(nAction);
+ 		}
+ 
+-		if (Poundfor)
++		if (Poundfor) {
+ 			BurnTrackballScan();
++			SCAN_VAR(trackball_prev);
++			SCAN_VAR(trackball_diff);
++		}
+ 
+ 		SCAN_VAR(irq_raster_position);
+ 		SCAN_VAR(m72_irq_base);
+diff -ruN a/src/burn/drv/konami/d_jackal.cpp b/src/burn/drv/konami/d_jackal.cpp
+--- a/src/burn/drv/konami/d_jackal.cpp
++++ b/src/burn/drv/konami/d_jackal.cpp
+@@ -335,11 +335,12 @@
+ 
+ 	return 0xff;
+ }
++
++static UINT8 lastplayer[2][2] = { { 0, 0 }, { 0, 0 } };
+ 
+ static int dialRotation(INT32 playernum) {
+ 	// p1 = 0, p2 = 1
+ 	UINT8 player[2] = { 0, 0 };
+-	static UINT8 lastplayer[2][2] = { { 0, 0 }, { 0, 0 } };
+ 
+ 	if ((playernum != 0) && (playernum != 1)) {
+ 		bprintf(PRINT_NORMAL, _T("Strange Rotation address => %06X\n"), playernum);
+@@ -1083,6 +1084,7 @@
+ 		SCAN_VAR(nRotateHoldInput);
+ 		SCAN_VAR(nAutoFireCounter);
+ 		SCAN_VAR(nRotateTime);
++		SCAN_VAR(lastplayer);
+ 	}
+ 
+ 	if (nAction & ACB_WRITE) {
+diff -ruN a/src/burn/drv/pre90s/d_alpha68k2.cpp b/src/burn/drv/pre90s/d_alpha68k2.cpp
+--- a/src/burn/drv/pre90s/d_alpha68k2.cpp
++++ b/src/burn/drv/pre90s/d_alpha68k2.cpp
+@@ -866,11 +866,12 @@
+ 
+ 	return 0xff;
+ }
++
++static UINT8 lastplayer[2][2] = { { 0, 0 }, { 0, 0 } };
+ 
+ static int dialRotation(INT32 playernum) {
+     // p1 = 0, p2 = 1
+ 	UINT8 player[2] = { 0, 0 };
+-	static UINT8 lastplayer[2][2] = { { 0, 0 }, { 0, 0 } };
+ 
+     if ((playernum != 0) && (playernum != 1)) {
+         bprintf(PRINT_NORMAL, _T("Strange Rotation address => %06X\n"), playernum);
+@@ -2229,6 +2230,7 @@
+ 		SCAN_VAR(nRotateHoldInput);
+ 		SCAN_VAR(nAutoFireCounter);
+ 		SCAN_VAR(nRotateTime);
++		SCAN_VAR(lastplayer);
+ 	}
+ 
+ 	if (nAction & ACB_WRITE)
+diff -ruN a/src/burn/drv/pre90s/d_snk.cpp b/src/burn/drv/pre90s/d_snk.cpp
+--- a/src/burn/drv/pre90s/d_snk.cpp
++++ b/src/burn/drv/pre90s/d_snk.cpp
+@@ -2270,11 +2270,12 @@
+ 
+ 	return 0xff;
+ }
++
++static UINT8 lastplayer[2][2] = { { 0, 0 }, { 0, 0 } };
+ 
+ static int dialRotation(INT32 playernum) {
+     // p1 = 0, p2 = 1
+ 	UINT8 player[2] = { 0, 0 };
+-	static UINT8 lastplayer[2][2] = { { 0, 0 }, { 0, 0 } };
+ 
+     if ((playernum != 0) && (playernum != 1)) {
+         bprintf(PRINT_NORMAL, _T("Strange Rotation address => %06X\n"), playernum);
+@@ -6670,6 +6671,7 @@
+ 		SCAN_VAR(nRotateTry);
+ 		SCAN_VAR(nAutoFireCounter);
+ 		SCAN_VAR(nRotateTime);
++		SCAN_VAR(lastplayer);
+ 		SCAN_VAR(gwar_rot_last);
+ 		SCAN_VAR(gwar_rot_cnt);
+ 
+diff -ruN a/src/burn/drv/pre90s/d_snk68.cpp b/src/burn/drv/pre90s/d_snk68.cpp
+--- a/src/burn/drv/pre90s/d_snk68.cpp
++++ b/src/burn/drv/pre90s/d_snk68.cpp
+@@ -570,11 +570,12 @@
+ 
+ 	return 0xff;
+ }
++
++static UINT8 lastplayer[2][2] = { { 0, 0 }, { 0, 0 } };
+ 
+ static int dialRotation(INT32 playernum) {
+ 	// p1 = 0, p2 = 1
+ 	UINT8 player[2] = { 0, 0 };
+-	static UINT8 lastplayer[2][2] = { { 0, 0 }, { 0, 0 } };
+ 
+ 	if ((playernum != 0) && (playernum != 1)) {
+ 		bprintf(PRINT_NORMAL, _T("Strange Rotation address => %06X\n"), playernum);
+@@ -1613,6 +1614,7 @@
+ 		SCAN_VAR(nRotateTarget);
+ 		SCAN_VAR(nRotateTry);
+ 		SCAN_VAR(nRotateTime);
++		SCAN_VAR(lastplayer);
+ 		SCAN_VAR(nRotateHoldInput);
+ 		SCAN_VAR(nAutoFireCounter);
+ 
+diff -ruN a/src/burn/drv/pst90s/d_seta.cpp b/src/burn/drv/pst90s/d_seta.cpp
+--- a/src/burn/drv/pst90s/d_seta.cpp
++++ b/src/burn/drv/pst90s/d_seta.cpp
+@@ -5355,11 +5355,12 @@
+ 
+ 	return 0xff;
+ }
++
++static UINT8 lastplayer[2][2] = { { 0, 0 }, { 0, 0 } };
+ 
+ static int dialRotation(INT32 playernum) {
+ 	// p1 = 0, p2 = 1
+ 	UINT8 player[2] = { 0, 0 };
+-	static UINT8 lastplayer[2][2] = { { 0, 0 }, { 0, 0 } };
+ 
+ 	if ((playernum != 0) && (playernum != 1)) {
+ 		bprintf(PRINT_NORMAL, _T("Strange Rotation address => %06X\n"), playernum);
+@@ -8363,6 +8364,7 @@
+ 			SCAN_VAR(nRotateTarget);
+ 			SCAN_VAR(nRotateTry);
+ 			SCAN_VAR(nRotateTime);
++			SCAN_VAR(lastplayer);
+ 			SCAN_VAR(nAutoFireCounter);
+ 		}
+ 		keroppi_pairslove_scan();
+diff -ruN a/src/burn/drv/pst90s/d_vamphalf.cpp b/src/burn/drv/pst90s/d_vamphalf.cpp
+--- a/src/burn/drv/pst90s/d_vamphalf.cpp
++++ b/src/burn/drv/pst90s/d_vamphalf.cpp
+@@ -1428,6 +1428,7 @@
+ 		switch (sound_type)
+ 		{
+ 			case 0:
++			case 1:
+ 				set_okibank(okibank);
+ 			break;
+ 		}
+diff -ruN a/src/burn/drv/galaxian/d_galaxian.cpp b/src/burn/drv/galaxian/d_galaxian.cpp
+--- a/src/burn/drv/galaxian/d_galaxian.cpp
++++ b/src/burn/drv/galaxian/d_galaxian.cpp
+@@ -24645,6 +24645,20 @@
+ 	static const UINT8 remap[] = {0x03, 0x02, 0x00, 0x01, 0x21, 0x20, 0x22, 0x23, 0x33, 0x32, 0x30, 0x31, 0x11, 0x10, 0x12, 0x13, 0x17, 0x16, 0x14, 0x15, 0x35, 0x34, 0x36, 0x37, 0x3f, 0x3e, 0x3c, 0x3d, 0x1d, 0x1c, 0x1e, 0x1f, 0x1b, 0x1a, 0x18, 0x19, 0x39, 0x38, 0x3a, 0x3b, 0x2b, 0x2a, 0x28, 0x29, 0x09, 0x08, 0x0a, 0x0b, 0x0f, 0x0e, 0x0c, 0x0d, 0x2d, 0x2c, 0x2e, 0x2f, 0x27, 0x26, 0x24, 0x25, 0x05, 0x04, 0x06, 0x07 };
+ 
+ 	return ((GalDip[1]^0xff) & 3) + ((remap[DarkplntDial >> 2] << 2) & 0xfc);
++}
++
++static void DarkplntReset()
++{
++	DarkplntDial = 0;
++	DarkplntDialFrameNumberRead = 0;
++}
++
++static void DarkplntScan(INT32 nAction)
++{
++	if (nAction & ACB_DRIVER_DATA) {
++		SCAN_VAR(DarkplntDial);
++		SCAN_VAR(DarkplntDialFrameNumberRead);
++	}
+ }
+ 
+ static INT32 DarkplntInit()
+@@ -24652,6 +24666,8 @@
+ 	INT32 nRet;
+ 	
+ 	GalPostLoadCallbackFunction = DarkplntPostLoad;
++	GalDriverResetFunction = DarkplntReset;
++	GalDriverScanFunction = DarkplntScan;
+ 	GalSoundType = GAL_SOUND_HARDWARE_TYPE_KONAMIAY8910;
+ 	
+ 	nRet = GalInit(); if (nRet) return 1;
+diff -ruN a/src/burn/snd/pokey.cpp b/src/burn/snd/pokey.cpp
+--- a/src/burn/snd/pokey.cpp
++++ b/src/burn/snd/pokey.cpp
+@@ -207,6 +207,7 @@
+ 
+ // cycle timing stuff for pot routines
+ static INT32 (*pCPUTotalCycles)() = NULL;
++static INT32 sillyctr = 0; // clock for the random numbers when the driver gives none
+ 
+ void pokey_scan(INT32 nAction, INT32* pnMin)
+ {
+@@ -226,6 +227,7 @@
+ 			BurnAcb(&ba);
+ 		}
+ 
++		SCAN_VAR(sillyctr);
+ 		BurnRandomScan(nAction);
+ 	}
+ }
+@@ -638,8 +640,6 @@
+ 
+ static INT32 DefaultTotalCycles()
+ {
+-	static INT32 sillyctr = 0;
+-
+ 	sillyctr += 92;
+ 
+ 	return sillyctr;
+@@ -657,6 +657,7 @@
+ 	INT32 chip, sample_rate;
+ 
+ 	cyclessec = 1.0 / clock; // for random generation
++	sillyctr = 0;
+ 
+ 	PokeySetTotalCyclesCB(DefaultTotalCycles);
+ 

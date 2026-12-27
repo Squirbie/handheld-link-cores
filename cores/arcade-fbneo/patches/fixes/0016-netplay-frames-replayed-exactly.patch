@@ -1,0 +1,2972 @@
+diff -ruN a/src/burn/burn.cpp b/src/burn/burn.cpp
+--- a/src/burn/burn.cpp
++++ b/src/burn/burn.cpp
+@@ -5,6 +5,8 @@
+ #include "timer.h"
+ //#include "burn_sound.h" // included in burnint.h
+ #include "driverlist.h"
++#include "burn_gun.h"
++#include "joyprocess.h"
+ 
+ #ifdef BUILD_WIN32
+ #include "mbtwc.h"
+@@ -1345,6 +1347,8 @@
+ 	}
+ 
+ 	BurnArtworkScan(nAction);
++	ProcessJoystickScan(nAction);
++	BurnGunReplayScan(nAction);
+ 
+ #ifdef __LIBRETRO__
+ 	// standalone method to handle hiscores with runahead
+@@ -2105,11 +2109,31 @@
+ 		}
+ 
+ 		if (nAction & ACB_WRITE) {
++			// The postload functions write the registers again to get the pointers right. That also moves a few values
++			// a little (envelope rates, SSG-EG inversion): when frames are run again, put back the exact ones.
++			INT32 nLen = 0;
++			UINT8* pExact = NULL;
++
++			if ((nAction & ACB_FRAME_REPLAY) && BurnPostload[0]) {
++				for (BurnStateEntry* p = pStateEntryAnchor; p; p = p->pNext) nLen += p->nSize;
++				pExact = (UINT8*)malloc(nLen + 1);
++			}
++			if (pExact) {
++				UINT8* pDst = pExact;
++				for (BurnStateEntry* p = pStateEntryAnchor; p; p = p->pNext) { memcpy(pDst, p->pValue, p->nSize); pDst += p->nSize; }
++			}
++
+ 			for (INT32 i = 0; i < 8; i++) {
+ 				if (BurnPostload[i]) {
+ 					BurnPostload[i]();
+ 				}
+ 			}
++
++			if (pExact) {
++				UINT8* pSrc = pExact;
++				for (BurnStateEntry* p = pStateEntryAnchor; p; p = p->pNext) { memcpy(p->pValue, pSrc, p->nSize); pSrc += p->nSize; }
++				free(pExact);
++			}
+ 		}
+ 	}
+ 
+diff -ruN a/src/burn/burn_gun.cpp b/src/burn/burn_gun.cpp
+--- a/src/burn/burn_gun.cpp
++++ b/src/burn/burn_gun.cpp
+@@ -381,13 +381,27 @@
+ 		} else {
+ 			DIAL_INC[(dev*2) + 1] = 0;
+ 		}
++	}
++}
++
++static INT32 flippy[2] = { 0, 0 };
++
++// run-ahead and netplay run frames again: called from BurnAreaScan()
++void BurnGunReplayScan(INT32 nAction)
++{
++	if (nAction & ACB_FRAME_REPLAY) {
++		SCAN_VAR(flippy);
++		SCAN_VAR(BurnGunX); // not every gun game calls BurnGunScan()
++		SCAN_VAR(BurnGunY);
++		SCAN_VAR(GunTargetTimer);
++		SCAN_VAR(GunTargetLastX);
++		SCAN_VAR(GunTargetLastY);
+ 	}
+ }
+ 
+ void BurnTrackballUpdateSlither(INT32 dev)
+ {
+ 	// simulate the divider circuit on down + right(V) for Slither (taito/d_qix.cpp)
+-	static INT32 flippy[2] = { 0, 0 };
+ 	// PortA (usually X-Axis)
+ 	if (DrvJoyT[(dev*4) + 0]) { // Backward
+ 		flippy[0] ^= 1;
+diff -ruN a/src/burn/burn_gun.h b/src/burn/burn_gun.h
+--- a/src/burn/burn_gun.h
++++ b/src/burn/burn_gun.h
+@@ -22,6 +22,7 @@
+ extern void BurnGunInit(INT32 nNumPlayers, bool bDrawTargets);
+ void BurnGunExit();
+ void BurnGunScan();
++void BurnGunReplayScan(INT32 nAction);
+ void BurnGunResolutionChanged();
+ extern void BurnGunDrawTarget(INT32 num, INT32 x, INT32 y);
+ void BurnGunSetTargetScale(INT32 nScale); // deprecated: the reticle is auto-sized from the game resolution
+diff -ruN a/src/burn/burn_sound.cpp b/src/burn/burn_sound.cpp
+--- a/src/burn/burn_sound.cpp
++++ b/src/burn/burn_sound.cpp
+@@ -146,3 +146,16 @@
+ 		memset(pBurnSoundOut, 0, nBurnSoundLen * 2 * sizeof(INT16));
+ 	}
+ }
++
++// The samples a chip has already rendered for the next frame, and the 4 before them that the
++// interpolation uses. Run-ahead and netplay need these in the state, or a frame that is run
++// again renders another number of samples. pBuf: start of one channel, nPosition: samples carried
++void BurnSoundCarryScan(INT16 *pBuf, INT32 nPosition, const char *szName)
++{
++	INT32 nUsed = 4 + nPosition;
++
++	if (nUsed < 0) nUsed = 0;
++	if (nUsed < 64) memset(pBuf + nUsed, 0, (64 - nUsed) * sizeof(INT16)); // rendered again next frame
++
++	ScanVar(pBuf, 64 * sizeof(INT16), (char*)szName);
++}
+diff -ruN a/src/burn/burn_sound.h b/src/burn/burn_sound.h
+--- a/src/burn/burn_sound.h
++++ b/src/burn/burn_sound.h
+@@ -53,6 +53,8 @@
+ 
+ extern "C" INT16 Precalc[];
+ 
++void BurnSoundCarryScan(INT16 *pBuf, INT32 nPosition, const char *szName);
++
+ #define INTERPOLATE4PS_8BIT(fp, sN, s0, s1, s2)      (((INT32)((sN) * Precalc[(INT32)(fp) * 4 + 0]) + (INT32)((s0) * Precalc[(INT32)(fp) * 4 + 1]) + (INT32)((s1) * Precalc[(INT32)(fp) * 4 + 2]) + (INT32)((s2) * Precalc[(INT32)(fp) * 4 + 3])) / 64)
+ #define INTERPOLATE4PS_16BIT(fp, sN, s0, s1, s2)     (((INT32)((sN) * Precalc[(INT32)(fp) * 4 + 0]) + (INT32)((s0) * Precalc[(INT32)(fp) * 4 + 1]) + (INT32)((s1) * Precalc[(INT32)(fp) * 4 + 2]) + (INT32)((s2) * Precalc[(INT32)(fp) * 4 + 3])) / 16384)
+ #define INTERPOLATE4PS_CUSTOM(fp, sN, s0, s1, s2, v) (((INT32)((sN) * Precalc[(INT32)(fp) * 4 + 0]) + (INT32)((s0) * Precalc[(INT32)(fp) * 4 + 1]) + (INT32)((s1) * Precalc[(INT32)(fp) * 4 + 2]) + (INT32)((s2) * Precalc[(INT32)(fp) * 4 + 3])) / (INT32)(v))
+diff -ruN a/src/burn/devices/avgdvg.cpp b/src/burn/devices/avgdvg.cpp
+--- a/src/burn/devices/avgdvg.cpp
++++ b/src/burn/devices/avgdvg.cpp
+@@ -108,9 +108,12 @@
+ static UINT8 *vectorram;
+ static INT32 vectorram_size = 0;
+ 
++static UINT32 sparkle_seed;
++
+ static UINT32 sparkle_callback(void)
+ {
+-	return colorram[16 + ((rand() >> 8) & 15)];
++	sparkle_seed = sparkle_seed * 1103515245 + 12345; // own generator: rand() gives other values when frames are run again
++	return colorram[16 + ((sparkle_seed >> 16) & 15)];
+ }
+ 
+ #ifdef INLINE
+@@ -1091,6 +1094,7 @@
+ 
+ void avgdvg_scan(INT32 nAction, INT32 *)
+ {
++	if (nAction & ACB_FRAME_REPLAY) SCAN_VAR(sparkle_seed);
+ 	SCAN_VAR(flip_x);
+ 	SCAN_VAR(flip_y);
+ 	SCAN_VAR(avgdvg_halt_next);
+diff -ruN a/src/burn/devices/joyprocess.cpp b/src/burn/devices/joyprocess.cpp
+--- a/src/burn/devices/joyprocess.cpp
++++ b/src/burn/devices/joyprocess.cpp
+@@ -4,12 +4,21 @@
+ 
+ INT32 nSocd[6] = { 3,3,3,3,3,3 };	// Last Input Priority (8 Way)
+ 
++static INT32 fourway[4]      = { 0, 0, 0, 0 }; // 4-way buffer
++static UINT8 DrvInputPrev[4] = { 0, 0, 0, 0 }; // 4-way buffer
++
++// run-ahead and netplay run frames again: the direction kept from the last frame has to follow the state
++void ProcessJoystickScan(INT32 nAction)
++{
++	if (nAction & ACB_FRAME_REPLAY) {
++		SCAN_VAR(fourway);
++		SCAN_VAR(DrvInputPrev);
++	}
++}
++
+ // Digital Processing
+ void ProcessJoystick(UINT8 *input, INT8 playernum, INT8 up_bit, INT8 down_bit, INT8 left_bit, INT8 right_bit, UINT8 flags)
+ { // limitations: 4 players max., processes 8-bit inputs only!
+-	static INT32 fourway[4]      = { 0, 0, 0, 0 }; // 4-way buffer
+-	static UINT8 DrvInputPrev[4] = { 0, 0, 0, 0 }; // 4-way buffer
+-
+ 	if (flags & INPUT_ISACTIVELOW) {
+ 		*input ^= 0xff;
+ 	}
+diff -ruN a/src/burn/devices/joyprocess.h b/src/burn/devices/joyprocess.h
+--- a/src/burn/devices/joyprocess.h
++++ b/src/burn/devices/joyprocess.h
+@@ -13,6 +13,7 @@
+ // INPUT_4WAY_ALT: holds previous non-diagonal direction until diagonal is released
+ 
+ void ProcessJoystick(UINT8 *input, INT8 playernum, INT8 up_bit, INT8 down_bit, INT8 left_bit, INT8 right_bit, UINT8 flags);
++void ProcessJoystickScan(INT32 nAction); // called from BurnAreaScan()
+ void CompileInput(UINT8 **input, void *output, INT32 num, INT32 bits, UINT32 *init);
+ 
+ // ---[ ProcessAnalog()
+diff -ruN a/src/burn/devices/qs1000.cpp b/src/burn/devices/qs1000.cpp
+--- a/src/burn/devices/qs1000.cpp
++++ b/src/burn/devices/qs1000.cpp
+@@ -724,15 +724,24 @@
+ 	SCAN_VAR(serial_data_in);
+ 	SCAN_VAR(wave_regs);
+ 
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the carried samples have to follow the state
++		SCAN_VAR(nPosition);
++		SCAN_VAR(nFractionalPosition);
++		BurnSoundCarryScan(mixer_buffer_left + 1, nPosition, "QS1000 carry l");
++		BurnSoundCarryScan(mixer_buffer_right + 1, nPosition, "QS1000 carry r");
++	}
++
+ 	INT32 banked_offset = (banked_rom) ? (INT32)(banked_rom - rom_base) : -1;
+ 	SCAN_VAR(banked_offset);
+ 
+ 	if (nAction & ACB_WRITE) {
+ 		banked_rom = (banked_offset != -1) ? rom_base + banked_offset : NULL;
+ 
+-		nFractionalPosition = 0;
+-		nPosition = 0;
+-		memset(mixer_buffer_left, 0, 2 * sizeof(INT16) * qs1000_rate);
++		if (!(nAction & ACB_FRAME_REPLAY)) {
++			nFractionalPosition = 0;
++			nPosition = 0;
++			memset(mixer_buffer_left, 0, 2 * sizeof(INT16) * qs1000_rate);
++		}
+ 	}
+ }
+ 
+diff -ruN a/src/burn/devices/timekpr.cpp b/src/burn/devices/timekpr.cpp
+--- a/src/burn/devices/timekpr.cpp
++++ b/src/burn/devices/timekpr.cpp
+@@ -395,5 +395,17 @@
+ 		ba.nLen = Chip.size;
+ 		ba.szName = "Time Keeper RAM";
+ 		BurnAcb(&ba);
++	}
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the clock has to follow the state
++		SCAN_VAR(Chip.control);
++		SCAN_VAR(Chip.seconds);
++		SCAN_VAR(Chip.minutes);
++		SCAN_VAR(Chip.hours);
++		SCAN_VAR(Chip.day);
++		SCAN_VAR(Chip.date);
++		SCAN_VAR(Chip.month);
++		SCAN_VAR(Chip.year);
++		SCAN_VAR(Chip.century);
+ 	}
+ }
+diff -ruN a/src/burn/drv/capcom/d_mitchell.cpp b/src/burn/drv/capcom/d_mitchell.cpp
+--- a/src/burn/drv/capcom/d_mitchell.cpp
++++ b/src/burn/drv/capcom/d_mitchell.cpp
+@@ -1287,25 +1287,25 @@
+ 
+ 	return 0;
+ }
++
++static INT32 BlockDialDir[2] = { 0, 0 };
+ 
+ static UINT8 BlockDialRead(INT32 Offset)
+ {
+-	static INT32 Dir[2];
+-					
+ 	if (DrvDialSelected) {
+ 		INT32 Delta;
+ 
+ 		Delta = ((Offset ? DrvDial2 : DrvDial1) - DrvDial[Offset]) & 0xff;
+ 		if (Delta & 0x80) {
+ 			Delta = (-Delta) & 0xff;
+-			if (Dir[Offset]) {
+-				Dir[Offset] = 0;
++			if (BlockDialDir[Offset]) {
++				BlockDialDir[Offset] = 0;
+ 				Delta = 0;
+ 			}
+ 		} else {
+ 			if (Delta > 0) {
+-				if (Dir[Offset] == 0) {
+-					Dir[Offset] = 1;
++				if (BlockDialDir[Offset] == 0) {
++					BlockDialDir[Offset] = 1;
+ 					Delta = 0;
+ 				}
+ 			}
+@@ -1316,7 +1316,7 @@
+ 		return Delta << 2;
+ 	} else {
+ 		INT32 Res = (0xff - DrvInput[Offset + 1]) & 0xf7;
+-		if (Dir[Offset]) Res |= 0x08;
++		if (BlockDialDir[Offset]) Res |= 0x08;
+ 
+ 		return Res;
+ 	}
+@@ -3080,6 +3080,10 @@
+ {
+ 	struct BurnArea ba;
+ 	
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: these have to follow the state
++		SCAN_VAR(BlockDialDir);
++	}
++
+ 	if (pnMin != NULL) {			// Return minimum compatible version
+ 		*pnMin = 0x029707;
+ 	}
+diff -ruN a/src/burn/drv/dataeast/d_bwing.cpp b/src/burn/drv/dataeast/d_bwing.cpp
+--- a/src/burn/drv/dataeast/d_bwing.cpp
++++ b/src/burn/drv/dataeast/d_bwing.cpp
+@@ -779,6 +779,10 @@
+ {
+ 	struct BurnArea ba;
+ 	
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the input of the last frame is looked at again
++		SCAN_VAR(DrvInputs);
++	}
++
+ 	if (pnMin != NULL) {
+ 		*pnMin = 0x029698;
+ 	}
+diff -ruN a/src/burn/drv/dataeast/d_dec8.cpp b/src/burn/drv/dataeast/d_dec8.cpp
+--- a/src/burn/drv/dataeast/d_dec8.cpp
++++ b/src/burn/drv/dataeast/d_dec8.cpp
+@@ -2104,6 +2104,10 @@
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the input of the last frame is looked at again
++		SCAN_VAR(DrvInputs);
++	}
+ 
+ 	if (pnMin != NULL) {
+ 		*pnMin = 0x029722;
+@@ -2175,6 +2179,10 @@
+ 
+ static INT32 GhostbScan(INT32 nAction, INT32 *pnMin)
+ {
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the input of the last frame is looked at again
++		SCAN_VAR(DrvInputs);
++	}
++
+ 	if (nAction & ACB_DRIVER_DATA) {
+ 		HD6309Scan(nAction);
+ 		BurnYM3812Scan(nAction, pnMin);
+@@ -2866,6 +2874,10 @@
+ 
+ static INT32 CobraScan(INT32 nAction, INT32 *pnMin)
+ {
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the input of the last frame is looked at again
++		SCAN_VAR(DrvInputs);
++	}
++
+ 	if (nAction & ACB_DRIVER_DATA) {
+ 		M6809Scan(nAction);
+ 		BurnYM3812Scan(nAction, pnMin);
+@@ -4350,6 +4362,10 @@
+ 
+ static INT32 GondoScan(INT32 nAction, INT32 *pnMin)
+ {
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the input of the last frame is looked at again
++		SCAN_VAR(DrvInputs);
++	}
++
+ 	if (nAction & ACB_DRIVER_DATA) {
+ 		HD6309Scan(nAction);
+ 		BurnYM3526Scan(nAction, pnMin);
+@@ -5524,6 +5540,10 @@
+ 
+ static INT32 LastmissScan(INT32 nAction, INT32 *pnMin)
+ {
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the input of the last frame is looked at again
++		SCAN_VAR(DrvInputs);
++	}
++
+ 	if (nAction & ACB_DRIVER_DATA) {
+ 		M6809Scan(nAction);
+ 		BurnYM3526Scan(nAction, pnMin);
+@@ -6114,6 +6134,10 @@
+ 
+ static INT32 CsilverScan(INT32 nAction, INT32 *pnMin)
+ {
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the input of the last frame is looked at again
++		SCAN_VAR(DrvInputs);
++	}
++
+ 	if (nAction & ACB_DRIVER_DATA) {
+ 		M6809Scan(nAction);
+ 		BurnYM3526Scan(nAction, pnMin);
+diff -ruN a/src/burn/drv/dataeast/d_decocass.cpp b/src/burn/drv/dataeast/d_decocass.cpp
+--- a/src/burn/drv/dataeast/d_decocass.cpp
++++ b/src/burn/drv/dataeast/d_decocass.cpp
+@@ -3500,6 +3500,10 @@
+ {
+ 	struct BurnArea ba;
+ 	
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the input of the last frame is looked at again
++		SCAN_VAR(DrvInputs);
++	}
++
+ 	if (pnMin != NULL) {
+ 		*pnMin = 0x029719;
+ 	}
+diff -ruN a/src/burn/drv/dataeast/d_karnov.cpp b/src/burn/drv/dataeast/d_karnov.cpp
+--- a/src/burn/drv/dataeast/d_karnov.cpp
++++ b/src/burn/drv/dataeast/d_karnov.cpp
+@@ -1008,6 +1008,10 @@
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the input of the last frame is looked at again
++		SCAN_VAR(DrvInput);
++	}
+ 
+ 	if (pnMin != NULL) {
+ 		*pnMin = 0x029707;
+diff -ruN a/src/burn/drv/dataeast/d_metlclsh.cpp b/src/burn/drv/dataeast/d_metlclsh.cpp
+--- a/src/burn/drv/dataeast/d_metlclsh.cpp
++++ b/src/burn/drv/dataeast/d_metlclsh.cpp
+@@ -582,6 +582,10 @@
+ {
+ 	struct BurnArea ba;
+ 	
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the input of the last frame is looked at again
++		SCAN_VAR(DrvInputs);
++	}
++
+ 	if (pnMin != NULL) {
+ 		*pnMin = 0x029707;
+ 	}
+diff -ruN a/src/burn/drv/dataeast/d_progolf.cpp b/src/burn/drv/dataeast/d_progolf.cpp
+--- a/src/burn/drv/dataeast/d_progolf.cpp
++++ b/src/burn/drv/dataeast/d_progolf.cpp
+@@ -513,6 +513,10 @@
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the input of the last frame is looked at again
++		SCAN_VAR(DrvInputs);
++	}
+ 
+ 	if (pnMin) {
+ 		*pnMin = 0x029702;
+diff -ruN a/src/burn/drv/dataeast/d_shootout.cpp b/src/burn/drv/dataeast/d_shootout.cpp
+--- a/src/burn/drv/dataeast/d_shootout.cpp
++++ b/src/burn/drv/dataeast/d_shootout.cpp
+@@ -792,6 +792,10 @@
+ {
+ 	struct BurnArea ba;
+ 	
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the input of the last frame is looked at again
++		SCAN_VAR(DrvInputs);
++	}
++
+ 	if (pnMin != NULL) {			// Return minimum compatible version
+ 		*pnMin = 0x029719;
+ 	}
+diff -ruN a/src/burn/drv/konami/d_parodius.cpp b/src/burn/drv/konami/d_parodius.cpp
+--- a/src/burn/drv/konami/d_parodius.cpp
++++ b/src/burn/drv/konami/d_parodius.cpp
+@@ -568,6 +568,10 @@
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: these have to follow the state
++		SCAN_VAR(arm_nmi);
++	}
+ 
+ 	if (pnMin) {
+ 		*pnMin = 0x029705;
+diff -ruN a/src/burn/drv/konami/k051960.cpp b/src/burn/drv/konami/k051960.cpp
+--- a/src/burn/drv/konami/k051960.cpp
++++ b/src/burn/drv/konami/k051960.cpp
+@@ -213,6 +213,8 @@
+ 	
+ 	return K051960Rom[Addr];
+ }
++
++static INT32 K051937ReadCounter = 0;
+ 
+ UINT8 K051960Read(UINT32 Offset)
+ {
+@@ -335,6 +337,10 @@
+ {
+ 	struct BurnArea ba;
+ 	
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: these have to follow the state
++		SCAN_VAR(K051937ReadCounter);
++	}
++
+ 	if (nAction & ACB_MEMORY_RAM) {
+ 		memset(&ba, 0, sizeof(ba));
+ 		ba.Data	  = K051960Ram;
+@@ -386,8 +392,7 @@
+ 	{
+ 		if (Offset == 0)
+ 		{
+-			static INT32 counter;
+-			return (counter++) & 1;
++			return (K051937ReadCounter++) & 1;
+ 		}
+ 
+ 		return 0;
+diff -ruN a/src/burn/drv/konami/konamiic.h b/src/burn/drv/konami/konamiic.h
+--- a/src/burn/drv/konami/konamiic.h
++++ b/src/burn/drv/konami/konamiic.h
+@@ -125,8 +125,7 @@
+ 	INT32 Offset = (a - nStartAddress);					\
+ 										\
+ 	if (Offset == 0) {							\
+-		static INT32 Counter;						\
+-		return (Counter++) & 1;						\
++		return K051937Read(0);						\
+ 	}									\
+ 										\
+ 	if (K051960ReadRoms && (Offset >= 0x04 && Offset <= 0x07)) {		\
+diff -ruN a/src/burn/drv/pgm/pgm_run.cpp b/src/burn/drv/pgm/pgm_run.cpp
+--- a/src/burn/drv/pgm/pgm_run.cpp
++++ b/src/burn/drv/pgm/pgm_run.cpp
+@@ -1205,6 +1205,10 @@
+ INT32 pgmScan(INT32 nAction,INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: cycles carried over from the last frame
++		SCAN_VAR(nCyclesDone);
++	}
+ 
+ 	if (pnMin) {
+ 		*pnMin =  0x029702;
+diff -ruN a/src/burn/drv/pre90s/d_alpha68k.cpp b/src/burn/drv/pre90s/d_alpha68k.cpp
+--- a/src/burn/drv/pre90s/d_alpha68k.cpp
++++ b/src/burn/drv/pre90s/d_alpha68k.cpp
+@@ -1111,6 +1111,9 @@
+ 		SekScan(nAction);
+ 		ZetScan(nAction);
+ 
++		BurnYM2203Scan(nAction, pnMin);
++		DACScan(nAction, pnMin);
++
+ 		SCAN_VAR(DrvCredits);
+ 		SCAN_VAR(DrvTrigState);
+ 		SCAN_VAR(DrvDeposits1);
+diff -ruN a/src/burn/drv/pre90s/d_berzerk.cpp b/src/burn/drv/pre90s/d_berzerk.cpp
+--- a/src/burn/drv/pre90s/d_berzerk.cpp
++++ b/src/burn/drv/pre90s/d_berzerk.cpp
+@@ -1276,6 +1276,10 @@
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the carried samples have to follow the state
++		stream.scan(nAction);
++	}
+ 
+ 	if (pnMin) {
+ 		*pnMin = 0x029702;
+diff -ruN a/src/burn/drv/pre90s/d_btime.cpp b/src/burn/drv/pre90s/d_btime.cpp
+--- a/src/burn/drv/pre90s/d_btime.cpp
++++ b/src/burn/drv/pre90s/d_btime.cpp
+@@ -2371,6 +2371,8 @@
+ extern int counter; // save for later debugging/tweaking. -dink
+ int lastctr = 0;
+ #endif
++
++static UINT8 prevcoin = 0;
+ 
+ static INT32 BtimeFrame()
+ {
+@@ -2381,8 +2383,6 @@
+ 	M6502NewFrame();
+ 
+ 	{
+-		static UINT8 prevcoin = 0;
+-
+ 		memset(DrvInputs, ((discomode) ? 0x00 : 0xff), 3);
+ 
+ 		if (btimemode) {
+@@ -2482,6 +2482,10 @@
+ {
+ 	struct BurnArea ba;
+ 	
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: these have to follow the state
++		SCAN_VAR(prevcoin);
++	}
++
+ 	if (pnMin != NULL) {			// Return minimum compatible version
+ 		*pnMin = 0x029719;
+ 	}
+diff -ruN a/src/burn/drv/pre90s/d_bzone.cpp b/src/burn/drv/pre90s/d_bzone.cpp
+--- a/src/burn/drv/pre90s/d_bzone.cpp
++++ b/src/burn/drv/pre90s/d_bzone.cpp
+@@ -1034,6 +1034,10 @@
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the input of the last frame is looked at again
++		SCAN_VAR(DrvFakeInputPrev);
++	}
+ 
+ 	if (pnMin) {
+ 		*pnMin = 0x029722;
+diff -ruN a/src/burn/drv/pre90s/d_exidy.cpp b/src/burn/drv/pre90s/d_exidy.cpp
+--- a/src/burn/drv/pre90s/d_exidy.cpp
++++ b/src/burn/drv/pre90s/d_exidy.cpp
+@@ -3055,6 +3055,11 @@
+ 
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the carried samples have to follow the state
++		targ_stream.scan(nAction);
++		exidy_stream.scan(nAction);
++	}
++
+ 	if (pnMin) {
+ 		*pnMin = 0x029702;
+ 	}
+diff -ruN a/src/burn/drv/pre90s/d_exidy440.cpp b/src/burn/drv/pre90s/d_exidy440.cpp
+--- a/src/burn/drv/pre90s/d_exidy440.cpp
++++ b/src/burn/drv/pre90s/d_exidy440.cpp
+@@ -1177,6 +1177,10 @@
+ 
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the input of the last frame is looked at again
++		SCAN_VAR(DrvInputs);
++	}
++
+ 	if (pnMin) {
+ 		*pnMin = 0x029722;
+ 	}
+diff -ruN a/src/burn/drv/pre90s/d_exprraid.cpp b/src/burn/drv/pre90s/d_exprraid.cpp
+--- a/src/burn/drv/pre90s/d_exprraid.cpp
++++ b/src/burn/drv/pre90s/d_exprraid.cpp
+@@ -640,6 +640,10 @@
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the input of the last frame is looked at again
++		SCAN_VAR(DrvInputs);
++	}
+ 
+ 	if (pnMin) {
+ 		*pnMin = 0x029702;
+diff -ruN a/src/burn/drv/pre90s/d_fcombat.cpp b/src/burn/drv/pre90s/d_fcombat.cpp
+--- a/src/burn/drv/pre90s/d_fcombat.cpp
++++ b/src/burn/drv/pre90s/d_fcombat.cpp
+@@ -632,6 +632,10 @@
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the input of the last frame is looked at again
++		SCAN_VAR(DrvInputs);
++	}
+ 
+ 	if (pnMin) {
+ 		*pnMin = 0x029702;
+diff -ruN a/src/burn/drv/pre90s/d_firetrap.cpp b/src/burn/drv/pre90s/d_firetrap.cpp
+--- a/src/burn/drv/pre90s/d_firetrap.cpp
++++ b/src/burn/drv/pre90s/d_firetrap.cpp
+@@ -860,6 +860,8 @@
+ 
+ 	return 0;
+ }
++
++static UINT8 lastcoin = 0;
+ 
+ static INT32 DrvFrame()
+ {
+@@ -881,7 +883,6 @@
+ 		}
+ 
+ 		{ // coin derp
+-			static UINT8 lastcoin = 0;
+ 			if (DrvInputs[3] && lastcoin != DrvInputs[3]) {
+ 				if (!i8751_current_command) {
+ 					i8751_return = (DrvInputs[3]&1) ? 1 : 2;
+@@ -933,6 +934,10 @@
+ {
+ 	struct BurnArea ba;
+ 	
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: these have to follow the state
++		SCAN_VAR(lastcoin);
++	}
++
+ 	if (pnMin != NULL) {
+ 		*pnMin = 0x029707;
+ 	}
+diff -ruN a/src/burn/drv/pre90s/d_flower.cpp b/src/burn/drv/pre90s/d_flower.cpp
+--- a/src/burn/drv/pre90s/d_flower.cpp
++++ b/src/burn/drv/pre90s/d_flower.cpp
+@@ -591,6 +591,10 @@
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the input of the last frame is looked at again
++		SCAN_VAR(DrvInputs);
++	}
+ 
+ 	if (pnMin) {
+ 		*pnMin = 0x029702;
+diff -ruN a/src/burn/drv/pre90s/d_galivan.cpp b/src/burn/drv/pre90s/d_galivan.cpp
+--- a/src/burn/drv/pre90s/d_galivan.cpp
++++ b/src/burn/drv/pre90s/d_galivan.cpp
+@@ -989,6 +989,10 @@
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: these have to follow the state
++		DACScan(nAction, pnMin);
++	}
+ 
+ 	if (pnMin) {
+ 		*pnMin = 0x029702;
+diff -ruN a/src/burn/drv/pre90s/d_goindol.cpp b/src/burn/drv/pre90s/d_goindol.cpp
+--- a/src/burn/drv/pre90s/d_goindol.cpp
++++ b/src/burn/drv/pre90s/d_goindol.cpp
+@@ -480,6 +480,9 @@
+ 
+ 	return 0;
+ }
++
++static UINT8 lastcoin0 = 0;
++static UINT8 lastcoin1 = 0;
+ 
+ static INT32 DrvFrame()
+ {
+@@ -490,9 +493,6 @@
+ 	ZetNewFrame();
+ 
+ 	{
+-		static UINT8 lastcoin0 = 0;
+-		static UINT8 lastcoin1 = 0;
+-
+ 		DrvJoy1[4] |= DrvJoy2[4]; // shared controls - game only responds to player 1 inputs.
+ 		DrvJoy1[5] |= DrvJoy2[5];
+ 
+@@ -554,6 +554,11 @@
+ {
+ 	struct BurnArea ba;
+ 	
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: these have to follow the state
++		SCAN_VAR(lastcoin0);
++		SCAN_VAR(lastcoin1);
++	}
++
+ 	if (pnMin != NULL) {
+ 		*pnMin = 0x029698;
+ 	}
+diff -ruN a/src/burn/drv/pre90s/d_gridlee.cpp b/src/burn/drv/pre90s/d_gridlee.cpp
+--- a/src/burn/drv/pre90s/d_gridlee.cpp
++++ b/src/burn/drv/pre90s/d_gridlee.cpp
+@@ -537,6 +537,14 @@
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the watchdog must not count them twice
++		BurnWatchdogScan(nAction);
++	}
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the carried samples have to follow the state
++		stream.scan(nAction);
++	}
+ 
+ 	if (pnMin) {
+ 		*pnMin = 0x029702;
+diff -ruN a/src/burn/drv/pre90s/d_invaders.cpp b/src/burn/drv/pre90s/d_invaders.cpp
+--- a/src/burn/drv/pre90s/d_invaders.cpp
++++ b/src/burn/drv/pre90s/d_invaders.cpp
+@@ -5102,10 +5102,11 @@
+ 
+ 	return 0;
+ }
++
++static UINT8 last_trigger = 0;
+ 
+ static void claybust_update_gun()
+ {
+-	static UINT8 last_trigger = 0;
+ 	UINT8 trigger = DrvJoy1[1] & 1;
+ 
+ 	if (trigger && !last_trigger)
+@@ -5257,6 +5258,14 @@
+ 
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the carried samples have to follow the state
++		snd_stream.scan(nAction);
++	}
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: these have to follow the state
++		SCAN_VAR(last_trigger);
++	}
++
+ 	if (pnMin) {
+ 		*pnMin = 0x029702;
+ 	}
+diff -ruN a/src/burn/drv/pre90s/d_kingofbox.cpp b/src/burn/drv/pre90s/d_kingofbox.cpp
+--- a/src/burn/drv/pre90s/d_kingofbox.cpp
++++ b/src/burn/drv/pre90s/d_kingofbox.cpp
+@@ -872,6 +872,10 @@
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: these have to follow the state
++		DACScan(nAction, pnMin);
++	}
+ 
+ 	if (pnMin) {
+ 		*pnMin = 0x029702;
+diff -ruN a/src/burn/drv/pre90s/d_ladybug.cpp b/src/burn/drv/pre90s/d_ladybug.cpp
+--- a/src/burn/drv/pre90s/d_ladybug.cpp
++++ b/src/burn/drv/pre90s/d_ladybug.cpp
+@@ -1105,17 +1105,17 @@
+ 		}
+ 	}
+ }
++
++static INT32 stars_count = 0;
+ 
+ static void redclash_update_stars()
+ {
+-	static INT32 count = 0;
+-
+ 	if (*enablestars == 0)
+ 		return;
+ 
+-	count = (count + 1) & 1;
++	stars_count = (stars_count + 1) & 1;
+ 
+-	if (count == 0)
++	if (stars_count == 0)
+ 	{
+ 		stars_offset += ((*starspeed << 1) - 0x09);
+ 		stars_offset &= 0xffff;
+@@ -1364,6 +1364,11 @@
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: these have to follow the state
++		SCAN_VAR(stars_count);
++		SCAN_VAR(DrvInputs); // coin edges
++	}
+ 
+ 	if (pnMin) {
+ 		*pnMin = 0x029706;
+diff -ruN a/src/burn/drv/pre90s/d_lasso.cpp b/src/burn/drv/pre90s/d_lasso.cpp
+--- a/src/burn/drv/pre90s/d_lasso.cpp
++++ b/src/burn/drv/pre90s/d_lasso.cpp
+@@ -1328,6 +1328,10 @@
+ static INT32 LassoScan(INT32 nAction, INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: these have to follow the state
++		SCAN_VAR(previous_coin);
++	}
+ 
+ 	if (pnMin) {
+ 		*pnMin = 0x029702;
+diff -ruN a/src/burn/drv/pre90s/d_lwings.cpp b/src/burn/drv/pre90s/d_lwings.cpp
+--- a/src/burn/drv/pre90s/d_lwings.cpp
++++ b/src/burn/drv/pre90s/d_lwings.cpp
+@@ -1857,7 +1857,7 @@
+ 
+ 		if (fball) {
+ 			MSM6295Scan(nAction, pnMin);
+-			oki_bank(0); // wrong
++			if (nAction & ACB_WRITE) oki_bank(DrvSampleBank);
+ 		} else {
+ 			BurnYM2203Scan(nAction, pnMin);
+ 		}
+diff -ruN a/src/burn/drv/pre90s/d_magmax.cpp b/src/burn/drv/pre90s/d_magmax.cpp
+--- a/src/burn/drv/pre90s/d_magmax.cpp
++++ b/src/burn/drv/pre90s/d_magmax.cpp
+@@ -686,6 +686,10 @@
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the input of the last frame is looked at again
++		SCAN_VAR(DrvInputs);
++	}
+ 
+ 	if (pnMin) {
+ 		*pnMin = 0x029702;
+diff -ruN a/src/burn/drv/pre90s/d_mcr68.cpp b/src/burn/drv/pre90s/d_mcr68.cpp
+--- a/src/burn/drv/pre90s/d_mcr68.cpp
++++ b/src/burn/drv/pre90s/d_mcr68.cpp
+@@ -1478,6 +1478,10 @@
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the input of the last frame is looked at again
++		SCAN_VAR(DrvInputs);
++	}
+ 
+ 	if (pnMin) {
+ 		*pnMin = 0x029702;
+diff -ruN a/src/burn/drv/pre90s/d_mystston.cpp b/src/burn/drv/pre90s/d_mystston.cpp
+--- a/src/burn/drv/pre90s/d_mystston.cpp
++++ b/src/burn/drv/pre90s/d_mystston.cpp
+@@ -520,22 +520,23 @@
+ 
+ 	return 0;
+ }
++
++static INT32 coin_held = 0;
+ 
+ static void mystston_interrupt_handler(INT32 scanline)
+ {
+-	static INT32 coin;
+ 	INT32 inp = (DrvJoy1[6] << 6) | (DrvJoy1[7] << 7);
+ 
+ 	if ((~inp & 0xc0) != 0xc0)
+ 	{
+-		if (coin == 0)
++		if (coin_held == 0)
+ 		{
+-			coin = 1;
++			coin_held = 1;
+ 			M6502SetIRQLine(M6502_INPUT_LINE_NMI, CPU_IRQSTATUS_AUTO);
+ 			return;
+ 		}
+ 	}
+-	else coin = 0;
++	else coin_held = 0;
+ 
+ 	if (scanline == 8) vblank = 0;
+ 	if (scanline == 248) vblank = 0x80;
+@@ -589,6 +590,10 @@
+ {
+ 	struct BurnArea ba;
+ 
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: these have to follow the state
++		SCAN_VAR(coin_held);
++	}
++
+ 	if (pnMin) {
+ 		*pnMin = 0x029722;
+ 	}
+diff -ruN a/src/burn/drv/pre90s/d_namcos1.cpp b/src/burn/drv/pre90s/d_namcos1.cpp
+--- a/src/burn/drv/pre90s/d_namcos1.cpp
++++ b/src/burn/drv/pre90s/d_namcos1.cpp
+@@ -2042,6 +2042,14 @@
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the watchdog must not count them twice
++		SCAN_VAR(watchdog);
++	}
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: these have to follow the state
++		DACScan(nAction, pnMin);
++	}
+ 
+ 	if (pnMin) {
+ 		*pnMin = 0x029707;
+diff -ruN a/src/burn/drv/pre90s/d_namcos86.cpp b/src/burn/drv/pre90s/d_namcos86.cpp
+--- a/src/burn/drv/pre90s/d_namcos86.cpp
++++ b/src/burn/drv/pre90s/d_namcos86.cpp
+@@ -1676,6 +1676,10 @@
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the carried samples have to follow the state
++		stream.scan(nAction);
++	}
+ 
+ 	if (pnMin) {
+ 		*pnMin = 0x029707;
+diff -ruN a/src/burn/drv/pre90s/d_polepos.cpp b/src/burn/drv/pre90s/d_polepos.cpp
+--- a/src/burn/drv/pre90s/d_polepos.cpp
++++ b/src/burn/drv/pre90s/d_polepos.cpp
+@@ -1848,6 +1848,10 @@
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the carried samples have to follow the state
++		stream.scan(nAction);
++	}
+ 
+ 	if (pnMin) {
+ 		*pnMin = 0x029702;
+diff -ruN a/src/burn/drv/pre90s/d_redclash.cpp b/src/burn/drv/pre90s/d_redclash.cpp
+--- a/src/burn/drv/pre90s/d_redclash.cpp
++++ b/src/burn/drv/pre90s/d_redclash.cpp
+@@ -749,17 +749,17 @@
+ 		}
+ 	}
+ }
++
++static INT32 stars_count = 0;
+ 
+ static void redclash_update_stars()
+ {
+-	static INT32 count = 0;
+-
+ 	if (enablestars == 0)
+ 		return;
+ 
+-	count = (count + 1) & 1;
++	stars_count = (stars_count + 1) & 1;
+ 
+-	if (count == 0)
++	if (stars_count == 0)
+ 	{
+ 		stars_offset += ((starspeed << 1) - 0x09);
+ 		stars_offset &= 0xffff;
+@@ -902,6 +902,10 @@
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: these have to follow the state
++		SCAN_VAR(stars_count);
++	}
+ 
+ 	if (pnMin) {
+ 		*pnMin = 0x029702;
+diff -ruN a/src/burn/drv/pre90s/d_route16.cpp b/src/burn/drv/pre90s/d_route16.cpp
+--- a/src/burn/drv/pre90s/d_route16.cpp
++++ b/src/burn/drv/pre90s/d_route16.cpp
+@@ -789,6 +789,10 @@
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: these have to follow the state
++		DACScan(nAction, pnMin);
++	}
+ 
+ 	if (pnMin) {
+ 		*pnMin = 0x029521;
+diff -ruN a/src/burn/drv/pre90s/d_seicross.cpp b/src/burn/drv/pre90s/d_seicross.cpp
+--- a/src/burn/drv/pre90s/d_seicross.cpp
++++ b/src/burn/drv/pre90s/d_seicross.cpp
+@@ -731,6 +731,14 @@
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the watchdog must not count them twice
++		SCAN_VAR(watchdog);
++	}
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: these have to follow the state
++		DACScan(nAction, pnMin);
++	}
+ 
+ 	if (pnMin) {
+ 		*pnMin = 0x029702;
+diff -ruN a/src/burn/drv/pre90s/d_snk.cpp b/src/burn/drv/pre90s/d_snk.cpp
+--- a/src/burn/drv/pre90s/d_snk.cpp
++++ b/src/burn/drv/pre90s/d_snk.cpp
+@@ -6614,6 +6614,10 @@
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the carried samples have to follow the state
++		stream.scan(nAction);
++	}
+ 
+ 	if (pnMin) {
+ 		*pnMin = 0x029702;
+@@ -6677,7 +6681,7 @@
+ 
+ 		SCAN_VAR(nExtraCycles);
+ 
+-		if (nAction & ACB_WRITE) {
++		if ((nAction & ACB_WRITE) && !(nAction & ACB_FRAME_REPLAY)) {
+ 			nRotateTime[0] = nRotateTime[1] = 0;
+ 		}
+ 	}
+diff -ruN a/src/burn/drv/pre90s/d_snk6502.cpp b/src/burn/drv/pre90s/d_snk6502.cpp
+--- a/src/burn/drv/pre90s/d_snk6502.cpp
++++ b/src/burn/drv/pre90s/d_snk6502.cpp
+@@ -1706,6 +1706,10 @@
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the input of the last frame is looked at again
++		SCAN_VAR(DrvInputs);
++	}
+ 
+ 	if (pnMin) {
+ 		*pnMin = 0x029722;
+diff -ruN a/src/burn/drv/pre90s/d_sonson.cpp b/src/burn/drv/pre90s/d_sonson.cpp
+--- a/src/burn/drv/pre90s/d_sonson.cpp
++++ b/src/burn/drv/pre90s/d_sonson.cpp
+@@ -594,6 +594,10 @@
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: these have to follow the state
++		SCAN_VAR(DrvSoundIrqTrigger);
++	}
+ 
+ 	if (pnMin) {
+ 		*pnMin = 0x029695;
+diff -ruN a/src/burn/drv/pre90s/d_ssozumo.cpp b/src/burn/drv/pre90s/d_ssozumo.cpp
+--- a/src/burn/drv/pre90s/d_ssozumo.cpp
++++ b/src/burn/drv/pre90s/d_ssozumo.cpp
+@@ -637,6 +637,10 @@
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: these have to follow the state
++		SCAN_VAR(previous_coin);
++	}
+ 
+ 	if (pnMin) {
+ 		*pnMin = 0x029702;
+diff -ruN a/src/burn/drv/pre90s/d_tagteam.cpp b/src/burn/drv/pre90s/d_tagteam.cpp
+--- a/src/burn/drv/pre90s/d_tagteam.cpp
++++ b/src/burn/drv/pre90s/d_tagteam.cpp
+@@ -569,6 +569,10 @@
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the input of the last frame is looked at again
++		SCAN_VAR(DrvInputs);
++	}
+ 
+ 	if (pnMin) {
+ 		*pnMin = 0x029702;
+diff -ruN a/src/burn/drv/pre90s/d_tsamurai.cpp b/src/burn/drv/pre90s/d_tsamurai.cpp
+--- a/src/burn/drv/pre90s/d_tsamurai.cpp
++++ b/src/burn/drv/pre90s/d_tsamurai.cpp
+@@ -1393,6 +1393,10 @@
+ 
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: cycles carried over from the last frame
++		SCAN_VAR(nCyclesExtra);
++	}
++
+ 	if (pnMin) {
+ 		*pnMin = 0x029702;
+ 	}
+diff -ruN a/src/burn/drv/pre90s/d_tx1.cpp b/src/burn/drv/pre90s/d_tx1.cpp
+--- a/src/burn/drv/pre90s/d_tx1.cpp
++++ b/src/burn/drv/pre90s/d_tx1.cpp
+@@ -5383,6 +5383,10 @@
+ 
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the carried samples have to follow the state
++		stream.scan(nAction);
++	}
++
+ 	if (pnMin) {
+ 		*pnMin = 0x029702;
+ 	}
+diff -ruN a/src/burn/drv/pre90s/d_wc90b.cpp b/src/burn/drv/pre90s/d_wc90b.cpp
+--- a/src/burn/drv/pre90s/d_wc90b.cpp
++++ b/src/burn/drv/pre90s/d_wc90b.cpp
+@@ -613,14 +613,14 @@
+ {
+ 	return (INT64)(double)ZetTotalCycles() * nSoundRate / 5000000;
+ }
++
++static INT32 Wc90b1MSM5205Toggle = 0;
+ 
+ static void Wc90b1MSM5205Vck0()
+ {
+-	static INT32 Toggle = 0;
+-	
+-	Toggle ^= 1;
++	Wc90b1MSM5205Toggle ^= 1;
+ 	
+-	if (Toggle) {
++	if (Wc90b1MSM5205Toggle) {
+ 		MSM5205DataWrite(0, (Wc90b1MSM5205Next & 0xf0) >> 4);
+ 		ZetNmi();
+ 	} else {
+@@ -1066,6 +1066,10 @@
+ static INT32 Wc90b1Scan(INT32 nAction,INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: these have to follow the state
++		SCAN_VAR(Wc90b1MSM5205Toggle);
++	}
+ 
+ 	if (pnMin != NULL) {
+ 		*pnMin = 0x029709;
+diff -ruN a/src/burn/drv/pre90s/d_xxmissio.cpp b/src/burn/drv/pre90s/d_xxmissio.cpp
+--- a/src/burn/drv/pre90s/d_xxmissio.cpp
++++ b/src/burn/drv/pre90s/d_xxmissio.cpp
+@@ -603,6 +603,10 @@
+ {
+ 	struct BurnArea ba;
+ 	
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: cycles carried over from the last frame
++		SCAN_VAR(nExtraCycles);
++	}
++
+ 	if (pnMin != NULL) {
+ 		*pnMin = 0x029709;
+ 	}
+diff -ruN a/src/burn/drv/pst90s/d_expro02.cpp b/src/burn/drv/pst90s/d_expro02.cpp
+--- a/src/burn/drv/pst90s/d_expro02.cpp
++++ b/src/burn/drv/pst90s/d_expro02.cpp
+@@ -1234,8 +1234,8 @@
+ 	UINT16* spriteram16 = (UINT16*)DrvSprRAM;
+ 	INT32 spriteram16_bytes = 0x1000;
+ 	UINT16 new_data = BURN_ENDIAN_SWAP_INT16(regs[0]);
+-	static INT32 sprite_flipx = new_data & 2;
+-	static INT32 sprite_flipy = new_data & 1;
++	INT32 sprite_flipx = new_data & 2;
++	INT32 sprite_flipy = new_data & 1;
+ 
+ 	const int max =   0x100 << 6;
+ 
+diff -ruN a/src/burn/drv/pst90s/d_gaiden.cpp b/src/burn/drv/pst90s/d_gaiden.cpp
+--- a/src/burn/drv/pst90s/d_gaiden.cpp
++++ b/src/burn/drv/pst90s/d_gaiden.cpp
+@@ -1571,8 +1571,8 @@
+ 
+ 		SCAN_VAR(nExtraCycles);
+ 
+-		if (jumppointer && game == 2) {
+-			jumppoints = raiga_jumppoints_ingame;
++		if ((nAction & ACB_WRITE) && game == 2) {
++			jumppoints = jumppointer ? raiga_jumppoints_ingame : raiga_jumppoints_boot;
+ 		}
+ 	}
+ 
+diff -ruN a/src/burn/drv/pst90s/d_hyperpac.cpp b/src/burn/drv/pst90s/d_hyperpac.cpp
+--- a/src/burn/drv/pst90s/d_hyperpac.cpp
++++ b/src/burn/drv/pst90s/d_hyperpac.cpp
+@@ -4198,7 +4198,12 @@
+ 		ZetScan(nAction);					// Scan Z80
+ 
+ 		MSM6295Scan(nAction, pnMin);			// Scan OKIM6295
+-		BurnYM2151Scan(nAction, pnMin);
++		if (Honeydol) {
++			BurnYM3812Scan(nAction, pnMin);
++			SCAN_VAR(nCyclesDone);
++		} else {
++			BurnYM2151Scan(nAction, pnMin);
++		}
+ 
+ 		// Scan critical driver variables
+ 		SCAN_VAR(HyperpacSoundLatch);
+@@ -4254,6 +4259,10 @@
+ {
+ 	struct BurnArea ba;
+ 
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: cycles carried over from the last frame
++		SCAN_VAR(nCyclesDone);
++	}
++
+ 	if (pnMin != NULL) {					// Return minimum compatible version
+ 		*pnMin = 0x029672;
+ 	}
+diff -ruN a/src/burn/drv/pst90s/d_itech32.cpp b/src/burn/drv/pst90s/d_itech32.cpp
+--- a/src/burn/drv/pst90s/d_itech32.cpp
++++ b/src/burn/drv/pst90s/d_itech32.cpp
+@@ -3409,6 +3409,14 @@
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the watchdog must not count them twice
++		BurnWatchdogScan(nAction);
++	}
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: these have to follow the state
++		SCAN_VAR(sound_flipper);
++	}
+ 
+ 	if (pnMin) {
+ 		*pnMin =  0x029702;
+diff -ruN a/src/burn/drv/pst90s/d_littlerb.cpp b/src/burn/drv/pst90s/d_littlerb.cpp
+--- a/src/burn/drv/pst90s/d_littlerb.cpp
++++ b/src/burn/drv/pst90s/d_littlerb.cpp
+@@ -583,6 +583,10 @@
+ 
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the carried samples have to follow the state
++		stream7500.scan(nAction);
++	}
++
+ 	if (pnMin != NULL) {
+ 		*pnMin = 0x029698;
+ 	}
+diff -ruN a/src/burn/drv/pst90s/d_nmk16.cpp b/src/burn/drv/pst90s/d_nmk16.cpp
+--- a/src/burn/drv/pst90s/d_nmk16.cpp
++++ b/src/burn/drv/pst90s/d_nmk16.cpp
+@@ -2267,15 +2267,16 @@
+ 		break;
+ 	}
+ }
++
++static UINT8 input_pressed = 0;
++static UINT8 start_helper = 0;
++static UINT8 coin_count[2],coin_count_frac[2];
+ 
+ static void mcu_run(UINT8 dsw_setting)
+ {
+-	static UINT8 input_pressed;
+-	static UINT16 coin_input;
++	UINT16 coin_input;
+ 	UINT8 dsw[2];
+-	static UINT8 start_helper = 0;
+-	static UINT8 coin_count[2],coin_count_frac[2];
+-	static UINT8 i;
++	UINT8 i;
+ 
+ 	UINT16 *nmk16_mainram = (UINT16*)Drv68KRAM;
+ 
+@@ -5588,6 +5589,13 @@
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: these have to follow the state
++		SCAN_VAR(input_pressed);
++		SCAN_VAR(start_helper);
++		SCAN_VAR(coin_count);
++		SCAN_VAR(coin_count_frac);
++	}
+ 
+ 	if (pnMin != NULL) {			// Return minimum compatible version
+ 		*pnMin = 0x029732;
+diff -ruN a/src/burn/drv/pst90s/d_raiden2.cpp b/src/burn/drv/pst90s/d_raiden2.cpp
+--- a/src/burn/drv/pst90s/d_raiden2.cpp
++++ b/src/burn/drv/pst90s/d_raiden2.cpp
+@@ -1127,7 +1127,7 @@
+ 		   Raiden 2 uses this DMA with cop_dma_dst == 0xfffe, effectively changing the order of the uploaded VRAMs.
+ 		   Also the size is used for doing a sprite limit trickery.
+ 		*/
+-		static INT32 rsize = ((0x80 - cop_dma_size[cop_dma_mode]) & 0x7f) +1;
++		INT32 rsize = ((0x80 - cop_dma_size[cop_dma_mode]) & 0x7f) +1;
+ 
+ 		sprites_cur_start = 0x1000 - (rsize << 5);
+ 		#if 0
+diff -ruN a/src/burn/drv/pst90s/d_seta.cpp b/src/burn/drv/pst90s/d_seta.cpp
+--- a/src/burn/drv/pst90s/d_seta.cpp
++++ b/src/burn/drv/pst90s/d_seta.cpp
+@@ -5006,18 +5006,18 @@
+ {
+ 	return (DrvAnalogInput[gun_input_src] >> gun_input_bit) & 1;
+ }
++
++static INT32 zombraid_bit_count = 0, zombraid_old_clock = 0;
+ 
+ static void zombraid_gun_write(INT32 data)
+ {
+-	static INT32 bit_count = 0, old_clock = 0;
+-
+-	if(data&4) { bit_count = 0; return; } // Reset
++	if(data&4) { zombraid_bit_count = 0; return; } // Reset
+ 
+-	if((data&1) == old_clock) return; // No change
++	if((data&1) == zombraid_old_clock) return; // No change
+ 
+-	if (old_clock == 0) // Rising edge
++	if (zombraid_old_clock == 0) // Rising edge
+ 	{
+-		switch (bit_count)
++		switch (zombraid_bit_count)
+ 		{
+ 			case 0:
+ 			case 1: // Starting sequence 2,3,2,3. Other inputs?
+@@ -5034,14 +5034,14 @@
+ 			default:
+ 			//	"Player1_Gun_Recoil", (data & 0x10)>>4
+ 			//	"Player2_Gun_Recoil", (data & 0x08)>>3
+-				gun_input_bit = bit_count - 4;
++				gun_input_bit = zombraid_bit_count - 4;
+ 				gun_input_bit = 8 - gun_input_bit; // Reverse order
+ 				break;
+ 		}
+-		bit_count++;
++		zombraid_bit_count++;
+ 	}
+ 
+-	old_clock = data & 1;
++	zombraid_old_clock = data & 1;
+ }
+ 
+ static void __fastcall zombraid_gun_write_word(UINT32 address, UINT16 data)
+@@ -8296,6 +8296,11 @@
+ {
+ 	struct BurnArea ba;
+ 	
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: these have to follow the state
++		SCAN_VAR(zombraid_bit_count);
++		SCAN_VAR(zombraid_old_clock);
++	}
++
+ 	if (pnMin != NULL) {
+ 		*pnMin = 0x029708;
+ 	}
+@@ -8380,7 +8385,7 @@
+ 			m65c02_sub_bankswitch(m65c02_bank);
+ 			M6502Close();
+ 		}
+-		if (game_rotates) {
++		if (game_rotates && !(nAction & ACB_FRAME_REPLAY)) {
+ 			nRotateTime[0] = nRotateTime[1] = 0;
+ 		}
+ 	}
+diff -ruN a/src/burn/drv/pst90s/d_seta2.cpp b/src/burn/drv/pst90s/d_seta2.cpp
+--- a/src/burn/drv/pst90s/d_seta2.cpp
++++ b/src/burn/drv/pst90s/d_seta2.cpp
+@@ -2417,6 +2417,8 @@
+ 	}
+ 	return 0;
+ }
++
++static UINT16 prot = 0;
+ 
+ UINT16 __fastcall pzlbowlReadWord(UINT32 sekAddress)
+ {
+@@ -2428,7 +2430,6 @@
+ 
+ 		case 0x500004: {
+ 			//readinputport(4) | (rand() & 0x80 )
+-			static UINT16 prot = 0;
+ 			prot ^= 0x80;
+ 			return ~(prot | DrvInput[2]);
+ 			}
+@@ -3816,6 +3817,10 @@
+ {
+ 	struct BurnArea ba;
+ 
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: these have to follow the state
++		SCAN_VAR(prot);
++	}
++
+ 	if (pnMin) 											// Return minimum compatible version
+ 		*pnMin =  0x029671;
+ 
+diff -ruN a/src/burn/drv/pst90s/d_speedspn.cpp b/src/burn/drv/pst90s/d_speedspn.cpp
+--- a/src/burn/drv/pst90s/d_speedspn.cpp
++++ b/src/burn/drv/pst90s/d_speedspn.cpp
+@@ -482,9 +482,11 @@
+ static INT32 DrvDraw()
+ {
+ 	if (DrvRecalc) {
++		INT32 keep_black = black_color; // the one the game wrote last
+ 		for (INT32 i = 0; i < 0x800; i+=2) {
+ 			speedspn_palette_write(i);
+ 		}
++		black_color = keep_black;
+ 		DrvRecalc = 0;
+ 	}
+ 
+diff -ruN a/src/burn/drv/sega/d_segag80r.cpp b/src/burn/drv/sega/d_segag80r.cpp
+--- a/src/burn/drv/sega/d_segag80r.cpp
++++ b/src/burn/drv/sega/d_segag80r.cpp
+@@ -1374,6 +1374,8 @@
+ 
+ 	return 0;
+ }
++
++static UINT8 lastS = 0; // service button of the last frame
+ 
+ static INT32 DrvFrame()
+ {
+@@ -1384,7 +1386,6 @@
+ 	ZetNewFrame();
+ 
+ 	{
+-		static UINT8 lastS = 0;
+ 		DrvInputs[0] = 0xff;
+ 		DrvInputs[1] = 0xff;
+ 		DrvInputs[2] = DrvDips[0];
+@@ -1526,6 +1527,14 @@
+ 
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: these have to follow the state
++		SCAN_VAR(lastS);
++	}
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the carried samples have to follow the state
++		stream_005.scan(nAction);
++	}
++
+ 	if (pnMin) {
+ 		*pnMin = 0x029702;
+ 	}
+diff -ruN a/src/burn/drv/sega/d_segag80v.cpp b/src/burn/drv/sega/d_segag80v.cpp
+--- a/src/burn/drv/sega/d_segag80v.cpp
++++ b/src/burn/drv/sega/d_segag80v.cpp
+@@ -1281,6 +1281,9 @@
+ 	return 0;
+ }
+ 
++static UINT8 coin_last[2] = { 0, 0 };
++static UINT8 OldDiag = 0;
++
+ static INT32 DrvFrame()
+ {
+ 	if (DrvReset) {
+@@ -1299,17 +1302,15 @@
+ 		DrvInputs[5] = 0;  // elim4 fake coins input
+ 
+ 		if (dialmode == -1) { // eliminator 4, hold coin for 1 frame
+-			static UINT8 last = 0;
+ 			UINT8 coins = (DrvJoy5[0] | DrvJoy5[1] | DrvJoy5[2] | DrvJoy5[3]);
+-			DrvJoy1[0] = (last == 0 && coins);
+-			last = coins;
++			DrvJoy1[0] = (coin_last[0] == 0 && coins);
++			coin_last[0] = coins;
+ 		} else { // others, hold for 1 frame
+-			static UINT8 last[2] = { 0, 0 };
+ 			UINT8 coin[2] = { DrvJoy5[0], DrvJoy5[4] };
+-			DrvJoy1[0] = (last[0] == 0 && coin[0]);
+-			DrvJoy1[4] = (last[1] == 0 && coin[1]);
+-			last[0] = coin[0];
+-			last[1] = coin[1];
++			DrvJoy1[0] = (coin_last[0] == 0 && coin[0]);
++			DrvJoy1[4] = (coin_last[1] == 0 && coin[1]);
++			coin_last[0] = coin[0];
++			coin_last[1] = coin[1];
+ 		}
+ 
+ 		if (dialmode == 1) { // zektor, tacscan, startrek
+@@ -1331,7 +1332,6 @@
+ 		}
+ 
+ 		{ // Service Mode (Diagnostics) NMI
+-			static UINT8 OldDiag = 0;
+ 			if (DrvJoy6[0] == 0 && OldDiag == 1) {
+ 				ZetOpen(0);
+ 				ZetNmi();
+@@ -1393,6 +1393,11 @@
+ {
+ 	struct BurnArea ba;
+ 
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: these have to follow the state
++		SCAN_VAR(coin_last);
++		SCAN_VAR(OldDiag);
++	}
++
+ 	if (pnMin) {
+ 		*pnMin = 0x029702;
+ 	}
+diff -ruN a/src/burn/drv/sega/d_sys16a.cpp b/src/burn/drv/sega/d_sys16a.cpp
+--- a/src/burn/drv/sega/d_sys16a.cpp
++++ b/src/burn/drv/sega/d_sys16a.cpp
+@@ -2914,6 +2914,9 @@
+ 	MjleagueBat1 = ProcessAnalog(System16AnalogPort0, 1, INPUT_DEADZONE | INPUT_LINEAR, 0x00, 0x80);
+ 	MjleagueBat2 = ProcessAnalog(System16AnalogPort1, 1, INPUT_DEADZONE | INPUT_LINEAR, 0x00, 0x80);
+ }
++
++static UINT8 last_buttons1 = 0;
++static UINT8 last_buttons2 = 0;
+ 
+ static UINT8 __fastcall MjleagueReadByte(UINT32 a)
+ {
+@@ -2945,8 +2948,6 @@
+ 			if (System16VideoControl & 4) {
+ 				return (MjleagueBat1 >> 4) | (MjleagueBat2 & 0xf0);
+ 			} else {
+-				static UINT8 last_buttons1 = 0;
+-				static UINT8 last_buttons2 = 0;
+ 				UINT8 buttons1 = 0xff - System16Input[1];
+ 				UINT8 buttons2 = 0xff - System16Input[2];
+ 
+@@ -2989,10 +2990,10 @@
+ 	return 0xff;
+ }
+ 
++INT32 Passsht16aPortNum = 0; // saved in System16Scan()
++
+ static UINT8 __fastcall Passsht16aReadByte(UINT32 a)
+ {
+-	static INT32 PortNum = 0;
+-
+ 	switch (a) {
+ 		case 0xc40001:
+ 		case 0xc40003:
+@@ -3006,7 +3007,7 @@
+ 		}
+ 
+ 		case 0xc41003: {
+-			switch ((PortNum++) & 3) {
++			switch ((Passsht16aPortNum++) & 3) {
+ 				case 0: return 0xff - System16Input[1];
+ 				case 1: return 0xff - System16Input[2];
+ 				case 2: return 0xff - System16Input[3];
+@@ -3540,6 +3541,11 @@
+ 
+ static INT32 MjleagueScan(INT32 nAction,INT32 *pnMin)
+ {
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: these have to follow the state
++		SCAN_VAR(last_buttons1);
++		SCAN_VAR(last_buttons2);
++	}
++
+ 	if (pnMin != NULL) {					// Return minimum compatible version
+ 		*pnMin =  0x029660;
+ 	}
+diff -ruN a/src/burn/drv/sega/d_sys16b.cpp b/src/burn/drv/sega/d_sys16b.cpp
+--- a/src/burn/drv/sega/d_sys16b.cpp
++++ b/src/burn/drv/sega/d_sys16b.cpp
+@@ -9476,18 +9476,18 @@
+ 
+ 	return nRet;
+ }
++
++UINT8 UltracinClock = 0; // saved in System16Scan()
+ 
+ static void UltracinMakeAnalogInputs()
+ {
+-	static UINT8 clock = 0;
+-
+ 	if (System16Input[1] & (0xc0)) {
+-		clock ^= 0x08;
+-		System16Input[1] |= clock;
++		UltracinClock ^= 0x08;
++		System16Input[1] |= UltracinClock;
+ 	}
+ 	if (System16Input[2] & (0xc0)) {
+-		clock ^= 0x08;
+-		System16Input[2] |= clock;
++		UltracinClock ^= 0x08;
++		System16Input[2] |= UltracinClock;
+ 	}
+ }
+ 
+diff -ruN a/src/burn/drv/sega/d_ybrd.cpp b/src/burn/drv/sega/d_ybrd.cpp
+--- a/src/burn/drv/sega/d_ybrd.cpp
++++ b/src/burn/drv/sega/d_ybrd.cpp
+@@ -2095,6 +2095,8 @@
+ 		}
+ 	}
+ }
++
++static UINT8 prev_cmd = 0;
+ 
+ static UINT8 YBoardSoundCommand(UINT8 cmd)
+ {
+@@ -2102,7 +2104,6 @@
+ 
+ 	// Enable Female Voices - Power Drift only, dip switch dependent
+ 	if (strncmp(BurnDrvGetTextA(DRV_NAME), "pdrift", 6) == 0 && (System16Dip[2] & 0x08)) {
+-		static UINT8 prev_cmd = 0;
+ 		if (cmd < 0x40) return cmd; // Engine sounds, pass through
+ 		if (cmd == 0x80) return cmd; // Not a sound but interferes with analysis, pass through
+ 
+@@ -2541,6 +2542,10 @@
+ 
+ static INT32 YBoardScan(INT32 nAction,INT32 *pnMin)
+ {
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: these have to follow the state
++		SCAN_VAR(prev_cmd);
++	}
++
+ 	if (pnMin != NULL) {					// Return minimum compatible version
+ 		*pnMin =  0x029660;
+ 	}
+diff -ruN a/src/burn/drv/sega/sys16_run.cpp b/src/burn/drv/sega/sys16_run.cpp
+--- a/src/burn/drv/sega/sys16_run.cpp
++++ b/src/burn/drv/sega/sys16_run.cpp
+@@ -3722,10 +3722,18 @@
+ /*====================================================
+ Driver Scan
+ ====================================================*/
++
++extern INT32 Passsht16aPortNum;	// d_sys16a.cpp
++extern UINT8 UltracinClock;		// d_sys16b.cpp
+ 
+ INT32 System16Scan(INT32 nAction,INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: these have to follow the state
++		SCAN_VAR(Passsht16aPortNum);
++		SCAN_VAR(UltracinClock);
++	}
+ 
+ 	if (pnMin != NULL) {
+ 		*pnMin =  0x029740;
+diff -ruN a/src/burn/drv/taito/d_ashnojoe.cpp b/src/burn/drv/taito/d_ashnojoe.cpp
+--- a/src/burn/drv/taito/d_ashnojoe.cpp
++++ b/src/burn/drv/taito/d_ashnojoe.cpp
+@@ -601,6 +601,11 @@
+ {
+ 	struct BurnArea ba;
+ 	
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: these have to follow the state
++		SCAN_VAR(adpcm_byte);
++		SCAN_VAR(MSM5205_vclk_toggle);
++	}
++
+ 	if (pnMin != NULL) {
+ 		*pnMin = 0x029698;
+ 	}
+diff -ruN a/src/burn/drv/taito/d_taitomisc.cpp b/src/burn/drv/taito/d_taitomisc.cpp
+--- a/src/burn/drv/taito/d_taitomisc.cpp
++++ b/src/burn/drv/taito/d_taitomisc.cpp
+@@ -6007,6 +6007,10 @@
+ static INT32 TaitoMiscScan(INT32 nAction, INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: cycles carried over from the last frame
++		SCAN_VAR(nCyclesExtra);
++	}
+ 
+ 	if (pnMin != NULL) {			// Return minimum compatible version
+ 		*pnMin = 0x029683;
+diff -ruN a/src/burn/drv/taito/d_taitosj.cpp b/src/burn/drv/taito/d_taitosj.cpp
+--- a/src/burn/drv/taito/d_taitosj.cpp
++++ b/src/burn/drv/taito/d_taitosj.cpp
+@@ -2578,6 +2578,10 @@
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the input of the last frame is looked at again
++		SCAN_VAR(DrvInputs);
++	}
+ 
+ 	if (pnMin) {
+ 		*pnMin = 0x029702;
+diff -ruN a/src/burn/drv/taito/d_taitoz.cpp b/src/burn/drv/taito/d_taitoz.cpp
+--- a/src/burn/drv/taito/d_taitoz.cpp
++++ b/src/burn/drv/taito/d_taitoz.cpp
+@@ -6934,6 +6934,10 @@
+ {
+ 	struct BurnArea ba;
+ 	
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: these have to follow the state
++		SCAN_VAR(TaitoZINT6timer);
++	}
++
+ 	if (pnMin != NULL) {			// Return minimum compatible version
+ 		*pnMin = 0x029674;
+ 	}
+diff -ruN a/src/burn/drv/taito/tc0220ioc.cpp b/src/burn/drv/taito/tc0220ioc.cpp
+--- a/src/burn/drv/taito/tc0220ioc.cpp
++++ b/src/burn/drv/taito/tc0220ioc.cpp
+@@ -123,6 +123,10 @@
+ 
+ void TC0220IOCScan(INT32 nAction)
+ {
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: these have to follow the state
++		SCAN_VAR(TaitoCoinLockout);
++	}
++
+ 	if (nAction & ACB_DRIVER_DATA) {
+ 		SCAN_VAR(TC0220IOCInputPort0);
+ 		SCAN_VAR(TC0220IOCInputPort1);
+diff -ruN a/src/burn/drv/taito/tc0510nio.cpp b/src/burn/drv/taito/tc0510nio.cpp
+--- a/src/burn/drv/taito/tc0510nio.cpp
++++ b/src/burn/drv/taito/tc0510nio.cpp
+@@ -81,6 +81,10 @@
+ 
+ void TC0510NIOScan(INT32 nAction)
+ {
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: these have to follow the state
++		SCAN_VAR(TaitoCoinLockout);
++	}
++
+ 	if (nAction & ACB_DRIVER_DATA) {
+ 		SCAN_VAR(TC0510NIOInputPort0);
+ 		SCAN_VAR(TC0510NIOInputPort1);
+diff -ruN a/src/burn/drv/toaplan/toa_gp9001.cpp b/src/burn/drv/toaplan/toa_gp9001.cpp
+--- a/src/burn/drv/toaplan/toa_gp9001.cpp
++++ b/src/burn/drv/toaplan/toa_gp9001.cpp
+@@ -16,6 +16,7 @@
+  */
+ 
+ UINT8* GP9001ROM[2];
++INT32 nToaPreviousScanline; // ToaScanlineRegister()
+ UINT32 nGP9001ROMSize[2];
+ static UINT8* GP9001TileAttrib[2];
+ 
+@@ -620,6 +621,7 @@
+ 		}
+ 
+ 		SCAN_VAR(nSpriteBuffer);
++		if (nAction & ACB_FRAME_REPLAY) SCAN_VAR(nToaPreviousScanline);
+ 
+ 		SCAN_VAR(GP9001PointerCfg);
+ 		SCAN_VAR(GP9001Regnum);
+diff -ruN a/src/burn/drv/toaplan/toaplan.h b/src/burn/drv/toaplan/toaplan.h
+--- a/src/burn/drv/toaplan/toaplan.h
++++ b/src/burn/drv/toaplan/toaplan.h
+@@ -167,9 +167,10 @@
+ 	return 0;
+ }
+ 
++extern INT32 nToaPreviousScanline; // toa_gp9001.cpp
++
+ inline static UINT16 ToaScanlineRegister()
+ {
+-	static INT32 nPreviousScanline;
+ 	UINT16 nFlags = 0xFE00;
+ 	INT32 nCurrentScanline = (SekCurrentScanline() + 1) % 262;
+ 
+@@ -181,8 +182,8 @@
+ 	}
+ #endif
+ 
+-	if (nCurrentScanline != nPreviousScanline) {
+-		nPreviousScanline = nCurrentScanline;
++	if (nCurrentScanline != nToaPreviousScanline) {
++		nToaPreviousScanline = nCurrentScanline;
+ 		nFlags &= ~0x8000;
+ 
+ //		bprintf(PRINT_NORMAL, _T("  - line %3i, PC 0x%08X\n"), nCurrentScanline, SekGetPC(-1));
+diff -ruN a/src/burn/snd/astrocde_snd.cpp b/src/burn/snd/astrocde_snd.cpp
+--- a/src/burn/snd/astrocde_snd.cpp
++++ b/src/burn/snd/astrocde_snd.cpp
+@@ -272,6 +272,10 @@
+ 
+ void astrocde_snd_scan(INT32 nAction, INT32 *pnMin)
+ {
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the carried samples have to follow the state
++		for (INT32 i = 0; i < 2; i++) stream[i].scan(nAction);
++	}
++
+ 	if (nAction & ACB_DRIVER_DATA) {
+ 		for (int i = 0; i <= ndevs; i++) {
+ 			SCAN_VAR(r[i]);
+diff -ruN a/src/burn/snd/beep.cpp b/src/burn/snd/beep.cpp
+--- a/src/burn/snd/beep.cpp
++++ b/src/burn/snd/beep.cpp
+@@ -74,6 +74,10 @@
+ 
+ void beep_scan(INT32 nAction, INT32 *pnMin)
+ {
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the carried samples have to follow the state
++		stream.scan(nAction);
++	}
++
+ 	if (nAction & ACB_DRIVER_DATA) {
+ 		SCAN_VAR(beepstates);
+ 	}
+diff -ruN a/src/burn/snd/burn_y8950.cpp b/src/burn/snd/burn_y8950.cpp
+--- a/src/burn/snd/burn_y8950.cpp
++++ b/src/burn/snd/burn_y8950.cpp
+@@ -365,6 +365,13 @@
+ 
+ 	if (nAction & ACB_DRIVER_DATA) {
+ 		SCAN_VAR(nY8950Position);
++
++		if (nAction & ACB_FRAME_REPLAY) {
++			SCAN_VAR(nFractionalPosition);
++			for (INT32 c = 0; c < nNumChips; c++) {
++				BurnSoundCarryScan(pBuffer + c * 4096, nY8950Position, "Y8950 carry");
++			}
++		}
+ 	}
+ }
+ 
+diff -ruN a/src/burn/snd/burn_ym2203.cpp b/src/burn/snd/burn_ym2203.cpp
+--- a/src/burn/snd/burn_ym2203.cpp
++++ b/src/burn/snd/burn_ym2203.cpp
+@@ -1,6 +1,8 @@
+ #include "burnint.h"
+ #include "burn_ym2203.h"
+ 
++extern "C" void* FMReplayVar(int chip, int num, int n, int* size); // fm.c
++
+ #define MAX_YM2203	3
+ 
+ void (*BurnYM2203Update)(INT16* pSoundBuf, INT32 nSegmentEnd);
+@@ -759,6 +761,18 @@
+ 	if (nAction & ACB_DRIVER_DATA) {
+ 		SCAN_VAR(nYM2203Position);
+ 		SCAN_VAR(nAY8910Position);
++
++		if (nAction & ACB_FRAME_REPLAY) {
++			SCAN_VAR(nFractionalPosition);
++			for (INT32 c = 0; c < nNumChips; c++) {
++				INT32 nSize = 0;
++				void* p;
++				for (INT32 n = 0; (p = FMReplayVar(2203, c, n, &nSize)) != NULL; n++) ScanVar(p, nSize, "YM2203 replay");
++			}
++			for (INT32 c = 0; c < nNumChips * 4; c++) {
++				BurnSoundCarryScan(pBuffer + c * 4096, (c & 3) ? nAY8910Position : nYM2203Position, "YM2203 carry");
++			}
++		}
+ 	}
+ }
+ 
+diff -ruN a/src/burn/snd/burn_ym2608.cpp b/src/burn/snd/burn_ym2608.cpp
+--- a/src/burn/snd/burn_ym2608.cpp
++++ b/src/burn/snd/burn_ym2608.cpp
+@@ -1,6 +1,8 @@
+ #include "burnint.h"
+ #include "burn_ym2608.h"
+ 
++extern "C" void* FMReplayVar(int chip, int num, int n, int* size); // fm.c
++
+ void (*BurnYM2608Update)(INT16* pSoundBuf, INT32 nSegmentEnd);
+ 
+ static INT32 (*BurnYM2608StreamCallback)(INT32 nSoundRate);
+@@ -415,5 +417,17 @@
+ 	if (nAction & ACB_DRIVER_DATA) {
+ 		SCAN_VAR(nYM2608Position);
+ 		SCAN_VAR(nAY8910Position);
++
++		if (nAction & ACB_FRAME_REPLAY) {
++			SCAN_VAR(nFractionalPosition);
++			for (INT32 c = 0; c < 1; c++) {
++				INT32 nSize = 0;
++				void* p;
++				for (INT32 n = 0; (p = FMReplayVar(2608, c, n, &nSize)) != NULL; n++) ScanVar(p, nSize, "YM2608 replay");
++			}
++			for (INT32 c = 0; c < 5; c++) {
++				BurnSoundCarryScan(pBuffer + c * 4096, (c < 2) ? nYM2608Position : nAY8910Position, "YM2608 carry");
++			}
++		}
+ 	}
+ }
+diff -ruN a/src/burn/snd/burn_ym2610.cpp b/src/burn/snd/burn_ym2610.cpp
+--- a/src/burn/snd/burn_ym2610.cpp
++++ b/src/burn/snd/burn_ym2610.cpp
+@@ -1,5 +1,7 @@
+ #include "burnint.h"
+ #include "burn_ym2610.h"
++
++extern "C" void* FMReplayVar(int chip, int num, int n, int* size); // fm.c
+ 
+ void (*BurnYM2610Update)(INT16* pSoundBuf, INT32 nSegmentEnd);
+ 
+@@ -510,6 +512,14 @@
+ 	if (nAction & ACB_DRIVER_DATA) {
+ 		SCAN_VAR(nYM2610Position);
+ 		SCAN_VAR(nAY8910Position);
++
++		if (nAction & ACB_FRAME_REPLAY) {
++			for (INT32 c = 0; c < 1; c++) {
++				INT32 nSize = 0;
++				void* p;
++				for (INT32 n = 0; (p = FMReplayVar(2610, c, n, &nSize)) != NULL; n++) ScanVar(p, nSize, "YM2610 replay");
++			}
++		}
+ 
+ 		// needed for deterministic state loads (rollback, runahead)
+ 		SCAN_VAR(nFractionalPosition);
+diff -ruN a/src/burn/snd/burn_ym2612.cpp b/src/burn/snd/burn_ym2612.cpp
+--- a/src/burn/snd/burn_ym2612.cpp
++++ b/src/burn/snd/burn_ym2612.cpp
+@@ -1,6 +1,8 @@
+ #include "burnint.h"
+ #include "burn_ym2612.h"
+ 
++extern "C" void* FMReplayVar(int chip, int num, int n, int* size); // fm.c
++
+ #define MAX_YM2612	2
+ 
+ void (*BurnYM2612Update)(INT16* pSoundBuf, INT32 nSegmentEnd);
+@@ -388,6 +390,18 @@
+ 	if (nAction & ACB_DRIVER_DATA) {
+ 		BurnTimerScan(nAction, pnMin);
+ 		SCAN_VAR(nYM2612Position);
++
++		if (nAction & ACB_FRAME_REPLAY) {
++			SCAN_VAR(nFractionalPosition);
++			for (INT32 c = 0; c < nNumChips; c++) {
++				INT32 nSize = 0;
++				void* p;
++				for (INT32 n = 0; (p = FMReplayVar(2612, c, n, &nSize)) != NULL; n++) ScanVar(p, nSize, "YM2612 replay");
++			}
++			for (INT32 c = 0; c < nNumChips * 2; c++) {
++				BurnSoundCarryScan(pBuffer + c * 4096, nYM2612Position, "YM2612 carry");
++			}
++		}
+ 	}
+ }
+ 
+diff -ruN a/src/burn/snd/burn_ym3526.cpp b/src/burn/snd/burn_ym3526.cpp
+--- a/src/burn/snd/burn_ym3526.cpp
++++ b/src/burn/snd/burn_ym3526.cpp
+@@ -294,5 +294,12 @@
+ 
+ 	if (nAction & ACB_DRIVER_DATA) {
+ 		SCAN_VAR(nYM3526Position);
++
++		if (nAction & ACB_FRAME_REPLAY) {
++			SCAN_VAR(nFractionalPosition);
++			for (INT32 c = 0; c < 1; c++) {
++				BurnSoundCarryScan(pBuffer + c * 4096, nYM3526Position, "YM3526 carry");
++			}
++		}
+ 	}
+ }
+diff -ruN a/src/burn/snd/burn_ym3812.cpp b/src/burn/snd/burn_ym3812.cpp
+--- a/src/burn/snd/burn_ym3812.cpp
++++ b/src/burn/snd/burn_ym3812.cpp
+@@ -357,5 +357,12 @@
+ 	
+ 	if (nAction & ACB_DRIVER_DATA) {
+ 		SCAN_VAR(nYM3812Position);
++
++		if (nAction & ACB_FRAME_REPLAY) {
++			SCAN_VAR(nFractionalPosition);
++			for (INT32 c = 0; c < nNumChips; c++) {
++				BurnSoundCarryScan(pBuffer + c * 4096, nYM3812Position, "YM3812 carry");
++			}
++		}
+ 	}
+ }
+diff -ruN a/src/burn/snd/burn_ymf262.cpp b/src/burn/snd/burn_ymf262.cpp
+--- a/src/burn/snd/burn_ymf262.cpp
++++ b/src/burn/snd/burn_ymf262.cpp
+@@ -256,7 +256,15 @@
+ 	BurnTimerScan(nAction, pnMin);
+ 	ymf262_save_state(ymfchip, nAction);
+ 
+-	if (nAction & ACB_WRITE && ~nAction & ACB_RUNAHEAD) {
++	if (nAction & ACB_FRAME_REPLAY) {
++		if (nAction & ACB_DRIVER_DATA) {
++			SCAN_VAR(nYMF262Position);
++			SCAN_VAR(nFractionalPosition);
++			for (INT32 c = 0; c < 2; c++) {
++				BurnSoundCarryScan(pBuffer + c * 4096, nYMF262Position, "YMF262 carry");
++			}
++		}
++	} else if (nAction & ACB_WRITE) {
+ 		nYMF262Position = 0;
+ 		nFractionalPosition = 0;
+ 		memset(pBuffer, 0, 4096 * 2 * sizeof(INT16));
+diff -ruN a/src/burn/snd/burn_ymf271.cpp b/src/burn/snd/burn_ymf271.cpp
+--- a/src/burn/snd/burn_ymf271.cpp
++++ b/src/burn/snd/burn_ymf271.cpp
+@@ -274,7 +274,15 @@
+ 	BurnTimerScan(nAction, pnMin);
+ 	ymf271_scan(nAction);
+ 
+-	if (nAction & ACB_WRITE && ~nAction & ACB_RUNAHEAD) {
++	if (nAction & ACB_FRAME_REPLAY) {
++		if (nAction & ACB_DRIVER_DATA) {
++			SCAN_VAR(nYMF271Position);
++			SCAN_VAR(nFractionalPosition);
++			for (INT32 c = 0; c < 4; c++) {
++				BurnSoundCarryScan(pBuffer + c * 4096, nYMF271Position, "YMF271 carry");
++			}
++		}
++	} else if (nAction & ACB_WRITE) {
+ 		nYMF271Position = 0;
+ 		nFractionalPosition = 0;
+ 		memset(pBuffer, 0, 4096 * 2 * sizeof(INT16));
+diff -ruN a/src/burn/snd/c140.cpp b/src/burn/snd/c140.cpp
+--- a/src/burn/snd/c140.cpp
++++ b/src/burn/snd/c140.cpp
+@@ -208,6 +208,10 @@
+ 
+ void c140_scan(INT32 nAction, INT32 *)
+ {
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the carried samples have to follow the state
++		stream.scan(nAction);
++	}
++
+ 	SCAN_VAR(m_REG);
+ 	SCAN_VAR(m_voi);
+ 
+diff -ruN a/src/burn/snd/c352.cpp b/src/burn/snd/c352.cpp
+--- a/src/burn/snd/c352.cpp
++++ b/src/burn/snd/c352.cpp
+@@ -409,6 +409,10 @@
+ 
+ void c352_scan(INT32 nAction, INT32 *)
+ {
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the carried samples have to follow the state
++		stream.scan(nAction);
++	}
++
+ 	SCAN_VAR(m_random);
+ 	SCAN_VAR(m_control);
+ 	SCAN_VAR(m_c352_v);
+diff -ruN a/src/burn/snd/c6280.cpp b/src/burn/snd/c6280.cpp
+--- a/src/burn/snd/c6280.cpp
++++ b/src/burn/snd/c6280.cpp
+@@ -554,6 +554,10 @@
+ #endif
+ 
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the carried samples have to follow the state
++		stream.scan(nAction);
++	}
+ 
+ 	if (pnMin) {
+ 		*pnMin = 0x029702;
+diff -ruN a/src/burn/snd/digitalk.cpp b/src/burn/snd/digitalk.cpp
+--- a/src/burn/snd/digitalk.cpp
++++ b/src/burn/snd/digitalk.cpp
+@@ -672,6 +672,10 @@
+ 
+ void digitalker_scan(INT32 nAction, INT32 *)
+ {
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the carried samples have to follow the state
++		stream.scan(nAction);
++	}
++
+ 	SCAN_VAR(m_data);
+ 	SCAN_VAR(m_cs);
+ 	SCAN_VAR(m_cms);
+diff -ruN a/src/burn/snd/es5506.cpp b/src/burn/snd/es5506.cpp
+--- a/src/burn/snd/es5506.cpp
++++ b/src/burn/snd/es5506.cpp
+@@ -1031,10 +1031,22 @@
+ 		SCAN_VAR(chip->lrend);
+ 		SCAN_VAR(chip->irqv);
+ 		SCAN_VAR(chip->voice);
++
++		if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the carried samples have to follow the state
++			SCAN_VAR(nFractionalPosition);
++			SCAN_VAR(nPosition);
++			for (INT32 c = 0; c < 2; c++) {
++				INT32 *carry = chip->scratch + c * 4096 + 1; // 4 before for the interpolation, then nPosition samples
++				INT32 used = 4 + nPosition;
++				if (used < 0) used = 0;
++				if (used < 64) memset(carry + used, 0, (64 - used) * sizeof(INT32));
++				ScanVar(carry, 64 * sizeof(INT32), "ES5506 carry");
++			}
++		}
+ 	}
+ 
+ 	if (nAction & ACB_WRITE) {
+-		if (~nAction & ACB_RUNAHEAD) {
++		if (!(nAction & ACB_FRAME_REPLAY)) {
+ 			nFractionalPosition = 0;
+ 			nPosition = 0;
+ 			memset(chip->scratch, 0, 2 * MAX_SAMPLE_CHUNK * sizeof(INT32));
+diff -ruN a/src/burn/snd/es8712.cpp b/src/burn/snd/es8712.cpp
+--- a/src/burn/snd/es8712.cpp
++++ b/src/burn/snd/es8712.cpp
+@@ -480,6 +480,10 @@
+ #if defined FBNEO_DEBUG
+ 	if (!DebugSnd_ES8712Initted) bprintf(PRINT_ERROR, _T("es8712Scan called without init\n"));
+ #endif
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the carried samples have to follow the state
++		stream.scan(nAction);
++	}
+ 
+ 	if (nAction & ACB_DRIVER_DATA)
+ 	{
+diff -ruN a/src/burn/snd/exidy440_snd.cpp b/src/burn/snd/exidy440_snd.cpp
+--- a/src/burn/snd/exidy440_snd.cpp
++++ b/src/burn/snd/exidy440_snd.cpp
+@@ -127,6 +127,10 @@
+ //-------------------------------------------------
+ void exidy440_scan(INT32 nAction, INT32 *pnMin)
+ {
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the carried samples have to follow the state
++		m_stream.scan(nAction);
++	}
++
+ 	SCAN_VAR(m_sound_command);
+ 	SCAN_VAR(m_sound_command_ack);
+ 
+diff -ruN a/src/burn/snd/fm.c b/src/burn/snd/fm.c
+--- a/src/burn/snd/fm.c
++++ b/src/burn/snd/fm.c
+@@ -1383,9 +1383,11 @@
+ 				if ( !(OPN->eg_cnt & ((1<<SLOT->eg_sh_rr)-1) ) )
+ 				{
+ 					/* SSG-EG affects Release phase also (Nemesis) */
+-					if ((SLOT->ssg&0x08) && ((OPN->type = TYPE_YM2612) || (OPN->type = TYPE_YM2608)))
++					if (SLOT->ssg&0x08)
+ 					{
+-						SLOT->volume += 6 * eg_inc[SLOT->eg_sel_rr + ((OPN->eg_cnt>>SLOT->eg_sh_rr)&7)];
++						/* compare the type: an assignment here turned the chip into a YM2612 from then on */
++						INT32 rate = ((OPN->type == TYPE_YM2612) || (OPN->type == TYPE_YM2608)) ? 6 : 4;
++						SLOT->volume += rate * eg_inc[SLOT->eg_sel_rr + ((OPN->eg_cnt>>SLOT->eg_sh_rr)&7)];
+ 					}
+ 					else
+ 					{
+@@ -3178,6 +3180,8 @@
+ 		/* prescaler */
+ 		OPNPrescaler_w(&F2608->OPN,1,2);
+ 		F2608->deltaT.freqbase = F2608->OPN.ST.freqbase;
++		/* LFO speed */
++		OPNWriteMode(&F2608->OPN,0x22,F2608->REGS[0x22]);
+ 		/* IRQ mask / mode */
+ 		YM2608IRQMaskWrite(&F2608->OPN, num, F2608->REGS[0x29]);
+ 		/* SSG registers */
+@@ -3929,6 +3933,8 @@
+ 			keep_start[r] = F2610->adpcm[r].start; keep_end[r] = F2610->adpcm[r].end;
+ 			keep_IL[r] = F2610->adpcm[r].IL; keep_vol_mul[r] = F2610->adpcm[r].vol_mul; keep_vol_shift[r] = F2610->adpcm[r].vol_shift; keep_adpcm_out[r] = F2610->adpcm[r].adpcm_out;
+ 		}
++		/* LFO speed */
++		OPNWriteMode(&F2610->OPN,0x22,F2610->REGS[0x22]);
+ 		/* SSG registers */
+ 		for(r=0;r<16;r++)
+ 		{
+@@ -4784,3 +4790,44 @@
+ }
+ 
+ #endif /* BUILD_YM2612 */
++
++/* What the states leave out, for frames that are run again: gives the n-th value and its size, NULL after the last one */
++void *FMReplayVar(int chip, int num, int n, int *size)
++{
++	FM_OPN *OPN = NULL;
++	YM2610 *F = NULL;
++
++	switch (chip) {
++		case 2203: OPN = &FM2203[num].OPN; break;
++		case 2608: F = &FM2608[num]; OPN = &F->OPN; break;
++		case 2610: F = &FM2610[num]; OPN = &F->OPN; break;
++		case 2612: OPN = &FM2612[num].OPN; break;
++	}
++	if (OPN == NULL) return NULL;
++
++#define FM_REPLAY(i, x) case i: *size = (int)sizeof(x); return (void*)&(x);
++	switch (n) {
++		FM_REPLAY( 0, OPN->type)
++		FM_REPLAY( 1, OPN->SL3.fc)
++		FM_REPLAY( 2, OPN->SL3.fn_h)
++		FM_REPLAY( 3, OPN->SL3.kcode)
++		FM_REPLAY( 4, OPN->SL3.block_fnum)
++		FM_REPLAY( 5, OPN->pan)
++		FM_REPLAY( 6, OPN->eg_cnt)
++		FM_REPLAY( 7, OPN->eg_timer)
++		FM_REPLAY( 8, OPN->lfo_cnt)
++		FM_REPLAY( 9, OPN->lfo_inc)
++		FM_REPLAY(10, LFO_AM)
++		FM_REPLAY(11, LFO_PM)
++	}
++	if (F == NULL) return NULL;
++	switch (n) {
++		FM_REPLAY(12, F->adpcmTL)
++		FM_REPLAY(13, F->adpcmreg)
++		FM_REPLAY(14, F->adpcm_arrivedEndAddress)
++		FM_REPLAY(15, F->flagmask)
++		FM_REPLAY(16, F->irqmask)
++	}
++#undef FM_REPLAY
++	return NULL;
++}
+diff -ruN a/src/burn/snd/gaelco.cpp b/src/burn/snd/gaelco.cpp
+--- a/src/burn/snd/gaelco.cpp
++++ b/src/burn/snd/gaelco.cpp
+@@ -327,6 +327,10 @@
+ 
+ void gaelcosnd_scan(INT32 nAction, INT32 *)
+ {
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the carried samples have to follow the state
++		stream.scan(nAction);
++	}
++
+ 	SCAN_VAR(m_channel);
+ 	SCAN_VAR(m_sndregs);
+ }
+diff -ruN a/src/burn/snd/i5000.cpp b/src/burn/snd/i5000.cpp
+--- a/src/burn/snd/i5000.cpp
++++ b/src/burn/snd/i5000.cpp
+@@ -442,6 +442,13 @@
+ 
+ void i5000sndScan(INT32 nAction, INT32 *pnMin)
+ {
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the carried samples have to follow the state
++		SCAN_VAR(nPosition);
++		SCAN_VAR(nFractionalPosition);
++		BurnSoundCarryScan(mixer_buffer_left + 1, nPosition, "i5000 carry l");
++		BurnSoundCarryScan(mixer_buffer_right + 1, nPosition, "i5000 carry r");
++	}
++
+ 	if (pnMin) {
+ 		*pnMin = 0x029702;
+ 	}
+diff -ruN a/src/burn/snd/k051649.cpp b/src/burn/snd/k051649.cpp
+--- a/src/burn/snd/k051649.cpp
++++ b/src/burn/snd/k051649.cpp
+@@ -287,6 +287,10 @@
+ #if defined FBNEO_DEBUG
+ 	if (!DebugSnd_K051649Initted) bprintf(PRINT_ERROR, _T("K051649Scan called without init\n"));
+ #endif
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the carried samples have to follow the state
++		for (INT32 i = 0; i < MAX_K051649_CHIPS; i++) if (chip_initted[i]) stream[i].scan(nAction);
++	}
+ 
+ 	if ((nAction & ACB_DRIVER_DATA) == 0) {
+ 		return;
+diff -ruN a/src/burn/snd/k054539.cpp b/src/burn/snd/k054539.cpp
+--- a/src/burn/snd/k054539.cpp
++++ b/src/burn/snd/k054539.cpp
+@@ -840,6 +840,16 @@
+ 
+ 		if (i == 0) {
+ 			timerScan();
++		}
++
++		if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: these have to follow the state
++			info->biquad[0].scan();
++			info->biquad[1].scan();
++			SCAN_VAR(nFractionalPosition[i]);
++			SCAN_VAR(nPosition[i]);
++			for (INT32 c = 0; c < 2; c++) {
++				BurnSoundCarryScan(soundbuf[i] + c * 4096 + 1, nPosition[i], "K054539 carry");
++			}
+ 		}
+ 
+ 		if (nAction & ACB_WRITE) {
+@@ -847,9 +857,7 @@
+ 			info->cur_zone =
+ 				data == 0x80 ? info->delay_ram :
+ 				info->rom + 0x20000*data;
+-			info->cur_limit = 0x20000;
+-
+-			if (~nAction & ACB_RUNAHEAD) {
++			if (!(nAction & ACB_FRAME_REPLAY)) {
+ 				for (INT32 chip = 0; chip < 2; chip++) {
+ 					nFractionalPosition[chip] = 0;
+ 					nPosition[chip] = 0;
+diff -ruN a/src/burn/snd/msm5232.cpp b/src/burn/snd/msm5232.cpp
+--- a/src/burn/snd/msm5232.cpp
++++ b/src/burn/snd/msm5232.cpp
+@@ -758,6 +758,10 @@
+ #if defined FBNEO_DEBUG
+ 	if (!DebugSnd_MSM5232Initted) bprintf(PRINT_ERROR, _T("MSM5232Scan called without init\n"));
+ #endif
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the carried samples have to follow the state
++		stream.scan(nAction);
++	}
+ 
+ 	if (nAction & ACB_DRIVER_DATA) {
+ 		SCAN_VAR(m_voi);
+diff -ruN a/src/burn/snd/rf5c68.cpp b/src/burn/snd/rf5c68.cpp
+--- a/src/burn/snd/rf5c68.cpp
++++ b/src/burn/snd/rf5c68.cpp
+@@ -235,6 +235,13 @@
+ {
+ 	struct BurnArea ba;
+ 
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the carried samples have to follow the state
++		SCAN_VAR(nPosition);
++		SCAN_VAR(nFractionalPosition);
++		BurnSoundCarryScan(soundbuf_l + 1, nPosition, "RF5C68 carry l");
++		BurnSoundCarryScan(soundbuf_r + 1, nPosition, "RF5C68 carry r");
++	}
++
+ 	if (nAction & ACB_DRIVER_DATA) {
+ 		memset(&ba, 0, sizeof(ba));
+ 		ba.Data = chip->data;
+diff -ruN a/src/burn/snd/s14001a.cpp b/src/burn/snd/s14001a.cpp
+--- a/src/burn/snd/s14001a.cpp
++++ b/src/burn/snd/s14001a.cpp
+@@ -319,6 +319,10 @@
+ 
+ void s14001a_scan(INT32 nAction, INT32 *pnMin)
+ {
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the carried samples have to follow the state
++		stream.scan(nAction);
++	}
++
+ 	ScanVar(&chip, STRUCT_SIZE_HELPER(s14001a_vars, clock), "s14001a SpeechSynth Chip");
+ 
+ 	if (nAction & ACB_WRITE) {
+diff -ruN a/src/burn/snd/t6w28.cpp b/src/burn/snd/t6w28.cpp
+--- a/src/burn/snd/t6w28.cpp
++++ b/src/burn/snd/t6w28.cpp
+@@ -470,6 +470,13 @@
+ 
+ void t6w28Scan(INT32 nAction, INT32 *pnMin)
+ {
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the carried samples have to follow the state
++		SCAN_VAR(nPosition);
++		SCAN_VAR(nFractionalPosition);
++		BurnSoundCarryScan(soundbuf_l + 1, nPosition, "T6W28 carry l");
++		BurnSoundCarryScan(soundbuf_r + 1, nPosition, "T6W28 carry r");
++	}
++
+ 	SCAN_VAR(m_register);
+ 	SCAN_VAR(m_last_register);
+ 	SCAN_VAR(m_volume);
+diff -ruN a/src/burn/snd/vlm5030.cpp b/src/burn/snd/vlm5030.cpp
+--- a/src/burn/snd/vlm5030.cpp
++++ b/src/burn/snd/vlm5030.cpp
+@@ -144,6 +144,7 @@
+ 	UINT32 (*pSyncCallback)(int samples_per_frame);
+ 	INT32 current_position;
+ 	INT32 fill_buffer_hack;
++	UINT32 noise;
+ 	double gain[2];
+ 	INT32 output_dir[2];
+ 	INT32 bAdd;
+@@ -401,7 +402,8 @@
+ 			}
+ 			else if (chip->old_pitch <= 1)
+ 			{	/* generate unvoiced samples here */
+-				current_val = (rand()&1) ? chip->current_energy : -chip->current_energy;
++				chip->noise = chip->noise * 1103515245 + 12345; // own generator: rand() gives other values when frames are run again
++				current_val = ((chip->noise >> 16) & 1) ? chip->current_energy : -chip->current_energy;
+ 			}
+ 			else
+ 			{
+@@ -846,7 +848,22 @@
+ 			SCAN_VAR(chip->target_k);
+ 			SCAN_VAR(chip->x);
+ 
+-			vlm5030_restore_state(i);
++			if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the exact values, restore_state() only comes close
++				SCAN_VAR(chip->frame_size);
++				SCAN_VAR(chip->pitch_offset);
++				SCAN_VAR(chip->interp_step);
++				SCAN_VAR(chip->new_energy);
++				SCAN_VAR(chip->new_pitch);
++				SCAN_VAR(chip->new_k);
++				SCAN_VAR(chip->current_energy);
++				SCAN_VAR(chip->current_pitch);
++				SCAN_VAR(chip->current_k);
++				SCAN_VAR(chip->current_position);
++				SCAN_VAR(chip->fill_buffer_hack);
++				SCAN_VAR(chip->noise);
++			} else {
++				vlm5030_restore_state(i);
++			}
+ 		}
+ 	}
+ }
+diff -ruN a/src/burn/snd/votrax.cpp b/src/burn/snd/votrax.cpp
+--- a/src/burn/snd/votrax.cpp
++++ b/src/burn/snd/votrax.cpp
+@@ -498,6 +498,10 @@
+ 
+ void sc01_scan(INT32 nAction, INT32 *pnMin)
+ {
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the carried samples have to follow the state
++		stream.scan(nAction);
++	}
++
+ 	if (nAction & ACB_DRIVER_DATA) {
+ 		d_timer.scan();
+ 
+diff -ruN a/src/burn/snd/ymf262.cpp b/src/burn/snd/ymf262.cpp
+--- a/src/burn/snd/ymf262.cpp
++++ b/src/burn/snd/ymf262.cpp
+@@ -2512,6 +2512,17 @@
+ 		SCAN_VAR(chip->statusmask);
+ 
+ 		SCAN_VAR(chip->nts);
++
++		if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: these are not in the normal states
++			SCAN_VAR(chip->eg_cnt);
++			SCAN_VAR(chip->eg_timer);
++			SCAN_VAR(chip->LFO_AM);
++			SCAN_VAR(chip->LFO_PM);
++			SCAN_VAR(chip->lfo_am_cnt);
++			SCAN_VAR(chip->lfo_pm_cnt);
++			SCAN_VAR(chip->noise_rng);
++			SCAN_VAR(chip->noise_p);
++		}
+ 	}
+ 
+ 	if (nAction & ACB_WRITE) {
+diff -ruN a/src/burn/snd/ymz770.cpp b/src/burn/snd/ymz770.cpp
+--- a/src/burn/snd/ymz770.cpp
++++ b/src/burn/snd/ymz770.cpp
+@@ -278,6 +278,10 @@
+ 
+ void ymz770_scan(INT32 nAction, INT32 *pnMin)
+ {
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the carried samples have to follow the state
++		stream.scan(nAction);
++	}
++
+ 	if (nAction & ACB_DRIVER_DATA) {
+ 		SCAN_VAR(m_cur_reg);
+ 		SCAN_VAR(m_mute);
+diff -ruN a/src/burn/state.h b/src/burn/state.h
+--- a/src/burn/state.h
++++ b/src/burn/state.h
+@@ -43,6 +43,7 @@
+ #define ACB_RUNAHEAD			(1<<7) // for single instance runahead
+ #define ACB_2RUNAHEAD			(1<<8) // for second instance runahead
+ #define ACB_NET_OPT				(1<<9) // for netplay
++#define ACB_FRAME_REPLAY		(ACB_RUNAHEAD | ACB_2RUNAHEAD | ACB_NET_OPT) // frames may be run again from this state
+ 
+ #define ACB_FULLSCAN	(ACB_NVRAM | ACB_MEMCARD | ACB_MEMORY_RAM | ACB_DRIVER_DATA)
+ 
+diff -ruN a/src/burn/drv/atari/d_missile.cpp b/src/burn/drv/atari/d_missile.cpp
+--- a/src/burn/drv/atari/d_missile.cpp
++++ b/src/burn/drv/atari/d_missile.cpp
+@@ -651,6 +651,10 @@
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the watchdog must not count them twice
++		BurnWatchdogScan(nAction);
++	}
+ 
+ 	if (pnMin) {
+ 		*pnMin = 0x029727;
+diff -ruN a/src/burn/drv/konami/d_bladestl.cpp b/src/burn/drv/konami/d_bladestl.cpp
+--- a/src/burn/drv/konami/d_bladestl.cpp
++++ b/src/burn/drv/konami/d_bladestl.cpp
+@@ -705,6 +705,10 @@
+ static INT32 DrvScan(INT32 nAction,INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the watchdog must not count them twice
++		SCAN_VAR(watchdog);
++	}
+ 
+ 	if (pnMin) {
+ 		*pnMin = 0x029704;
+diff -ruN a/src/burn/drv/konami/d_circusc.cpp b/src/burn/drv/konami/d_circusc.cpp
+--- a/src/burn/drv/konami/d_circusc.cpp
++++ b/src/burn/drv/konami/d_circusc.cpp
+@@ -572,6 +572,10 @@
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the watchdog must not count them twice
++		SCAN_VAR(watchdog);
++	}
+ 
+ 	if (pnMin) {
+ 		*pnMin = 0x029705;
+diff -ruN a/src/burn/drv/konami/d_ddribble.cpp b/src/burn/drv/konami/d_ddribble.cpp
+--- a/src/burn/drv/konami/d_ddribble.cpp
++++ b/src/burn/drv/konami/d_ddribble.cpp
+@@ -689,6 +689,10 @@
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the watchdog must not count them twice
++		SCAN_VAR(watchdog);
++	}
+ 
+ 	if (pnMin) {
+ 		*pnMin = 0x029704;
+diff -ruN a/src/burn/drv/konami/d_finalzr.cpp b/src/burn/drv/konami/d_finalzr.cpp
+--- a/src/burn/drv/konami/d_finalzr.cpp
++++ b/src/burn/drv/konami/d_finalzr.cpp
+@@ -702,6 +702,10 @@
+ static INT32 DrvScan(INT32 nAction,INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the watchdog must not count them twice
++		SCAN_VAR(watchdog);
++	}
+ 
+ 	if (pnMin) {
+ 		*pnMin = 0x029704;
+diff -ruN a/src/burn/drv/konami/d_hyperspt.cpp b/src/burn/drv/konami/d_hyperspt.cpp
+--- a/src/burn/drv/konami/d_hyperspt.cpp
++++ b/src/burn/drv/konami/d_hyperspt.cpp
+@@ -797,6 +797,10 @@
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the watchdog must not count them twice
++		SCAN_VAR(watchdog);
++	}
+ 
+ 	if (pnMin != NULL) {
+ 		*pnMin = 0x029698;
+diff -ruN a/src/burn/drv/konami/d_jackal.cpp b/src/burn/drv/konami/d_jackal.cpp
+--- a/src/burn/drv/konami/d_jackal.cpp
++++ b/src/burn/drv/konami/d_jackal.cpp
+@@ -1056,6 +1056,10 @@
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the watchdog must not count them twice
++		SCAN_VAR(watchdog);
++	}
+ 
+ 	if (pnMin) {
+ 		*pnMin = 0x029737;
+diff -ruN a/src/burn/drv/konami/d_pingpong.cpp b/src/burn/drv/konami/d_pingpong.cpp
+--- a/src/burn/drv/konami/d_pingpong.cpp
++++ b/src/burn/drv/konami/d_pingpong.cpp
+@@ -762,6 +762,10 @@
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the watchdog must not count them twice
++		SCAN_VAR(watchdog);
++	}
+ 
+ 	if (pnMin) {
+ 		*pnMin = 0x029698;
+diff -ruN a/src/burn/drv/konami/d_rockrage.cpp b/src/burn/drv/konami/d_rockrage.cpp
+--- a/src/burn/drv/konami/d_rockrage.cpp
++++ b/src/burn/drv/konami/d_rockrage.cpp
+@@ -538,6 +538,10 @@
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the watchdog must not count them twice
++		SCAN_VAR(watchdog);
++	}
+ 
+ 	if (pnMin) {
+ 		*pnMin = 0x029704;
+diff -ruN a/src/burn/drv/konami/d_shaolins.cpp b/src/burn/drv/konami/d_shaolins.cpp
+--- a/src/burn/drv/konami/d_shaolins.cpp
++++ b/src/burn/drv/konami/d_shaolins.cpp
+@@ -506,6 +506,10 @@
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the watchdog must not count them twice
++		SCAN_VAR(watchdog);
++	}
+ 
+ 	if (pnMin) {
+ 		*pnMin = 0x029705;
+diff -ruN a/src/burn/drv/konami/d_tutankhm.cpp b/src/burn/drv/konami/d_tutankhm.cpp
+--- a/src/burn/drv/konami/d_tutankhm.cpp
++++ b/src/burn/drv/konami/d_tutankhm.cpp
+@@ -586,6 +586,10 @@
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the watchdog must not count them twice
++		SCAN_VAR(watchdog);
++	}
+ 
+ 	if (pnMin) {
+ 		*pnMin = 0x029521;
+diff -ruN a/src/burn/drv/pre90s/d_aztarac.cpp b/src/burn/drv/pre90s/d_aztarac.cpp
+--- a/src/burn/drv/pre90s/d_aztarac.cpp
++++ b/src/burn/drv/pre90s/d_aztarac.cpp
+@@ -558,6 +558,10 @@
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the watchdog must not count them twice
++		SCAN_VAR(watchdog);
++	}
+ 	
+ 	if (pnMin != NULL) {
+ 		*pnMin = 0x029698;
+diff -ruN a/src/burn/drv/pre90s/d_blktiger.cpp b/src/burn/drv/pre90s/d_blktiger.cpp
+--- a/src/burn/drv/pre90s/d_blktiger.cpp
++++ b/src/burn/drv/pre90s/d_blktiger.cpp
+@@ -784,6 +784,10 @@
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the watchdog must not count them twice
++		SCAN_VAR(watchdog);
++	}
+ 	
+ 	if (pnMin != NULL) {
+ 		*pnMin = 0x029698;
+diff -ruN a/src/burn/drv/pre90s/d_canyon.cpp b/src/burn/drv/pre90s/d_canyon.cpp
+--- a/src/burn/drv/pre90s/d_canyon.cpp
++++ b/src/burn/drv/pre90s/d_canyon.cpp
+@@ -399,6 +399,10 @@
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the watchdog must not count them twice
++		SCAN_VAR(watchdog);
++	}
+ 
+ 	if (pnMin) {
+ 		*pnMin = 0x029702;
+diff -ruN a/src/burn/drv/pre90s/d_ccastles.cpp b/src/burn/drv/pre90s/d_ccastles.cpp
+--- a/src/burn/drv/pre90s/d_ccastles.cpp
++++ b/src/burn/drv/pre90s/d_ccastles.cpp
+@@ -721,6 +721,10 @@
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the watchdog must not count them twice
++		BurnWatchdogScan(nAction);
++	}
+ 
+ 	if (pnMin) {
+ 		*pnMin = 0x029702;
+diff -ruN a/src/burn/drv/pre90s/d_cloud9.cpp b/src/burn/drv/pre90s/d_cloud9.cpp
+--- a/src/burn/drv/pre90s/d_cloud9.cpp
++++ b/src/burn/drv/pre90s/d_cloud9.cpp
+@@ -621,6 +621,10 @@
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the watchdog must not count them twice
++		BurnWatchdogScan(nAction);
++	}
+ 
+ 	if (pnMin) {
+ 		*pnMin = 0x029702;
+diff -ruN a/src/burn/drv/pre90s/d_mcr.cpp b/src/burn/drv/pre90s/d_mcr.cpp
+--- a/src/burn/drv/pre90s/d_mcr.cpp
++++ b/src/burn/drv/pre90s/d_mcr.cpp
+@@ -1583,6 +1583,10 @@
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the watchdog must not count them twice
++		BurnWatchdogScan(nAction);
++	}
+ 
+ 	if (pnMin) {
+ 		*pnMin = 0x029702;
+diff -ruN a/src/burn/drv/pre90s/d_pitnrun.cpp b/src/burn/drv/pre90s/d_pitnrun.cpp
+--- a/src/burn/drv/pre90s/d_pitnrun.cpp
++++ b/src/burn/drv/pre90s/d_pitnrun.cpp
+@@ -747,6 +747,10 @@
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the watchdog must not count them twice
++		SCAN_VAR(watchdog);
++	}
+ 
+ 	if (pnMin) {
+ 		*pnMin = 0x029702;
+diff -ruN a/src/burn/drv/pre90s/d_skykid.cpp b/src/burn/drv/pre90s/d_skykid.cpp
+--- a/src/burn/drv/pre90s/d_skykid.cpp
++++ b/src/burn/drv/pre90s/d_skykid.cpp
+@@ -871,6 +871,10 @@
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the watchdog must not count them twice
++		SCAN_VAR(watchdog);
++	}
+ 
+ 	if (pnMin) {
+ 		*pnMin = 0x029707;
+diff -ruN a/src/burn/drv/pre90s/d_suna8.cpp b/src/burn/drv/pre90s/d_suna8.cpp
+--- a/src/burn/drv/pre90s/d_suna8.cpp
++++ b/src/burn/drv/pre90s/d_suna8.cpp
+@@ -3127,6 +3127,10 @@
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the watchdog must not count them twice
++		SCAN_VAR(watchdog);
++	}
+ 	
+ 	if (pnMin != NULL) {			// Return minimum compatible version
+ 		*pnMin = 0x029672;
+diff -ruN a/src/burn/drv/pre90s/d_thief.cpp b/src/burn/drv/pre90s/d_thief.cpp
+--- a/src/burn/drv/pre90s/d_thief.cpp
++++ b/src/burn/drv/pre90s/d_thief.cpp
+@@ -905,6 +905,10 @@
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the watchdog must not count them twice
++		BurnWatchdogScan(nAction);
++	}
+ 
+ 	if (pnMin) {
+ 		*pnMin = 0x029702;
+diff -ruN a/src/burn/drv/pre90s/d_vastar.cpp b/src/burn/drv/pre90s/d_vastar.cpp
+--- a/src/burn/drv/pre90s/d_vastar.cpp
++++ b/src/burn/drv/pre90s/d_vastar.cpp
+@@ -824,6 +824,10 @@
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the watchdog must not count them twice
++		SCAN_VAR(watchdog);
++	}
+ 
+ 	if (pnMin) {
+ 		*pnMin = 0x029702;
+diff -ruN a/src/burn/drv/pre90s/d_williams.cpp b/src/burn/drv/pre90s/d_williams.cpp
+--- a/src/burn/drv/pre90s/d_williams.cpp
++++ b/src/burn/drv/pre90s/d_williams.cpp
+@@ -2736,6 +2736,10 @@
+ 
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the watchdog must not count them twice
++		BurnWatchdogScan(nAction);
++	}
+ 	if (pnMin) {
+ 		*pnMin = 0x029702;
+ 	}
+diff -ruN a/src/burn/drv/pst90s/d_galpani3.cpp b/src/burn/drv/pst90s/d_galpani3.cpp
+--- a/src/burn/drv/pst90s/d_galpani3.cpp
++++ b/src/burn/drv/pst90s/d_galpani3.cpp
+@@ -774,6 +774,10 @@
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the watchdog must not count them twice
++		BurnWatchdogScan(nAction);
++	}
+ 
+ 	if (pnMin) {
+ 		*pnMin = 0x029698;
+diff -ruN a/src/burn/drv/pst90s/d_kaneko16.cpp b/src/burn/drv/pst90s/d_kaneko16.cpp
+--- a/src/burn/drv/pst90s/d_kaneko16.cpp
++++ b/src/burn/drv/pst90s/d_kaneko16.cpp
+@@ -7546,6 +7546,10 @@
+ static INT32 Kaneko16Scan(INT32 nAction, INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the watchdog must not count them twice
++		SCAN_VAR(Kaneko16Watchdog);
++	}
+ 
+ 	if (pnMin != NULL) {
+ 		*pnMin = 0x029672;
+diff -ruN a/src/burn/drv/pst90s/d_onetwo.cpp b/src/burn/drv/pst90s/d_onetwo.cpp
+--- a/src/burn/drv/pst90s/d_onetwo.cpp
++++ b/src/burn/drv/pst90s/d_onetwo.cpp
+@@ -482,6 +482,10 @@
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the watchdog must not count them twice
++		SCAN_VAR(watchdog);
++	}
+ 	
+ 	if (pnMin != NULL) {
+ 		*pnMin = 0x029698;
+diff -ruN a/src/burn/drv/pst90s/d_sandscrp.cpp b/src/burn/drv/pst90s/d_sandscrp.cpp
+--- a/src/burn/drv/pst90s/d_sandscrp.cpp
++++ b/src/burn/drv/pst90s/d_sandscrp.cpp
+@@ -643,6 +643,10 @@
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the watchdog must not count them twice
++		BurnWatchdogScan(nAction);
++	}
+ 
+ 	if (pnMin) {
+ 		*pnMin = 0x029707;
+diff -ruN a/src/burn/drv/pst90s/d_ssv.cpp b/src/burn/drv/pst90s/d_ssv.cpp
+--- a/src/burn/drv/pst90s/d_ssv.cpp
++++ b/src/burn/drv/pst90s/d_ssv.cpp
+@@ -3981,6 +3981,10 @@
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the watchdog must not count them twice
++		SCAN_VAR(watchdog);
++	}
+ 
+ 	if (pnMin) {
+ 		*pnMin = 0x029702;
+diff -ruN a/src/burn/drv/pst90s/d_tetrisp2.cpp b/src/burn/drv/pst90s/d_tetrisp2.cpp
+--- a/src/burn/drv/pst90s/d_tetrisp2.cpp
++++ b/src/burn/drv/pst90s/d_tetrisp2.cpp
+@@ -1302,6 +1302,10 @@
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the watchdog must not count them twice
++		SCAN_VAR(watchdog);
++	}
+ 	
+ 	if (pnMin != NULL) {			// Return minimum compatible version
+ 		*pnMin = 0x029732;
+diff -ruN a/src/burn/drv/taito/d_gunbuster.cpp b/src/burn/drv/taito/d_gunbuster.cpp
+--- a/src/burn/drv/taito/d_gunbuster.cpp
++++ b/src/burn/drv/taito/d_gunbuster.cpp
+@@ -598,6 +598,10 @@
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the watchdog must not count them twice
++		BurnWatchdogScan(nAction);
++	}
+ 
+ 	if (pnMin != NULL) {
+ 		*pnMin = 0x029740;
+diff -ruN a/src/burn/drv/taito/d_retofinv.cpp b/src/burn/drv/taito/d_retofinv.cpp
+--- a/src/burn/drv/taito/d_retofinv.cpp
++++ b/src/burn/drv/taito/d_retofinv.cpp
+@@ -852,6 +852,10 @@
+ static INT32 DrvScan(INT32 nAction,INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the watchdog must not count them twice
++		SCAN_VAR(watchdog);
++	}
+ 
+ 	if (pnMin) {
+ 		*pnMin = 0x029707;
+diff -ruN a/src/burn/drv/taito/d_taitof3.cpp b/src/burn/drv/taito/d_taitof3.cpp
+--- a/src/burn/drv/taito/d_taitof3.cpp
++++ b/src/burn/drv/taito/d_taitof3.cpp
+@@ -1485,6 +1485,10 @@
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the watchdog must not count them twice
++		SCAN_VAR(watchdog);
++	}
+ 
+ 	if (pnMin) {
+ 		*pnMin =  0x029702;
+diff -ruN a/src/burn/drv/taito/d_taitoh.cpp b/src/burn/drv/taito/d_taitoh.cpp
+--- a/src/burn/drv/taito/d_taitoh.cpp
++++ b/src/burn/drv/taito/d_taitoh.cpp
+@@ -1811,6 +1811,10 @@
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the watchdog must not count them twice
++		SCAN_VAR(TaitoWatchdog);
++	}
+ 
+ 	if (pnMin) {
+ 		*pnMin =  0x029702;
+diff -ruN a/src/burn/drv/irem/d_m92.cpp b/src/burn/drv/irem/d_m92.cpp
+--- a/src/burn/drv/irem/d_m92.cpp
++++ b/src/burn/drv/irem/d_m92.cpp
+@@ -2296,11 +2296,8 @@
+ 			for (INT32 i = 0; i < 3; i++) {
+ 				ptr = m92_layers[i];
+ 				ptr->scroll = (UINT16*)(DrvVidRAM + (0xf400 + 0x400 * i));
++				ptr->vram = (UINT16*)(DrvVidRAM + ((pf_control[3][i * 2] & 0x03) * 0x4000)); // enable and wide are in the state: before the game sets them they are not what the registers say
+ 			}
+-
+-			set_pf_info(0, pf_control[3][0]);
+-			set_pf_info(1, pf_control[3][2]);
+-			set_pf_info(2, pf_control[3][4]);
+ 		}
+ 	}
+ 

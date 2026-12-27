@@ -1,0 +1,635 @@
+diff -ruN a/src/burn/drv/taito/tc0100scn.cpp b/src/burn/drv/taito/tc0100scn.cpp
+--- a/src/burn/drv/taito/tc0100scn.cpp
++++ b/src/burn/drv/taito/tc0100scn.cpp
+@@ -37,6 +37,12 @@
+ static UINT16 *pTC0100SCNFgTempDraw[TC0100SCN_MAX_CHIPS] = { NULL, };
+ static INT32 TC0100SCNNum = 0;
+ 
++// drawing helpers: rows of the pre-rendered layers and characters that have nothing to draw
++static UINT8 TC0100SCNBgRowUsed[TC0100SCN_MAX_CHIPS][512];
++static UINT8 TC0100SCNFgRowUsed[TC0100SCN_MAX_CHIPS][512];
++static UINT8 TC0100SCNCharUsed[TC0100SCN_MAX_CHIPS][256];
++static UINT8 TC0100SCNCharUsedDirty[TC0100SCN_MAX_CHIPS];
++
+ // TOFIX/NOTE: this is temporary, find real source of problem someday -dink july 2021
+ static INT32 liquid_kludge = 0;
+ 
+@@ -195,9 +201,32 @@
+ 	return (TC0100SCNCtrl[Chip][6] & 0x08) >> 3;
+ }
+ 
++static void FindUsedRows(UINT8 *used, const UINT16 *src, INT32 width)
++{
++	for (INT32 y = 0; y < 512; y++, src += width) {
++		UINT32 any = 0;
++		for (INT32 x = 0; x < width; x++) any |= src[x];
++		used[y] = (any != 0) ? 1 : 0;
++	}
++}
++
++// copy a run of pixels: 'mask' picks the bits that have to be set for a pixel to be drawn
++static inline void DrawRun(UINT16 *dst, UINT8 *pri, const UINT16 *src, INT32 len, INT32 Opaque, UINT16 mask, UINT8 Priority)
++{
++	if (Opaque) {
++		memcpy(dst, src, len * sizeof(UINT16));
++		if (pri) memset(pri, Priority, len);
++	} else {
++		for (INT32 i = 0; i < len; i++) dst[i] = (src[i] & mask) ? src[i] : dst[i];
++		if (pri) {
++			for (INT32 i = 0; i < len; i++) pri[i] = (src[i] & mask) ? Priority : pri[i];
++		}
++	}
++}
++
+ void TC0100SCNRenderBgLayer(INT32 Chip, INT32 Opaque, UINT8 *pSrc, INT32 Priority)
+ {
+-	INT32 mx, my, Attr, Code, Colour, x, y, xSrc = 0, ySrc = 0, TileIndex = 0, Offset, Flip, xFlip, yFlip, p, dxScroll, dyScroll;
++	INT32 mx, my, Attr, Code, Colour, x, y, xSrc = 0, ySrc = 0, TileIndex = 0, Offset, Flip, xFlip, yFlip, dxScroll, dyScroll;
+ 
+ 	UINT16 *VideoRam = (UINT16*)TC0100SCNRam[Chip];
+ 	UINT16 *ScrollRam = (UINT16*)TC0100SCNRam[Chip] + (0xc000 / 2);
+@@ -263,6 +292,8 @@
+ 			}
+ 		}
+ 
++		FindUsedRows(TC0100SCNBgRowUsed[Chip], pTC0100SCNBgTempDraw[Chip], Columns * 8);
++
+ 		TC0100SCNBgLayerUpdate[Chip] = 0;
+ 	}
+ 
+@@ -277,18 +308,20 @@
+ 		if(TC0100SCNFlip[Chip]) xSrc = (256 - 58 - xSrc) & WidthMask;
+ 		if (TC0100SCNFlipScreenX[Chip]) xSrc = (256 - 64 - xSrc) & WidthMask;
+ 
+-		for (x = TC0100SCNClipStartX[Chip]; x < TC0100SCNClipStartX[Chip] + TC0100SCNClipWidth[Chip]; x++) {
+-			p = pTC0100SCNBgTempDraw[Chip][((ySrc & HeightMask) * Columns * 8) + xSrc];
+-
+-			if (p != 0 || Opaque) {
+-				pTransDraw[(y * nScreenWidth) + x] = p;
++		if (Opaque || TC0100SCNBgRowUsed[Chip][ySrc]) {
++			const UINT16 *src = pTC0100SCNBgTempDraw[Chip] + (ySrc * Columns * 8);
++			UINT16 *dst = pTransDraw + (y * nScreenWidth) + TC0100SCNClipStartX[Chip];
++			UINT8 *pri = TC0100SCNPriorityMap[Chip] ? TC0100SCNPriorityMap[Chip] + (y * nScreenWidth) + TC0100SCNClipStartX[Chip] : NULL;
+ 
+-				if (TC0100SCNPriorityMap[Chip]) {
+-					TC0100SCNPriorityMap[Chip][(y * nScreenWidth) + x] = Priority;
+-				}
++			for (x = 0; x < TC0100SCNClipWidth[Chip]; ) {
++				INT32 len = WidthMask + 1 - xSrc; // up to where the layer wraps around
++				if (len > TC0100SCNClipWidth[Chip] - x) len = TC0100SCNClipWidth[Chip] - x;
++
++				DrawRun(dst + x, pri ? pri + x : NULL, src + xSrc, len, Opaque, 0xffff, Priority);
++
++				x += len;
++				xSrc = (xSrc + len) & WidthMask;
+ 			}
+-			xSrc = (xSrc + 1);
+-			xSrc &= WidthMask;
+ 		}
+ 		ySrc = (ySrc + 1);
+ 		ySrc &= HeightMask;
+@@ -297,7 +330,7 @@
+ 
+ void TC0100SCNRenderFgLayer(INT32 Chip, INT32 Opaque, UINT8 *pSrc, INT32 Priority)
+ {
+-	INT32 mx, my, Attr, Code, Colour, x, y, xSrc = 0, ySrc = 0, TileIndex = 0, Offset, Flip, xFlip, yFlip, p, ColumnOffset, dxScroll, dyScroll;
++	INT32 mx, my, Attr, Code, Colour, x, y, xSrc = 0, ySrc = 0, TileIndex = 0, Offset, Flip, xFlip, yFlip, ColumnOffset, dxScroll, dyScroll;
+ 
+ 	UINT16 *VideoRam = (UINT16*)TC0100SCNRam[Chip] + (0x8000 / 2);
+ 	UINT16 *ScrollRam = (UINT16*)TC0100SCNRam[Chip] + (0xc400 / 2);
+@@ -365,6 +398,8 @@
+ 			}
+ 		}
+ 
++		FindUsedRows(TC0100SCNFgRowUsed[Chip], pTC0100SCNFgTempDraw[Chip], Columns * 8);
++
+ 		TC0100SCNFgLayerUpdate[Chip] = 0;
+ 	}
+ 
+@@ -379,19 +414,27 @@
+ 		if (TC0100SCNFlip[Chip]) xSrc = (256 - 58 - xSrc) & WidthMask;
+ 		if (TC0100SCNFlipScreenX[Chip]) xSrc = (256 - 64 - xSrc) & WidthMask;
+ 
+-		for (x = TC0100SCNClipStartX[Chip]; x < TC0100SCNClipStartX[Chip] + TC0100SCNClipWidth[Chip]; x++) {
+-			ColumnOffset = BURN_ENDIAN_SWAP_INT16(ColumnRam[(xSrc & 0x3ff) / 8]);
+-			p = pTC0100SCNFgTempDraw[Chip][(((ySrc - ColumnOffset) & HeightMask) * Columns * 8) + xSrc];
++		UINT16 *dst = pTransDraw + (y * nScreenWidth) + TC0100SCNClipStartX[Chip];
++		UINT8 *pri = TC0100SCNPriorityMap[Chip] ? TC0100SCNPriorityMap[Chip] + (y * nScreenWidth) + TC0100SCNClipStartX[Chip] : NULL;
+ 
+-			if ((p & 0x0f) != 0 || Opaque) {
+-				pTransDraw[(y * nScreenWidth) + x] = p;
++		for (x = 0; x < TC0100SCNClipWidth[Chip]; ) {
++			// every 8 pixels can have an offset of their own: go on as long as it stays the same
++			const UINT16 ColumnRaw = ColumnRam[xSrc / 8];
++			INT32 end = (xSrc | 7) + 1;
++			while (end <= WidthMask && end - xSrc < TC0100SCNClipWidth[Chip] - x && ColumnRam[end / 8] == ColumnRaw) end += 8;
+ 
+-				if (TC0100SCNPriorityMap[Chip]) {
+-					TC0100SCNPriorityMap[Chip][(y * nScreenWidth) + x] = Priority;
+-				}
++			INT32 len = end - xSrc;
++			if (len > TC0100SCNClipWidth[Chip] - x) len = TC0100SCNClipWidth[Chip] - x;
++
++			ColumnOffset = BURN_ENDIAN_SWAP_INT16(ColumnRaw);
++			INT32 row = (ySrc - ColumnOffset) & HeightMask;
++
++			if (Opaque || TC0100SCNFgRowUsed[Chip][row]) {
++				DrawRun(dst + x, pri ? pri + x : NULL, pTC0100SCNFgTempDraw[Chip] + (row * Columns * 8) + xSrc, len, Opaque, 0x000f, Priority);
+ 			}
+-			xSrc = (xSrc + 1);
+-			xSrc &= WidthMask;
++
++			x += len;
++			xSrc = (xSrc + len) & WidthMask;
+ 		}
+ 		ySrc = (ySrc + 1);
+ 		ySrc &= HeightMask;
+@@ -421,12 +464,24 @@
+ 	if (TC0100SCNCharRamUpdate[Chip]) {
+ 		GfxDecode(256, 2, 8, 8, TC0100SCNPlaneOffsets, TC0100SCNXOffsets, TC0100SCNYOffsets, 0x80, (UINT8*)CharRam, TC0100SCNChars[Chip]);
+ 		TC0100SCNCharRamUpdate[Chip] = 0;
++		TC0100SCNCharUsedDirty[Chip] = 1;
+ 	}
+ 
++	if (TC0100SCNCharUsedDirty[Chip]) {
++		for (INT32 i = 0; i < 256; i++) {
++			UINT32 any = 0;
++			for (INT32 j = 0; j < 64; j++) any |= TC0100SCNChars[Chip][(i * 64) + j];
++			TC0100SCNCharUsed[Chip][i] = (any != 0) ? 1 : 0;
++		}
++		TC0100SCNCharUsedDirty[Chip] = 0;
++	}
++
+ 	for (my = 0; my < Rows; my++) {
+ 		for (mx = 0; mx < Columns; mx++) {
+ 			Attr = BURN_ENDIAN_SWAP_INT16(VideoRam[TileIndex]);
+ 			Code = Attr & 0xff;
++			TileIndex++;
++			if (!TC0100SCNCharUsed[Chip][Code]) continue;
+ 			Colour = (Attr >> 6) & 0xfc;
+ 			Flip = (Attr & 0xc000) >> 14;
+ 			xFlip = (Flip >> 0) & 0x01;
+@@ -481,31 +536,31 @@
+ 				if (y >= 256) y -= 256;
+ 			}
+ 
+-			UINT32 nPalette = Colour << TC0100SCNCharLayerGranularity;
++			// x and y are relative to the clip area
++			INT32 px0 = (x < 0) ? -x : 0, px1 = TC0100SCNClipWidth[Chip] - x;
++			INT32 py0 = (y < 0) ? -y : 0, py1 = TC0100SCNClipHeight[Chip] - y;
++			if (px1 > 8) px1 = 8;
++			if (py1 > 8) py1 = 8;
++			if (px0 >= px1) continue;
+ 
+-			INT32 flip = ((yFlip) ? 0x38 : 0) + ((xFlip) ? 0x07 : 0);
++			const UINT16 nPalette = (Colour << TC0100SCNCharLayerGranularity) | TC0100SCNPaletteOffset[Chip];
++			const INT32 flip = ((yFlip) ? 0x38 : 0) + ((xFlip) ? 0x07 : 0);
++			const UINT8 *pChar = TC0100SCNChars[Chip] + (Code * 64);
+ 
+-			for (INT32 py = 0; py < 8; py++) {
+-				for (INT32 px = 0; px < 8; px++) {
+-					UINT8 c = TC0100SCNChars[Chip][(Code * 64) + (((py * 8) + px) ^ flip)];
++			for (INT32 py = py0; py < py1; py++) {
++				const INT32 nPos = ((y + py) * nScreenWidth) + x + TC0100SCNClipStartX[Chip];
++				UINT16 *pPixel = pTransDraw + nPos;
++				UINT8 *pPri = TC0100SCNPriorityMap[Chip] ? TC0100SCNPriorityMap[Chip] + nPos : NULL;
+ 
+-					if (c) {
+-						INT32 xPos = x + px + TC0100SCNClipStartX[Chip];
+-						INT32 yPos = y + py;
++				for (INT32 px = px0; px < px1; px++) {
++					const UINT8 c = pChar[((py * 8) + px) ^ flip];
+ 
+-						if (yPos >= 0 && yPos < TC0100SCNClipHeight[Chip]) {
+-							UINT16* pPixel = pTransDraw + (yPos * nScreenWidth);
+-
+-							if (xPos >= TC0100SCNClipStartX[Chip] && xPos < TC0100SCNClipStartX[Chip] + TC0100SCNClipWidth[Chip]) {
+-								pPixel[xPos] = c | nPalette | TC0100SCNPaletteOffset[Chip];
+-								if (TC0100SCNPriorityMap[Chip]) TC0100SCNPriorityMap[Chip][(yPos * nScreenWidth) + xPos] = Priority;
+-							}
+-						}
++					if (c) {
++						pPixel[px] = c | nPalette;
++						if (pPri) pPri[px] = Priority;
+ 					}
+ 				}
+ 			}
+-
+-			TileIndex++;
+ 		}
+ 	}
+ 
+@@ -517,6 +572,7 @@
+ 	for (INT32 i = 0;i < TC0100SCNNum; i++) {
+ 		memset(TC0100SCNCtrl[i], 0, sizeof(TC0100SCNCtrl[i]));
+ 		memset(TC0100SCNChars[i], 0, 256 * 8 * 8);
++		TC0100SCNCharUsedDirty[i] = 1;
+ 		memset(TC0100SCNRam[i], 0, 0x14000);
+ 
+ 		BgScrollX[i] = 0;
+@@ -564,6 +620,7 @@
+ 	TC0100SCNBgLayerUpdate[Chip] = 1;
+ 	TC0100SCNCharLayerUpdate[Chip] = 1;
+ 	TC0100SCNCharRamUpdate[Chip] = 1;
++	TC0100SCNCharUsedDirty[Chip] = 1;
+ 
+ 	TC0100SCNFlipXOffset = 0;
+ 	TC0100SCNFlipYOffset = 0;
+@@ -688,6 +745,10 @@
+ 			SCAN_VAR(TC0100SCNCharRamUpdate);
+ 		}
+ 
++		if (nAction & ACB_WRITE) {
++			memset(TC0100SCNCharUsedDirty, 1, sizeof(TC0100SCNCharUsedDirty));
++		}
++
+ 		if (nAction & ACB_WRITE && ~nAction & ACB_RUNAHEAD) {
+ 			for (INT32 i = 0;i < TC0100SCNNum; i++) {
+ 				// re-draw the the screen after loading the savestate
+diff -ruN a/src/burn/drv/taito/tc0480scp.cpp b/src/burn/drv/taito/tc0480scp.cpp
+--- a/src/burn/drv/taito/tc0480scp.cpp
++++ b/src/burn/drv/taito/tc0480scp.cpp
+@@ -251,49 +251,56 @@
+ 	}
+ }
+ 
+-static inline void DrawScanLine(INT32 y, const UINT16 *src, INT32 Transparent, INT32 Prio)
++// draw one line of a layer: xIndex and xStep are 16.16 positions in the source row
++static void DrawZoomedLine(INT32 y, const UINT16 *src, INT32 WidthMask, UINT32 xIndex, INT32 xStep, INT32 Opaque, INT32 Prio)
+ {
+-	INT32 minx = 0, maxx = nScreenWidth, miny = 0, maxy = nScreenHeight; 
++	INT32 minx = 0, maxx = nScreenWidth, miny = 0, maxy = nScreenHeight;
+ 	GenericTilesGetClip(&minx, &maxx, &miny, &maxy);
+ 
+ 	if (y < miny || y >= maxy) return;
+ 
+-	UINT16 *pPixel = pTransDraw + (y * nScreenWidth) + minx;
+-	INT32 Length = maxx - minx;
++	UINT16 *dst = pTransDraw + (y * nScreenWidth);
++	UINT8 *pri = TC0480SCPPriMap ? TC0480SCPPriMap + (y * nScreenWidth) : NULL;
+ 
+-	src += minx;
++	xIndex += (UINT32)minx * (UINT32)xStep;
+ 
+-	if (TC0480SCPPriMap) {
+-		UINT8 *pPrio = TC0480SCPPriMap + (y * nScreenWidth) + minx;
+-		if (Transparent) {
+-			while (Length--) {
+-				UINT16 sPixel = *src++;
+-				if (sPixel < 0x7fff) {
+-					*pPixel = sPixel;
+-					*pPrio = Prio;
++	if (xStep == 0x10000) { // not zoomed: runs up to where the row wraps around
++		for (INT32 x = minx; x < maxx; ) {
++			INT32 sx = (xIndex >> 16) & WidthMask;
++			INT32 len = WidthMask + 1 - sx;
++			if (len > maxx - x) len = maxx - x;
++
++			const UINT16 *s = src + sx;
++			UINT16 *d = dst + x;
++
++			if (Opaque) {
++				memcpy(d, s, len * sizeof(UINT16));
++				if (pri) memset(pri + x, Prio, len);
++			} else {
++				for (INT32 i = 0; i < len; i++) d[i] = ((s[i] & 0x0f) && s[i] < 0x7fff) ? s[i] : d[i];
++				if (pri) {
++					UINT8 *p = pri + x;
++					for (INT32 i = 0; i < len; i++) p[i] = ((s[i] & 0x0f) && s[i] < 0x7fff) ? (UINT8)Prio : p[i];
+ 				}
+-				pPixel++;
+-				pPrio++;
+-			}
+-		} else {
+-			while (Length--) {
+-				*pPixel++ = *src++;
+-				*pPrio++ = Prio;
+ 			}
++
++			x += len;
++			xIndex += (UINT32)len << 16;
+ 		}
+-	} else { // no-priority buffer version
+-		if (Transparent) {
+-			while (Length--) {
+-				UINT16 sPixel = *src++;
+-				if (sPixel < 0x7fff) {
+-					*pPixel = sPixel;
+-				}
+-				pPixel++;
++		return;
++	}
++
++	if (Opaque) {
++		for (INT32 x = minx; x < maxx; x++, xIndex += xStep) dst[x] = src[(xIndex >> 16) & WidthMask];
++		if (pri) memset(pri + minx, Prio, maxx - minx);
++	} else {
++		for (INT32 x = minx; x < maxx; x++, xIndex += xStep) {
++			const UINT16 Pix = src[(xIndex >> 16) & WidthMask];
++
++			if ((Pix & 0x0f) && Pix < 0x7fff) {
++				dst[x] = Pix;
++				if (pri) pri[x] = Prio;
+ 			}
+-		} else {
+-			while (Length--) {
+-				*pPixel++ = *src++;
+-			}
+ 		}
+ 	}
+ }
+@@ -305,6 +312,7 @@
+ 
+ static UINT32 TC0480SCPTileCache[4][64 * 32];
+ static UINT8 *TC0480SCPCacheSrc[4] = { NULL, NULL, NULL, NULL };
++static UINT8 TC0480SCPRowUsed[4][512]; // rows with something to draw
+ static INT32 TC0480SCPCacheColumns[4];
+ static INT32 TC0480SCPCacheColBase[4];
+ 
+@@ -319,6 +327,8 @@
+ 	TC0480SCPCacheColumns[Layer] = Columns;
+ 	TC0480SCPCacheColBase[Layer] = TC0480SCPColBase;
+ 
++	UINT32 nRowsChanged = 0;
++
+ 	for (INT32 TileIndex = 0; TileIndex < 32 * Columns; TileIndex++) {
+ 		INT32 Attr = BURN_ENDIAN_SWAP_INT16(VideoRam[TileIndex * 2]);
+ 		INT32 Code = BURN_ENDIAN_SWAP_INT16(VideoRam[TileIndex * 2 + 1]);
+@@ -326,6 +336,7 @@
+ 
+ 		if (!bAll && pCache[TileIndex] == Raw) continue;
+ 		pCache[TileIndex] = Raw;
++		nRowsChanged |= 1U << (TileIndex / Columns);
+ 
+ 		Code &= TC0480SCPTilesNum - 1;
+ 
+@@ -341,15 +352,23 @@
+ 		}
+ 	}
+ 
++	for (INT32 y = 0; y < 512; y++) {
++		if (~nRowsChanged & (1U << (y / 16))) continue;
++
++		const UINT16 *pRow = pBuffer + (y * Columns * 16);
++		UINT32 any = 0;
++		for (INT32 x = 0; x < Columns * 16; x++) any |= pRow[x];
++		TC0480SCPRowUsed[Layer][y] = (any & 0x0f) ? 1 : 0;
++	}
++
+ 	return pBuffer;
+ }
+ 
+ static void TC0480SCPRenderLayer01(INT32 Layer, INT32 Opaque, UINT8 *pSrc, UINT32 Prio)
+ {
+-	INT32 y, sx, xZoom, yZoom, i, yIndex, ySrcIndex, RowIndex, xIndex, xStep, Columns, WidthMask;
++	INT32 y, sx, xZoom, yZoom, yIndex, ySrcIndex, RowIndex, xIndex, xStep, Columns, WidthMask;
+ 	
+-	UINT16 *Dst16, *Src16;
+-	UINT16 ScanLine[512];
++	UINT16 *Src16;
+ 	
+ 	UINT16 *VideoRam = (UINT16*)TC0480SCPRam + 0x0000;
+ 	UINT16 *ScrollRam = (UINT16*)TC0480SCPRam + 0x2000;
+@@ -397,34 +416,13 @@
+ 		xIndex = sx - ((BURN_ENDIAN_SWAP_INT16(ScrollRam[RowIndex]) << 16)) - ((BURN_ENDIAN_SWAP_INT16(ScrollRam[RowIndex + 0x800]) << 8) & 0xffff);
+ 
+ 		Src16 = pSrcTileMap + (ySrcIndex * Columns * 16);
+-		Dst16 = ScanLine;
+ 
+ 		xStep = xZoom;
+ 
+-		if (Opaque) {
+-			for (i = 0; i < nScreenWidth; i++) {
+-				*Dst16++ = Src16[(xIndex >> 16) & WidthMask];
+-				xIndex += xStep;
+-			}
+-		} else {
+-			for (i = 0; i < nScreenWidth; i++) {
+-				INT32 Pix = Src16[(xIndex >> 16) & WidthMask];
+-				
+-				if ((Pix & 0x0f) != 0) {
+-					*Dst16++ = Pix;
+-				} else {
+-					*Dst16++ = 0x8000;
+-				}
+-				xIndex += xStep;
+-			}
++		if (Opaque || TC0480SCPRowUsed[Layer][ySrcIndex]) {
++			DrawZoomedLine(y, Src16, WidthMask, xIndex, xStep, Opaque, Prio);
+ 		}
+ 
+-		if (Opaque) {
+-			DrawScanLine(y, ScanLine, 0, Prio);
+-		} else {
+-			DrawScanLine(y, ScanLine, 1, Prio);
+-		}
+-		
+ 		yIndex += yZoom;
+ 		y++;
+ 	} while (y < nScreenHeight);
+@@ -432,10 +430,9 @@
+ 
+ static void TC0480SCPRenderLayer23(INT32 Layer, INT32 Opaque, UINT8 *pSrc, INT32 Prio)
+ {
+-	INT32 y, sx, xZoom, yZoom, i, yIndex, ySrcIndex, RowIndex, RowZoom, xIndex, xStep, Columns, WidthMask;
++	INT32 y, sx, xZoom, yZoom, yIndex, ySrcIndex, RowIndex, RowZoom, xIndex, xStep, Columns, WidthMask;
+ 	
+-	UINT16 *Dst16, *Src16;
+-	UINT16 ScanLine[512];
++	UINT16 *Src16;
+ 	
+ 	xZoom = 0x10000 - (TC0480SCPCtrl[0x08 + Layer] & 0xff00);
+ 	yZoom = 0x10000 - (((TC0480SCPCtrl[0x08 + Layer] & 0xff) - 0x7f) * 512);
+@@ -507,32 +504,11 @@
+ 		}
+ 		
+ 		Src16 = pSrcTileMap + (ySrcIndex * Columns * 16);
+-		Dst16 = ScanLine;
+ 
+-		if (Opaque) {
+-			for (i = 0; i < nScreenWidth; i++) {
+-				*Dst16++ = Src16[(xIndex >> 16) & WidthMask];
+-				xIndex += xStep;
+-			}
+-		} else	{
+-			for (i = 0; i < nScreenWidth; i++) {
+-				INT32 Pix = Src16[(xIndex >> 16) & WidthMask];
+-					
+-				if ((Pix & 0x0f) != 0) {
+-					*Dst16++ = Pix;
+-				} else {
+-					*Dst16++ = 0x8000;
+-				}
+-				xIndex += xStep;
+-			}
++		if (Opaque || TC0480SCPRowUsed[Layer][ySrcIndex]) {
++			DrawZoomedLine(y, Src16, WidthMask, xIndex, xStep, Opaque, Prio);
+ 		}
+ 
+-		if (Opaque) {
+-			DrawScanLine(y, ScanLine, 0, Prio);
+-		} else {
+-			DrawScanLine(y, ScanLine, 1, Prio);
+-		}
+-
+ 		yIndex += yZoom;
+ 		y++;
+ 	} while (y < nScreenHeight);
+@@ -592,6 +568,10 @@
+ static INT32 TC0480SCPXOffsets[8]     = { 4, 0, 12, 8, 20, 16, 28, 24 };
+ static INT32 TC0480SCPYOffsets[8]     = { 0, 32, 64, 96, 128, 160, 192, 224 };
+ 
++static UINT8 TC0480SCPCharCopy[0x2000]; // character RAM as it was when it was decoded
++static UINT8 TC0480SCPCharUsed[256];
++static INT32 TC0480SCPCharValid = 0;
++
+ void TC0480SCPRenderCharLayer(INT32 Prio)
+ {
+ 	INT32 mx, my, Attr, Code, Colour, x, y, TileIndex = 0, Flip, xFlip, yFlip;
+@@ -599,12 +579,25 @@
+ 	UINT16 *VideoRam = (UINT16*)TC0480SCPRam + 0x6000;
+ 	UINT16 *CharRam = (UINT16*)TC0480SCPRam + 0x7000;
+ 	
+-	GfxDecode(256, 4, 8, 8, TC0480SCPPlaneOffsets, TC0480SCPXOffsets, TC0480SCPYOffsets, 0x100, (UINT8*)CharRam, TC0480SCPChars);
++	if (!TC0480SCPCharValid || memcmp(TC0480SCPCharCopy, CharRam, sizeof(TC0480SCPCharCopy))) {
++		memcpy(TC0480SCPCharCopy, CharRam, sizeof(TC0480SCPCharCopy));
++		TC0480SCPCharValid = 1;
++
++		GfxDecode(256, 4, 8, 8, TC0480SCPPlaneOffsets, TC0480SCPXOffsets, TC0480SCPYOffsets, 0x100, (UINT8*)CharRam, TC0480SCPChars);
++
++		for (INT32 i = 0; i < 256; i++) {
++			UINT32 any = 0;
++			for (INT32 j = 0; j < 64; j++) any |= TC0480SCPChars[(i * 64) + j];
++			TC0480SCPCharUsed[i] = (any != 0) ? 1 : 0;
++		}
++	}
+ 	
+ 	for (my = 0; my < 64; my++) {
+ 		for (mx = 0; mx < 64; mx++) {
+ 			Attr = BURN_ENDIAN_SWAP_INT16(VideoRam[TileIndex]);
+ 			Code = Attr & 0xff;
++			TileIndex++;
++			if (!TC0480SCPCharUsed[Code]) continue;
+ 			Colour = (Attr & 0x3f00) >> 8;
+ 			Flip = (Attr & 0xc000) >> 14;
+ 			xFlip = (Flip >> 0) & 0x01;
+@@ -619,6 +612,7 @@
+ 			y -= CharScrollY & 0x1ff;
+ 			if (x < -8) x += 512;
+ 			if (y < -8) y += 512;
++			if (x >= nScreenWidth || y >= nScreenHeight) continue;
+ 
+ 			if (Prio != -1) {
+ 				Draw8x8PrioMaskTile(pTransDraw, Code, x, y, xFlip, yFlip, Colour, 4, 0, 0, Prio, TC0480SCPChars);
+@@ -656,8 +650,6 @@
+ 				}
+ 			}
+ #endif
+-
+-			TileIndex++;
+ 		}
+ 	}
+ }
+@@ -665,6 +657,7 @@
+ void TC0480SCPReset()
+ {
+ 	memset(TC0480SCPChars, 0, 256 * 8 * 8);
++	TC0480SCPCharValid = 0;
+ 	memset(TC0480SCPCtrl, 0, sizeof(TC0480SCPCtrl));
+ 	memset(TC0480SCPRam, 0, 0x10000);
+ 	BgScrollX[0] = BgScrollX[1] = BgScrollX[2] = BgScrollX[3] = 0;
+@@ -696,6 +689,7 @@
+ 	memset(TC0480SCPRam, 0, 0x10000);
+ 	TC0480SCPChars = (UINT8*)BurnMalloc(256 * 8 * 8);
+ 	memset(TC0480SCPChars, 0, 256 * 8 * 8);
++	TC0480SCPCharValid = 0;
+ 	
+ 	TC0480SCPTilesNum = nNumTiles;
+ 	
+diff -ruN a/src/burn/devices/c169.cpp b/src/burn/devices/c169.cpp
+--- a/src/burn/devices/c169.cpp
++++ b/src/burn/devices/c169.cpp
+@@ -79,8 +79,11 @@
+ 
+ static void c169_roz_draw_helper()
+ {
+-	UINT32 size_mask = size - 1;
+-	UINT16 *srcbitmap = roz_bitmap;
++	// locals: the compiler can not keep statics in registers across writes to the priority map
++	const UINT32 size_mask = size - 1;
++	const UINT16 *srcbitmap = roz_bitmap;
++	const INT32 dx = incxx, dy = incxy, xleft = left, ytop = top, maxx = clip_max_x, pal = color;
++	const UINT8 pri = global_priority;
+ 	UINT32 hstartx = startx + clip_min_x * incxx + clip_min_y * incyx;
+ 	UINT32 hstarty = starty + clip_min_x * incxy + clip_min_y * incyy;
+ 	INT32 sx = clip_min_x;
+@@ -92,17 +95,30 @@
+ 		UINT32 cy = hstarty;
+ 		UINT16 *dest = pTransDraw + (sy * nScreenWidth) + sx;
+ 		UINT8 *prio = pPrioDraw + (sy * nScreenWidth) + sx;
+-		while (x <= clip_max_x)
++		if (dy == 0) { // not rotated: the whole line comes from one row
++			const UINT32 ypos = (((cy >> 16) & size_mask) + ytop) & 0xfff;
++			const UINT16 *row = srcbitmap + (((ypos & 0xff0) << 12) | ((ypos & 0xf) << 4));
++			for (; x <= maxx; x++, dest++, prio++, cx += dx)
++			{
++				const UINT32 xpos = (((cx >> 16) & size_mask) + xleft) & 0xfff;
++				const INT32 pxl = BURN_ENDIAN_SWAP_INT16(row[((xpos & 0xff0) << 4) | (xpos & 0xf)]);
++				if ((pxl & 0x8000) == 0) {
++					*dest = pxl + pal;
++					*prio = pri;
++				}
++			}
++		}
++		while (x <= maxx)
+ 		{
+-			UINT32 xpos = (((cx >> 16) & size_mask) + left) & 0xfff;
+-			UINT32 ypos = (((cy >> 16) & size_mask) + top) & 0xfff;
++			UINT32 xpos = (((cx >> 16) & size_mask) + xleft) & 0xfff;
++			UINT32 ypos = (((cy >> 16) & size_mask) + ytop) & 0xfff;
+ 			INT32 pxl = BURN_ENDIAN_SWAP_INT16(srcbitmap[((ypos & 0xff0) << 12) | ((xpos & 0xff0) << 4) | ((ypos & 0xf) << 4) | (xpos & 0xf)]); // 16x16 blocks
+ 			if ((pxl & 0x8000) == 0) {
+-				*dest = pxl + color;
+-				*prio = global_priority;
++				*dest = pxl + pal;
++				*prio = pri;
+ 			}
+-			cx += incxx;
+-			cy += incxy;
++			cx += dx;
++			cy += dy;
+ 			x++;
+ 			dest++;
+ 			prio++;
+diff -ruN a/src/burn/drv/pst90s/d_namconb1.cpp b/src/burn/drv/pst90s/d_namconb1.cpp
+--- a/src/burn/drv/pst90s/d_namconb1.cpp
++++ b/src/burn/drv/pst90s/d_namconb1.cpp
+@@ -47,6 +47,8 @@
+ static UINT32 SpriteLinePri[512]; // sprite priorities drawn on each line
+ 
+ static INT32 *roz_dirty_tile; // 0x10000
++static UINT8 roz_last_ram[0x20000 + 0x10]; // roz ram and banks the bitmap was drawn from
++static INT32 roz_last_valid = 0;
+ static UINT16 *roz_bitmap; // (256 * 8) * (256 * 8)
+ 
+ static INT32 min_y, min_x, max_x, max_y;
+@@ -770,6 +772,7 @@
+ static void ResetRozDirty()
+ {
+ 	memset(roz_dirty_tile, 0xff, 256 * 256 * sizeof(INT32));
++	roz_last_valid = 0;
+ }
+ 
+ static INT32 DrvDoReset(INT32 clear_mem)
+@@ -1770,6 +1773,11 @@
+ static void predraw_c169_roz_bitmap()
+ {
+ 	UINT16 *ram = (UINT16*)DrvRozRAM;
++
++	if (roz_last_valid && memcmp(roz_last_ram, DrvRozRAM, 0x20000) == 0 && memcmp(roz_last_ram + 0x20000, DrvRozBank, 0x10) == 0) return;
++	memcpy(roz_last_ram, DrvRozRAM, 0x20000);
++	memcpy(roz_last_ram + 0x20000, DrvRozBank, 0x10);
++	roz_last_valid = 1;
+ 
+ 	for (INT32 offs = 0; offs < 256 * 256; offs++)
+ 	{

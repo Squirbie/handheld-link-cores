@@ -1,0 +1,122 @@
+diff -ruN a/src/burn/drv/pst90s/d_drgnmst.cpp b/src/burn/drv/pst90s/d_drgnmst.cpp
+--- a/src/burn/drv/pst90s/d_drgnmst.cpp
++++ b/src/burn/drv/pst90s/d_drgnmst.cpp
+@@ -810,7 +810,7 @@
+ 	}
+ 
+ 	if (nAction & ACB_WRITE) {
+-		set_oki_bank0(oki_bank0);
++		set_oki_bank0(oki_bank0 ? (oki_bank0 - 1) : 0);
+ 		set_oki_bank1(oki_bank1);
+ 	}
+ 
+diff -ruN a/src/burn/drv/irem/d_m62.cpp b/src/burn/drv/irem/d_m62.cpp
+--- a/src/burn/drv/irem/d_m62.cpp
++++ b/src/burn/drv/irem/d_m62.cpp
+@@ -2185,6 +2185,7 @@
+ 			if (Ldrun2BankSwap) {
+ 				Ldrun2BankSwap--;
+ 				if (Ldrun2BankSwap == 0) {
++					M62Z80BankAddress = 0xa000;
+ 					ZetMapArea(0x8000, 0x9fff, 0, M62Z80Rom + 0xa000);
+ 					ZetMapArea(0x8000, 0x9fff, 2, M62Z80Rom + 0xa000);
+ 				}
+diff -ruN a/src/burn/drv/pst90s/d_midas.cpp b/src/burn/drv/pst90s/d_midas.cpp
+--- a/src/burn/drv/pst90s/d_midas.cpp
++++ b/src/burn/drv/pst90s/d_midas.cpp
+@@ -633,6 +633,10 @@
+ 		SekScan(nAction);
+ 
+ 		YMZ280BScan(nAction, pnMin);
++	}
++
++	if (nAction & ACB_WRITE) {
++		DrvRecalc0 = 0; // the colours are made from the palette ram
+ 	}
+ 
+ 	return 0;
+diff -ruN a/src/burn/drv/pst90s/d_onetwo.cpp b/src/burn/drv/pst90s/d_onetwo.cpp
+--- a/src/burn/drv/pst90s/d_onetwo.cpp
++++ b/src/burn/drv/pst90s/d_onetwo.cpp
+@@ -508,7 +508,7 @@
+ 	}
+ 
+ 	if (nAction & ACB_WRITE) {
+-		ZetOpen(1);
++		ZetOpen(0);
+ 		bankswitch(nDrvBank);
+ 		ZetClose();
+ 	}
+diff -ruN a/src/burn/drv/pst90s/d_playmark.cpp b/src/burn/drv/pst90s/d_playmark.cpp
+--- a/src/burn/drv/pst90s/d_playmark.cpp
++++ b/src/burn/drv/pst90s/d_playmark.cpp
+@@ -1119,7 +1119,7 @@
+ 	DrvSpriteRAM         = Next; Next += 0x001000;
+ 	DrvTxVideoRAM        = Next; Next += 0x008000;
+ 	DrvFgVideoRAM        = Next; Next += 0x004000;
+-	DrvBgVideoRAM        = Next; Next += 0x080000;
++	DrvBgVideoRAM        = Next; Next += 0x080000 + 0x000010; // excelsr clears one word past the end, keep it off the palette ram
+ 	BurnPalRAM        	 = Next; Next += 0x001000;
+ 
+ 	RamEnd = Next;
+diff -ruN a/src/burn/drv/pst90s/d_powerins.cpp b/src/burn/drv/pst90s/d_powerins.cpp
+--- a/src/burn/drv/pst90s/d_powerins.cpp
++++ b/src/burn/drv/pst90s/d_powerins.cpp
+@@ -1486,6 +1486,7 @@
+ 
+ 		SCAN_VAR(soundlatch);
+ 		if (game_drv == GAME_POWERINA) SCAN_VAR(oki_bank);
++		if (game_drv != GAME_POWERINA) NMK112_Scan(nAction);
+ 
+ 		SCAN_VAR(tile_bank);
+ 
+diff -ruN a/src/burn/drv/pst90s/d_suna16.cpp b/src/burn/drv/pst90s/d_suna16.cpp
+--- a/src/burn/drv/pst90s/d_suna16.cpp
++++ b/src/burn/drv/pst90s/d_suna16.cpp
+@@ -2089,6 +2089,12 @@
+ 		ZetClose();
+ 		ZetOpen(2);
+ 		bssoccer_bankswitch_w(DrvZ80ROM2, 1, z80bankdata[1]);
++		ZetClose();
++	}
++
++	if (game_select == 1) {
++		ZetOpen(1);
++		bssoccer_bankswitch_w(DrvZ80ROM1, 0, z80bankdata[0]);
+ 		ZetClose();
+ 	}
+ 
+diff -ruN a/src/burn/drv/pst90s/d_nmk16.cpp b/src/burn/drv/pst90s/d_nmk16.cpp
+--- a/src/burn/drv/pst90s/d_nmk16.cpp
++++ b/src/burn/drv/pst90s/d_nmk16.cpp
+@@ -5662,7 +5662,7 @@
+ 	}
+ 
+ 	if (nAction & ACB_WRITE) {
+-		if (MSM6295x1_only) { // S.S. Mission, Dolmen & Twin Action
++		if (MSM6295x1_only && !Tomagicmode) { // S.S. Mission, Dolmen & Twin Action
+ 			ssmissin_okibank(*okibank);
+ 		}
+ 
+@@ -11322,6 +11322,7 @@
+ 
+ 	ZetOpen(0);
+ 	ZetReset();
++	macross2_sound_bank(2);
+ 	BurnYM3812Reset();
+ 	ZetClose();
+ 
+diff -ruN a/src/burn/snd/burn_y8950.cpp b/src/burn/snd/burn_y8950.cpp
+--- a/src/burn/snd/burn_y8950.cpp
++++ b/src/burn/snd/burn_y8950.cpp
+@@ -359,7 +359,9 @@
+ #endif
+ 
+ 	BurnTimerScan(nAction, pnMin);
+-	FMOPLScan(FM_OPL_SAVESTATE_Y8950, 0, nAction, pnMin);
++	for (INT32 i = 0; i < nNumChips; i++) {
++		FMOPLScan(FM_OPL_SAVESTATE_Y8950, i, nAction, pnMin);
++	}
+ 
+ 	if (nAction & ACB_DRIVER_DATA) {
+ 		SCAN_VAR(nY8950Position);

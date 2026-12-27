@@ -13,9 +13,11 @@
 | [libretro/beetle-wswan-libretro#105](https://github.com/libretro/beetle-wswan-libretro/pull/105) | LRAV 뒷부분 0 채우기 · V30MZ 멈춤 막기 | 받아들여짐 (12-24) |
 | [libretro/beetle-ngp-libretro#121](https://github.com/libretro/beetle-ngp-libretro/pull/121) | iline · 플래시 블록 합치기 · 불러올 때 롬 · 플래시 | 열려 있음 |
 | [finalburnneo/FBNeo#2845](https://github.com/finalburnneo/FBNeo/pull/2845) | Grainbow P3/P4 START 두 줄 | 받아들여짐 (10-29) |
-| [finalburnneo/FBNeo#3000](https://github.com/finalburnneo/FBNeo/pull/3000) | `dealer` 의 동전 · 버튼 · 저장 메모리, `finalgdr` 저장 메모리, `bikkuric` 스위치 기본값, 타이토 F3 의 앞 장 동전 값 | 열려 있음 (12-27) |
-| [finalburnneo/FBNeo#3001](https://github.com/finalburnneo/FBNeo/pull/3001) | 켜자마자 꺼지던 `eaglshot` 과 네오지오 마작 넷 · 시연 중에 동전을 안 받던 `hcrash` | 열려 있음 (12-27) |
-| [finalburnneo/FBNeo#3002](https://github.com/finalburnneo/FBNeo/pull/3002) | 드라이버와 소리 칩 90개쯤이 상태 저장에 빠뜨린 값 | 열려 있음 (12-27) |
+| [finalburnneo/FBNeo#3000](https://github.com/finalburnneo/FBNeo/pull/3000) | `dealer` 의 동전 · 버튼 · 저장 메모리, `finalgdr` 저장 메모리, `bikkuric` 스위치 기본값, 타이토 F3 의 앞 장 동전 값 | 저희가 닫음 (12-27) |
+| [finalburnneo/FBNeo#3001](https://github.com/finalburnneo/FBNeo/pull/3001) | 켜자마자 꺼지던 `eaglshot` 과 네오지오 마작 넷 · 시연 중에 동전을 안 받던 `hcrash` | 저희가 닫음 (12-27) |
+| [finalburnneo/FBNeo#3002](https://github.com/finalburnneo/FBNeo/pull/3002) | 드라이버와 소리 칩 90개쯤이 상태 저장에 빠뜨린 값 | 저희가 닫음 (12-27) |
+| [finalburnneo/FBNeo#3003](https://github.com/finalburnneo/FBNeo/pull/3003) | 상태 저장에 빠진 칩과 EEPROM, 불러오면 소리가 안 나거나 까맣던 게임 | 저희가 닫음 (12-27) |
+| [finalburnneo/FBNeo#3004](https://github.com/finalburnneo/FBNeo/pull/3004) | SH-2: 12월 25일부터 핫 기믹 시리즈에서 소리가 안 나던 것 | 닫힘. 저희 고침이 틀렸어요. FBNeo 가 진짜 원인을 [f3b0a88](https://github.com/finalburnneo/FBNeo/commit/f3b0a88d6ec1c8e33af5ba9761fccf7676da33f1) 에서 고쳤고, 지금은 저희도 그것을 써요 |
 | [libretro/gambatte-libretro#289](https://github.com/libretro/gambatte-libretro/pull/289) | 부트롬 중 리셋(직렬 바이트 밀기는 #292 로 이미 원본에 들어감) | 열려 있음 (12-25 새 원본에 맞춤) |
 | [libretro/mame2003-plus-libretro#2177](https://github.com/libretro/mame2003-plus-libretro/pull/2177) | H6280 · 배틀 레인저스 화면 칩(최신판 0/300 → 300/300) | 받아들여짐 (10-29) |
 | [libretro/mame2003-plus-libretro#2178](https://github.com/libretro/mame2003-plus-libretro/pull/2178) | 읽기 전용 큰 뱅크 빼기 | 받아들여짐 (10-29) |
@@ -23,10 +25,11 @@
 | [libretro/mame2003-plus-libretro#2261](https://github.com/libretro/mame2003-plus-libretro/pull/2261) | `puzznic` 보호 칩 답 길이를 개수로 | 받아들여짐 (12-25, [`ebedfe6`](https://github.com/libretro/mame2003-plus-libretro/commit/ebedfe6d)) |
 | [libretro/libretro-fceumm#670](https://github.com/libretro/libretro-fceumm/pull/670) | FS005 작업용 램 $5000~$5FFF 읽기 | 열려 있음 (12-25) |
 | [libretro/gpsp#314](https://github.com/libretro/gpsp/pull/314) | 포켓몬 케이블 통신에서 손님 대기줄이 넘치지 않게 박자 맞추기 | 받아들여짐 (12-25, [`2fa6a6b`](https://github.com/libretro/gpsp/commit/2fa6a6bd)) |
-| [libretro/blueMSX-libretro#212](https://github.com/libretro/blueMSX-libretro/pull/212) | 끌 때 SRAM 저장 · WD2793 이름 | 닫음 (12-25, 원본이 같은 버그를 스스로 고침) |
+| [libretro/blueMSX-libretro#212](https://github.com/libretro/blueMSX-libretro/pull/212) | 끌 때 SRAM 저장 · WD2793 이름 | 닫음 (12-25, 디스크 고침은 [`64b460c`](https://github.com/libretro/blueMSX-libretro/commit/64b460c)로 원본에 들어감 · SRAM 저장은 원본이 #209 로 먼저 고침) |
+| [libretro/blueMSX-libretro#215](https://github.com/libretro/blueMSX-libretro/pull/215) | 상태를 불러온 뒤 PAC · MegaFlashROM SCC · SCC+ 카트리지의 칸 되돌리기 | 열려 있음 (12-27) |
 | [libretro/gpsp#294](https://github.com/libretro/gpsp/pull/294) | 무선 어댑터 길이 · 보낸 기기 확인 | 받아들여짐 (12-25, [`d3f32e4`](https://github.com/libretro/gpsp/commit/d3f32e4) · 보낸 기기 확인. 길이 검사는 원본이 먼저 넣음) |
 | [knulli-cfw/knulli-linux#153](https://github.com/knulli-cfw/knulli-linux/pull/153) | MAME 2010 에서 한 번 누른 것이 두 버튼으로 들어가던 총 버튼 겹침 끄기 | 열려 있음 (12-26) |
-| [knulli-cfw/knulli-linux#157](https://github.com/knulli-cfw/knulli-linux/pull/157) | 절전: 깨우는 시계가 빨리 가도 정한 시간이 지나면 꺼지게 | 열려 있음 (12-26) |
+| [knulli-cfw/knulli-linux#157](https://github.com/knulli-cfw/knulli-linux/pull/157) | 절전: 깨우는 시계가 빨리 가도 정한 시간이 지나면 꺼지게 | 저희가 닫음 (12-27). 4.9 커널에서만 시험했고, 개발판의 5.15 커널에는 시계가 하나뿐이라 해당되지 않아 보여요 |
 | [libretro/mame2010-libretro#178](https://github.com/libretro/mame2010-libretro/pull/178) | 화면 바탕을 '다 그렸음'으로 표시하는 조건의 줄 · 칸 바뀜 고침 | 열려 있음 (12-25) |
 | [beebono/DSperate#34](https://github.com/beebono/DSperate/pull/34) | IPC FIFO 박자(펌웨어 없을 때 흰 화면) | 받아들여짐 (10-29) |
 
@@ -105,5 +108,6 @@
 - `gba-mgba-dual` — 원본에 보낼 만한 독립 버그 고침이 아니에요. 핵심(0001 ~ 0005)은 tangobattle/mgba 의 협력식 lockstep 코드이고, 나머지 고침은 그 코드와 새 libretro 앞단(mgba_dual) 위에서만 뜻이 있어요. 각자 세이브 · 짝 게임 · 싱글팩은 KNULLI 도우미 스크립트에 기대는 우리 기기용 기능이고, 상태 형식의 예약 칸(VRAM 경합 마스크 등)을 써서 순정 mGBA 와 상태가 호환되지 않아요. 굳이 제안한다면 tangobattle/mgba 쪽에 링크 박자(SD 선 · 시작 비트 0) 고침 정도예요.
 - `gba-gpsp-rfu` — 2026-12 에 원본이 패킷 길이 검사 · 32칸 돌림 줄 · 상대가 사라졌을 때 정리를 스스로 넣었어요. 남은 분명한 버그(지금 상대가 아닌 기기의 패킷 수용)는 libretro/gpsp#294 로 보냈고 12월 25일에 받아들여졌어요. hb6 의 통신 박자 고침(0004)은 #314 로 같은 날 받아들여졌고, 오픈 바이오스 고침(0005)은 아직 보내지 않았어요. 나머지(1.2초 시간 제한 · 줄 길이 알림)는 우리 와이파이에 맞춘 값이라 보내지 않아요.
 - `gg-genesisplusgx-dual` — 한 기기 안에 코어 두 벌(ggA_/ggB_)과 케이블 모델을 얹는 구성 전용 기능이라 상류 코어(한 대 에뮬)에 넣을 단독 버그 고침이 아니에요. 확장 포트 통신은 두 인스턴스를 잇는 프런트엔드가 있어야 쓸 수 있어 받아 줄 가능성이 낮고, 옵션 글 ';' → ',' 수정(패치 0003)은 우리 옵션 이름에만 해당돼요.
+- `md-genesisplusgx` — 원작자가 같은 종류의 고침을 담은 PR([ekeeke/Genesis-Plus-GX#672](https://github.com/ekeeke/Genesis-Plus-GX/pull/672))을 닫으면서, 상태가 똑같이 이어지는 것은 libretro 판의 일이고 AI 로 만든 PR 은 그만 보내 달라고 했어요. 그 뜻을 따라 보내지 않고 이 저장소에만 둬요.
 - `nes-fceumm-mapper14` — 63643ba 의 옛 구현(src/mappers/mapper014.c)에서는 분명한 결함(작업용 램 없음 · $6000~$7FFF 쓰기를 레지스터가 가로챔)이었지만, 원본이 그 뒤에 파일을 src/boards/14.c 로 옮기고 매퍼 14 를 asic_mmc3.h 기반 새 구현으로 다시 써서(2026-10-11 ac0d00a 확인) 이 패치는 더 걸리지 않아요. 새 구현에서도 같은 한글 롬이 검은 화면이면 그때 새 코드에 맞춰 작은 PR 이나 이슈로 보내면 돼요.
 - `dos-dosbox-pure-ipx` — 기기에서 난 꺼짐의 원인 줄을 확정하지 못했고(순정은 맥/VM 34세션에서 재현 안 됨) 넷플레이를 시작하면 돌던 DOS 가 다시 켜지는 동작 변경이라, RG35XX + RetroArch 1.22.2 에 맞춘 우회에 가까워요. 함께 있던 NULL 읽기 막기(control == NULL)는 원본이 이미 넣었어요(개발 때 확인: 2026-02-05 77061c2).

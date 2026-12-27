@@ -1,0 +1,55 @@
+--- a/src/burner/libretro/retro_memory.cpp
++++ b/src/burner/libretro/retro_memory.cpp
+@@ -336,6 +336,42 @@
+ 	}
+ }
+ 
++// During netplay (and runahead) a state holds a few more values than a normal one. The player can save during netplay
++// and load that file alone later, or the other way round, so look at the size to find out how the state was written.
++// If it matches neither, it comes from another version: refuse it instead of filling the machine with shifted values.
++static bool FindStateLayout(INT32 &nAction, size_t size)
++{
++	const INT32 nContextFlags = ACB_RUNAHEAD | ACB_2RUNAHEAD | ACB_NET_OPT;
++	const INT32 nLayouts[3] = { nAction & nContextFlags, 0, ACB_NET_OPT };
++
++	// Almost always true, and it costs nothing (the frontend has just asked for the size)
++	if (size == nStateLen[nSavestateContext])
++		return true;
++
++	for (INT32 i = 0; i < 3; i++)
++	{
++		nStateLen[nSavestateContext] = 0;
++		BurnAcb = StateLenAcb;
++		LibretroAreaScan(ACB_FULLSCAN | ACB_READ | nLayouts[i]);
++		if (size == nStateLen[nSavestateContext])
++		{
++			nAction = (nAction & ~nContextFlags) | nLayouts[i];
++			if (i > 0)
++				nStateLen[nSavestateContext] = 0;
++			return true;
++		}
++	}
++
++	nStateLen[nSavestateContext] = 0;
++
++	// Frames that are run again always come from this session, even if the size has changed a little since then
++	if (nAction & nContextFlags)
++		return true;
++
++	HandleMessage(RETRO_LOG_WARN, "[FBNeo] The size of this savestate doesn't match, it wasn't loaded\n");
++	return false;
++}
++
+ size_t retro_serialize_size()
+ {
+ 	if (nBurnDrvActive == ~0U)
+@@ -399,6 +435,9 @@
+ 	// Tweaking from context
+ 	TweakScanFlags(nAction);
+ 
++	if (!FindStateLayout(nAction, size))
++		return false;
++
+ 	BurnAcb = StateReadAcb;
+ 	pStateBuffer = (UINT8*)data;
+ 	nTempSize = size;

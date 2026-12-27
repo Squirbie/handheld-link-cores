@@ -13,9 +13,11 @@ Upstream comparison as of 2026-12-25; PR states checked on 2026-12-27.
 | [libretro/beetle-wswan-libretro#105](https://github.com/libretro/beetle-wswan-libretro/pull/105) | Fix non-deterministic savestates (LRAV tail) and guard the V30MZ loop | merged 2026-12-24 |
 | [libretro/beetle-ngp-libretro#121](https://github.com/libretro/beetle-ngp-libretro/pull/121) | Save the Z80 IRQ line, fix flash block merging, restore ROM and flash on load | open |
 | [finalburnneo/FBNeo#2845](https://github.com/finalburnneo/FBNeo/pull/2845) | d_legionna: Grainbow P3/P4 Start on DrvJoy3 bits 8/9 | merged 2026-10-29 |
-| [finalburnneo/FBNeo#3000](https://github.com/finalburnneo/FBNeo/pull/3000) | `dealer` coin, buttons and NVRAM; `finalgdr` backup RAM; `bikkuric` DIP default; Taito F3: the previous coin value in the state | open (2026-12-27) |
-| [finalburnneo/FBNeo#3001](https://github.com/finalburnneo/FBNeo/pull/3001) | Crashes at start: `eaglshot` and four Neo Geo mahjong games; `hcrash` coin during the demo | open (2026-12-27) |
-| [finalburnneo/FBNeo#3002](https://github.com/finalburnneo/FBNeo/pull/3002) | Savestates: values that about 90 drivers and sound chips left out | open (2026-12-27) |
+| [finalburnneo/FBNeo#3000](https://github.com/finalburnneo/FBNeo/pull/3000) | `dealer` coin, buttons and NVRAM; `finalgdr` backup RAM; `bikkuric` DIP default; Taito F3: the previous coin value in the state | closed by us on 2026-12-27 |
+| [finalburnneo/FBNeo#3001](https://github.com/finalburnneo/FBNeo/pull/3001) | Crashes at start: `eaglshot` and four Neo Geo mahjong games; `hcrash` coin during the demo | closed by us on 2026-12-27 |
+| [finalburnneo/FBNeo#3002](https://github.com/finalburnneo/FBNeo/pull/3002) | Savestates: values that about 90 drivers and sound chips left out | closed by us on 2026-12-27 |
+| [finalburnneo/FBNeo#3003](https://github.com/finalburnneo/FBNeo/pull/3003) | Savestates: chips and EEPROMs that were not saved; silent or black after loading | closed by us on 2026-12-27 |
+| [finalburnneo/FBNeo#3004](https://github.com/finalburnneo/FBNeo/pull/3004) | SH-2: no sound in the Hot Gimmick games since 2026-12-25 | closed. Our fix was wrong. FBNeo fixed the real cause in [f3b0a88](https://github.com/finalburnneo/FBNeo/commit/f3b0a88d6ec1c8e33af5ba9761fccf7676da33f1), and we use that now |
 | [libretro/gambatte-libretro#289](https://github.com/libretro/gambatte-libretro/pull/289) | Restore the cartridge before re-initialising on reset (the partial serial shift fix is already in through #292) | open, rebased 2026-12-25 |
 | [libretro/mame2003-plus-libretro#2177](https://github.com/libretro/mame2003-plus-libretro/pull/2177) | H6280 CPU state; battlera/actfancr HuC6270 and driver state | merged 2026-10-29 |
 | [libretro/mame2003-plus-libretro#2178](https://github.com/libretro/mame2003-plus-libretro/pull/2178) | Leave read-only banks of 1 MiB or more out of the save state | merged 2026-10-29 |
@@ -23,10 +25,11 @@ Upstream comparison as of 2026-12-25; PR states checked on 2026-12-27.
 | [libretro/mame2003-plus-libretro#2261](https://github.com/libretro/mame2003-plus-libretro/pull/2261) | taito_l: `puzznic`'s MCU reply length in entries, not bytes | merged 2026-12-25 as [`ebedfe6`](https://github.com/libretro/mame2003-plus-libretro/commit/ebedfe6d) |
 | [libretro/libretro-fceumm#670](https://github.com/libretro/libretro-fceumm/pull/670) | fk23c: read the FS005's work RAM at $5000-$5FFF | open (2026-12-25) |
 | [libretro/gpsp#314](https://github.com/libretro/gpsp/pull/314) | serial_proto: pace the fake master so a Pokemon slave's queue does not fill up | merged 2026-12-25 as [`2fa6a6b`](https://github.com/libretro/gpsp/commit/2fa6a6bd) |
-| [libretro/blueMSX-libretro#212](https://github.com/libretro/blueMSX-libretro/pull/212) | Save cartridge SRAM/flash on unload; WD2793 track-position tags | closed 2026-12-25: upstream fixed the same bugs itself |
+| [libretro/blueMSX-libretro#212](https://github.com/libretro/blueMSX-libretro/pull/212) | Save cartridge SRAM/flash on unload; WD2793 track-position tags | closed 2026-12-25: the disk part is in upstream as [`64b460c`](https://github.com/libretro/blueMSX-libretro/commit/64b460c), and upstream had already fixed the SRAM part itself (#209) |
+| [libretro/blueMSX-libretro#215](https://github.com/libretro/blueMSX-libretro/pull/215) | Restore the PAC, MegaFlashROM SCC and SCC+ banks after a state load | open (2026-12-27) |
 | [libretro/gpsp#294](https://github.com/libretro/gpsp/pull/294) | RFU: validate packet sizes and senders (out-of-bounds write, missing break) | merged 2026-12-25 as [`d3f32e4`](https://github.com/libretro/gpsp/commit/d3f32e4) (sender check; upstream had added the length checks itself) |
 | [knulli-cfw/knulli-linux#153](https://github.com/knulli-cfw/knulli-linux/pull/153) | configgen: no light gun mapping for MAME 2010, where one press counted as two buttons | open (2026-12-26) |
-| [knulli-cfw/knulli-linux#157](https://github.com/knulli-cfw/knulli-linux/pull/157) | Suspend: shut down after the chosen time even when the wake-up clock runs fast | open (2026-12-26) |
+| [knulli-cfw/knulli-linux#157](https://github.com/knulli-cfw/knulli-linux/pull/157) | Suspend: shut down after the chosen time even when the wake-up clock runs fast | closed by us on 2026-12-27: only tested on the 4.9 kernel, and the 5.15 kernel in development has a single clock |
 | [libretro/mame2010-libretro#178](https://github.com/libretro/mame2010-libretro/pull/178) | tilemap: compare maxrow, not maxcol, before marking the whole map clean | open (2026-12-25) |
 | [beebono/DSperate#34](https://github.com/beebono/DSperate/pull/34) | Deliver ARM9 IPC FIFO words to the ARM7 at their send time | merged 2026-10-29 |
 
@@ -363,5 +366,6 @@ Testing: a headless harness ran 8 games (MSX1, MSX2, one disk game) for 3600 fra
 - `gba-mgba-dual` — setup-specific feature or no stand-alone upstream fix; see the package README.
 - `gba-gpsp-rfu` — setup-specific feature or no stand-alone upstream fix; see the package README.
 - `gg-genesisplusgx-dual` — setup-specific feature or no stand-alone upstream fix; see the package README.
+- `md-genesisplusgx` — the author closed a pull request for the same kind of fix ([ekeeke/Genesis-Plus-GX#672](https://github.com/ekeeke/Genesis-Plus-GX/pull/672)), says exact states are a matter for the libretro version, and asked for no more AI-generated pull requests. We respect that and keep the patches here.
 - `nes-fceumm-mapper14` — setup-specific feature or no stand-alone upstream fix; see the package README.
 - `dos-dosbox-pure-ipx` — setup-specific feature or no stand-alone upstream fix; see the package README.

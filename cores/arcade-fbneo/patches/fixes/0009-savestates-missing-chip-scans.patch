@@ -1,0 +1,308 @@
+diff -ruN a/src/burn/drv/pst90s/d_btoads.cpp b/src/burn/drv/pst90s/d_btoads.cpp
+--- a/src/burn/drv/pst90s/d_btoads.cpp
++++ b/src/burn/drv/pst90s/d_btoads.cpp
+@@ -654,6 +654,8 @@
+ 	ZetOpen(0);
+ 	ZetReset();
+ 	ZetClose();
++
++	bsmt2kReset();
+ 
+ 	tlc34076_reset(6);
+ 
+diff -ruN a/src/burn/drv/pst90s/d_fuukifg3.cpp b/src/burn/drv/pst90s/d_fuukifg3.cpp
+--- a/src/burn/drv/pst90s/d_fuukifg3.cpp
++++ b/src/burn/drv/pst90s/d_fuukifg3.cpp
+@@ -1317,6 +1317,8 @@
+ 		ZetScan(nAction);
+ 
+ 		BurnYMF278BScan(nAction, pnMin);
++
++		SCAN_VAR(DrvRasterPos[0]);
+ 	}
+ 
+ 	if (nAction & ACB_WRITE) {
+diff -ruN a/src/burn/drv/pst90s/d_macrossp.cpp b/src/burn/drv/pst90s/d_macrossp.cpp
+--- a/src/burn/drv/pst90s/d_macrossp.cpp
++++ b/src/burn/drv/pst90s/d_macrossp.cpp
+@@ -1124,6 +1124,9 @@
+ 	}
+ 
+ 	if (nAction & ACB_WRITE) {
++		// the sound is off for the first second (see volume_mute)
++		ES5506SetRoute(0, (volume_mute > 1) ? 0.00 : 10.00, BURN_SND_ES5506_ROUTE_BOTH);
++
+ 		dirty_layer[0] = 1;
+ 		dirty_layer[1] = 1;
+ 		dirty_layer[2] = 1;
+diff -ruN a/src/burn/snd/burn_ym3812.cpp b/src/burn/snd/burn_ym3812.cpp
+--- a/src/burn/snd/burn_ym3812.cpp
++++ b/src/burn/snd/burn_ym3812.cpp
+@@ -351,7 +351,9 @@
+ #endif
+ 
+ 	BurnTimerScan(nAction, pnMin);
+-	FMOPLScan(FM_OPL_SAVESTATE_YM3812, 0, nAction, pnMin);
++	for (INT32 i = 0; i < nNumChips; i++) {
++		FMOPLScan(FM_OPL_SAVESTATE_YM3812, i, nAction, pnMin);
++	}
+ 	
+ 	if (nAction & ACB_DRIVER_DATA) {
+ 		SCAN_VAR(nYM3812Position);
+diff -ruN a/src/burn/drv/pre90s/d_freekick.cpp b/src/burn/drv/pre90s/d_freekick.cpp
+--- a/src/burn/drv/pre90s/d_freekick.cpp
++++ b/src/burn/drv/pre90s/d_freekick.cpp
+@@ -1406,6 +1406,7 @@
+ 
+ 		SN76496Scan(nAction, pnMin);
+ 		BurnTrackballScan();
++		ppi8255_scan();
+ 
+ 		SCAN_VAR(nmi_enable);
+ 		SCAN_VAR(flipscreen);
+diff -ruN a/src/burn/drv/pre90s/d_miconkit.cpp b/src/burn/drv/pre90s/d_miconkit.cpp
+--- a/src/burn/drv/pre90s/d_miconkit.cpp
++++ b/src/burn/drv/pre90s/d_miconkit.cpp
+@@ -387,6 +387,7 @@
+ 		ZetScan(nAction);
+ 		BurnTrackballScan();
+ 		beep_scan(nAction, pnMin);
++		ppi8255_scan();
+ 
+ 		SCAN_VAR(input_select);
+ 	}
+diff -ruN a/src/burn/drv/pre90s/d_flipjack.cpp b/src/burn/drv/pre90s/d_flipjack.cpp
+--- a/src/burn/drv/pre90s/d_flipjack.cpp
++++ b/src/burn/drv/pre90s/d_flipjack.cpp
+@@ -525,6 +525,7 @@
+ 
+ 		ZetScan(nAction);
+ 		AY8910Scan(nAction, pnMin);
++		ppi8255_scan();
+ 
+ 		SCAN_VAR(bankdata);
+ 		SCAN_VAR(layer_reg);
+diff -ruN a/src/burn/drv/sega/d_zaxxon.cpp b/src/burn/drv/sega/d_zaxxon.cpp
+--- a/src/burn/drv/sega/d_zaxxon.cpp
++++ b/src/burn/drv/sega/d_zaxxon.cpp
+@@ -1465,6 +1465,7 @@
+ 	if (nAction & ACB_DRIVER_DATA) {
+ 		ZetScan(nAction);
+ 		BurnSampleScan(nAction, pnMin);
++		ppi8255_scan();
+ 
+ 		if (hardware_type == 2) {
+ 			SN76496Scan(nAction, pnMin);
+diff -ruN a/src/burn/drv/galaxian/gal_run.cpp b/src/burn/drv/galaxian/gal_run.cpp
+--- a/src/burn/drv/galaxian/gal_run.cpp
++++ b/src/burn/drv/galaxian/gal_run.cpp
+@@ -2082,6 +2082,8 @@
+ 		if (GalS2650Rom1Size) s2650Scan(nAction);
+ 		if (GalM6502Rom1Size) M6502Scan(nAction);
+ 		
++		ppi8255_scan(); // (does nothing without PPIs)
++
+ 		GalSoundScan(nAction, pnMin);
+ 		if (GalSoundBoardScanFunction) GalSoundBoardScanFunction(nAction, pnMin);
+ 		
+diff -ruN a/src/burn/drv/dataeast/d_lemmings.cpp b/src/burn/drv/dataeast/d_lemmings.cpp
+--- a/src/burn/drv/dataeast/d_lemmings.cpp
++++ b/src/burn/drv/dataeast/d_lemmings.cpp
+@@ -691,6 +691,7 @@
+ 
+ 	if (nAction & ACB_DRIVER_DATA) {
+ 		SekScan(nAction);
++		M6809Scan(nAction);
+ 
+ 		BurnYM2151Scan(nAction, pnMin);
+ 		MSM6295Scan(nAction, pnMin);
+diff -ruN a/src/burn/drv/dataeast/d_dreambal.cpp b/src/burn/drv/dataeast/d_dreambal.cpp
+--- a/src/burn/drv/dataeast/d_dreambal.cpp
++++ b/src/burn/drv/dataeast/d_dreambal.cpp
+@@ -349,6 +349,8 @@
+ 
+ 	if (nAction & ACB_DRIVER_DATA) {
+ 		SekScan(nAction);
++		MSM6295Scan(nAction, pnMin);
++		EEPROMScan(nAction, pnMin);
+ 
+ 		deco16Scan();
+ 	}
+diff -ruN a/src/burn/drv/pst90s/d_yunsung8.cpp b/src/burn/drv/pst90s/d_yunsung8.cpp
+--- a/src/burn/drv/pst90s/d_yunsung8.cpp
++++ b/src/burn/drv/pst90s/d_yunsung8.cpp
+@@ -588,6 +588,7 @@
+ 		ZetScan(nAction);
+ 
+ 		BurnYM3812Scan(nAction, pnMin);
++		MSM5205Scan(nAction, pnMin);
+ 
+ 		SCAN_VAR(bankdata);
+ 		SCAN_VAR(flipscreen);
+diff -ruN a/src/burn/drv/pre90s/d_mrdo.cpp b/src/burn/drv/pre90s/d_mrdo.cpp
+--- a/src/burn/drv/pre90s/d_mrdo.cpp
++++ b/src/burn/drv/pre90s/d_mrdo.cpp
+@@ -515,6 +515,7 @@
+ 		BurnAcb(&ba);
+ 
+ 		ZetScan(nAction);
++		SN76496Scan(nAction, pnMin);
+ 
+ 		SCAN_VAR(flipscreen);
+ 		SCAN_VAR(scroll_x);
+diff -ruN a/src/burn/drv/taito/d_taitof2.cpp b/src/burn/drv/taito/d_taitof2.cpp
+--- a/src/burn/drv/taito/d_taitof2.cpp
++++ b/src/burn/drv/taito/d_taitof2.cpp
+@@ -8796,6 +8796,7 @@
+ 	TC0100SCNInit(0, TaitoNumChar, 3, 8, 0, TaitoPriorityMap);
+ 	TC0140SYTInit(0);
+ 	TC0220IOCInit();
++	TC0360PRIInit();
+ 
+ #ifdef BUILD_A68K
+ 	SwitchToMusashi();
+diff -ruN a/src/burn/drv/taito/d_lkage.cpp b/src/burn/drv/taito/d_lkage.cpp
+--- a/src/burn/drv/taito/d_lkage.cpp
++++ b/src/burn/drv/taito/d_lkage.cpp
+@@ -2,6 +2,7 @@
+ // Based on MAME driver by Phil Stroffolino
+ 
+ #include "tiles_generic.h"
++#include "burn_pal.h"
+ #include "z80_intf.h"
+ #include "taito_m68705.h"
+ #include "burn_ym2203.h"
+@@ -26,7 +27,6 @@
+ static UINT8 *lkage_scroll;
+ static UINT8 *DrvVidReg;
+ static UINT32 *DrvPalette;
+-static UINT32 *Palette;
+ static UINT8 DrvRecalc;
+ 
+ static UINT8 DrvJoy1[8];
+@@ -265,7 +265,6 @@
+ 		b = (col >> 0) & 0x0f;
+ 		b |= b << 4;
+ 
+-		Palette[(address & 0x7ff) >> 1] = (r << 16) | (g << 8) | b;
+ 		DrvPalette[(address & 0x7ff) >> 1] = BurnHighCol(r, g, b, 0);
+ 
+ 		return;
+@@ -497,7 +496,6 @@
+ 	DrvGfxROM1	= Next; Next += 0x020000;
+ 
+ 	DrvPalette	= (UINT32*)Next; Next += 0x00400 * sizeof(UINT32);
+-	Palette		= (UINT32*)Next; Next += 0x00400 * sizeof(UINT32);
+ 
+ 	AllRam		= Next;
+ 
+@@ -748,8 +746,8 @@
+ {
+ 	if (DrvRecalc) {
+ 		for (INT32 i = 0; i < 0x400; i++) {
+-			INT32 rgb = Palette[i];
+-			DrvPalette[i] = BurnHighCol((rgb >> 16) & 0xff, (rgb >> 8) & 0xff, rgb & 0xff, 0);
++			UINT16 col = (DrvPalRAM[i * 2 + 1] << 8) | DrvPalRAM[i * 2 + 0];
++			DrvPalette[i] = BurnHighCol(pal4bit(col >> 8), pal4bit(col >> 4), pal4bit(col >> 0), 0);
+ 		}
+ 		DrvRecalc = 0;
+ 	}
+diff -ruN a/src/burn/drv/pst90s/d_mwarr.cpp b/src/burn/drv/pst90s/d_mwarr.cpp
+--- a/src/burn/drv/pst90s/d_mwarr.cpp
++++ b/src/burn/drv/pst90s/d_mwarr.cpp
+@@ -1058,6 +1058,7 @@
+ 
+ 	if (nAction & ACB_DRIVER_DATA) {
+ 		SekScan(nAction);
++		if (game_select != 0) EEPROMScan(nAction, pnMin);
+ 
+ 		MSM6295Scan(nAction, pnMin);
+ 
+diff -ruN a/src/burn/drv/pst90s/d_rabbit.cpp b/src/burn/drv/pst90s/d_rabbit.cpp
+--- a/src/burn/drv/pst90s/d_rabbit.cpp
++++ b/src/burn/drv/pst90s/d_rabbit.cpp
+@@ -887,6 +887,7 @@
+ 
+ 	if (nAction & ACB_DRIVER_DATA) {
+ 		SekScan(nAction);
++		EEPROMScan(nAction, pnMin);
+ 
+ 		i5000sndScan(nAction, pnMin);
+ 
+diff -ruN a/src/burn/drv/pst90s/d_topdrive.cpp b/src/burn/drv/pst90s/d_topdrive.cpp
+--- a/src/burn/drv/pst90s/d_topdrive.cpp
++++ b/src/burn/drv/pst90s/d_topdrive.cpp
+@@ -437,6 +437,7 @@
+ 
+ 	if (nAction & ACB_DRIVER_DATA) {
+ 		SekScan(nAction);
++		EEPROMScan(nAction, pnMin);
+ 
+ 		MSM6295Scan(nAction, pnMin);
+ 	}
+diff -ruN a/src/burn/drv/pst90s/d_seta2.cpp b/src/burn/drv/pst90s/d_seta2.cpp
+--- a/src/burn/drv/pst90s/d_seta2.cpp
++++ b/src/burn/drv/pst90s/d_seta2.cpp
+@@ -3841,6 +3841,7 @@
+ 		SekScan(nAction);
+ 		
+ 		x1010_scan(nAction, pnMin);
++		EEPROMScan(nAction, pnMin);
+ 
+ 		if (nBurnGunNumPlayers) BurnGunScan();
+ 
+diff -ruN a/src/burn/drv/dataeast/d_mirage.cpp b/src/burn/drv/dataeast/d_mirage.cpp
+--- a/src/burn/drv/dataeast/d_mirage.cpp
++++ b/src/burn/drv/dataeast/d_mirage.cpp
+@@ -559,6 +559,7 @@
+ 
+ 	if (nAction & ACB_DRIVER_DATA) {
+ 		SekScan(nAction);
++		EEPROMScan(nAction, pnMin);
+ 
+ 		deco16Scan();
+ 
+diff -ruN a/src/burn/drv/dataeast/d_deco156.cpp b/src/burn/drv/dataeast/d_deco156.cpp
+--- a/src/burn/drv/dataeast/d_deco156.cpp
++++ b/src/burn/drv/dataeast/d_deco156.cpp
+@@ -788,6 +788,7 @@
+ 
+ 	if (nAction & ACB_DRIVER_DATA) {
+ 		ArmScan(nAction);
++		EEPROMScan(nAction, pnMin);
+ 
+ 		SCAN_VAR(oki_bank);
+ 
+diff -ruN a/src/burn/drv/konami/d_gijoe.cpp b/src/burn/drv/konami/d_gijoe.cpp
+--- a/src/burn/drv/konami/d_gijoe.cpp
++++ b/src/burn/drv/konami/d_gijoe.cpp
+@@ -754,6 +754,7 @@
+ 
+ 		SekScan(nAction);
+ 		ZetScan(nAction);
++		EEPROMScan(nAction, pnMin);
+ 
+ 		K054539Scan(nAction, pnMin);
+ 
+diff -ruN a/src/burn/drv/psikyo/d_psikyo4.cpp b/src/burn/drv/psikyo/d_psikyo4.cpp
+--- a/src/burn/drv/psikyo/d_psikyo4.cpp
++++ b/src/burn/drv/psikyo/d_psikyo4.cpp
+@@ -1045,6 +1045,7 @@
+ 
+ 	if (nAction & ACB_DRIVER_DATA) {
+ 		Sh2Scan(nAction);
++		EEPROMScan(nAction, pnMin);
+ 		BurnYMF278BScan(nAction, pnMin);
+ 		
+ 		SCAN_VAR(sample_offs);
+diff -ruN a/src/burn/drv/taito/d_othunder.cpp b/src/burn/drv/taito/d_othunder.cpp
+--- a/src/burn/drv/taito/d_othunder.cpp
++++ b/src/burn/drv/taito/d_othunder.cpp
+@@ -958,6 +958,7 @@
+ 	if (nAction & ACB_DRIVER_DATA) {
+ 		SekScan(nAction);
+ 		ZetScan(nAction);
++		EEPROMScan(nAction, pnMin);
+ 
+ 		BurnYM2610Scan(nAction, pnMin);
+ 

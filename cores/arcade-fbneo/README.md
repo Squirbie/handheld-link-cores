@@ -92,6 +92,29 @@ cd src/burner/libretro && make generate-files && make platform=unix CC=aarch64-l
 - With Clang, add `-mllvm -enable-tail-merge=0 -mllvm -tail-dup-indirect-size=400 -mllvm -tail-dup-pred-size=40000 -mllvm -tail-dup-succ-size=40000 -mllvm -simplifycfg-sink-common=0` for `cpu/e132xs/e132xs.o`. Otherwise it folds all the jumps into one and part of the gain is lost.
 - There is no ready-made file for this patch in the releases. We have not sent it upstream: the maintainers prefer to keep speed work for small boards in separate builds.
 
+**A second patch**, [`0002-hyperstone-copy-loops-powerdown-masked-writes.patch`](patches/hyperstone/0002-hyperstone-copy-loops-powerdown-masked-writes.patch), goes on top of it. Apply it after `0001`.
+
+- The compiler of these games turned every copy, fill and sprite row into a loop of three or four instructions. The interpreter now recognizes those loops and does as many whole rounds as fit into the time slice at once. Registers, flags, memory and cycles end up the same.
+- Limenko games put the CPU to sleep when they have nothing to do. That was ignored, so the emulator kept running their empty loop.
+- Eolith games write sprites through a "skip this pixel" bit, and every pixel went through a driver function. It is now done where the pixel is written.
+
+**A third patch**, [`0003-hyperstone-sprite-loop-crazywar-video-writes.patch`](patches/hyperstone/0003-hyperstone-sprite-loop-crazywar-video-writes.patch), does the same for the sprite loop of `klondkp` and for the way `crazywar` writes to its screen. The table shows all three together.
+
+| Set | With `0001` | With all three |
+|---|---|---|
+| `ironfort` | 22.2 | 14.2 |
+| `sb2003` | 22.5 | 12.4 |
+| `legendoh` | 17.9 | 13.7 |
+| `candy` | 18.4 | 9.0 |
+| `puzzlekg` | 16.1 | 7.1 |
+| `landbrk` | 16.3 | 9.1 |
+| `nhidctch` | 13.2 | 8.1 |
+| `penfan` | 11.3 | 7.8 |
+| `klondkp` | 13.6 | 4.6 |
+| `crazywar` | 10.8 | 5.8 |
+
+(ms per frame, scripted input, so the numbers differ from the table above.)
+
 ## Source patch: faster Jaleco MS32, Namco NA/NB and Taito TC0480SCP games
 
 A second, independent speed patch for the same source, [`0001-faster-ymf271-m37710-tc0480scp-namco.patch`](patches/speed/0001-faster-ymf271-m37710-tc0480scp-namco.patch). Nothing here skips work the game can notice; it only stops doing the same thing twice:
@@ -160,7 +183,43 @@ Milliseconds per frame on an H700 at 1.5 GHz (16.7 is full speed), 2,200 frames 
 
 **How it was checked:** 265 games that use the changed code were run before and after with the same input, and picture and sound were compared frame by frame. All were the same except for three (`livequiz`, `sbubsm`, `slipstrm`), and those three also differ by a frame or two between two runs of the unpatched core.
 
-## Source patch: seven fixes
+## Source patch: Sega System 16/18, X-Board, Y-Board, and Metro, Turbo, M-92, Raiden II, DECO MLC, Konami, Seibu SPI, Taito
+
+Four more patches in [`patches/speed/`](patches/speed/), `0012` to `0015`. Apply them after `0011`.
+
+| Patch | What it does |
+|---|---|
+| `0012` | Sega: tilemap lines are drawn in runs instead of pixel by pixel, zoomed sprites walk the pixels on the screen instead of those in ROM, and the palette is worked out again only for colors that changed. On the Y-Board, the sound CPU runs only when something can hear it, and a context switch of the 68000 copies less. |
+| `0013` | Metro (`i4x00`), Turbo, Irem M-92, the Konami `K056832` tilemaps, Raiden II and Data East MLC: tiles are drawn in runs, empty lines are skipped, and the MLC looks only at the sprites that can be on the line. |
+| `0014` | Seibu SPI: the two Korean sets `viprp1k` and `ejanhs` wait in a loop at an address of their own, so the "nothing to do" shortcut never worked for them. |
+| `0015` | Taito `TC0100SCN` and `TC0480SCP` tilemaps (F2, Z, Ninja Warriors, Galactic Storm, Gunbuster): lines are drawn in runs, and empty rows and characters are skipped. Also the rotating layer of Namco NB-2 (`outfxies`). |
+
+| Set | Hardware | Core that came with the device | With all patches |
+|---|---|---|---|
+| `cotton` | Sega System 16B | 14.8 | 8.6 |
+| `mwalk` | Sega System 18 | 13.5 | 9.1 |
+| `ddcrew1` | Sega System 18 | 14.9 | 9.0 |
+| `pdrift` | Sega Y-Board | 14.2 | 12.0 |
+| `gprider` | Sega X-Board | 11.7 | 9.7 |
+| `turbo` | Sega Turbo | 14.5 | 9.5 |
+| `pangpoms` | Metro | 11.3 | 6.8 |
+| `hyprduel` | Metro | 14.3 | 8.1 |
+| `kaiteids` | Irem M-92 | 13.2 | 10.2 |
+| `xexex` | Konami | 10.4 | 7.3 |
+| `raiden2` | Raiden II | 10.7 | 7.8 |
+| `galastrm` | Taito, TC0480SCP + TC0100SCN | 28.4 | 8.9 |
+| `gunbustr` | Taito, TC0480SCP | 17.5 | 8.5 |
+| `ninjaw` | Taito, TC0100SCN x3 | 16.5 | 6.3 |
+| `orunners` | Sega Multi 32 | 33.0 | 13.3 |
+| `harddunk` | Sega Multi 32 | 33.5 | 14.1 |
+| `viprp1k` | Seibu SPI | 26.0 | 11.5 |
+| `ejanhs` | Seibu SPI | 22.6 | 10.3 |
+| `stadhr96` | Data East MLC | 17.6 | 14.3 |
+| `outfxies` | Namco NB-2 | 14.2 | 12.3 |
+
+**How it was checked:** every game we have on these boards was run before and after with the same input, and picture and sound were compared frame by frame. `slipstrm` was the only one that differed, and it also differs between two runs of the same core.
+
+## Source patch: seventeen fixes
 
 In [`patches/fixes/`](patches/fixes/). Apply them after the speed patches, in order: `0007` touches some of the same files.
 
@@ -173,17 +232,43 @@ In [`patches/fixes/`](patches/fixes/). Apply them after the speed patches, in or
 | `0005-dealer-coin-buttons-nvram.patch` | `dealer`: the coin was read from the wrong port, the NVRAM was never loaded, and the Play, Draw, Stand and Cancel buttons were missing. The game could not be started or played at all. |
 | `0006-crashes-eaglshot-neogeo-mahjong-hcrash-irq.patch` | `eaglshot` crashed on aarch64 and the text of `gdfs` was garbled, both because a power of two was rounded wrong. Four Neo Geo mahjong games crashed at start because their DIP list did not match their input list. `hcrash` ignored coins during the driving demo. |
 | `0007-savestates-restore-correctly.patch` | **Save states that came back wrong.** See below. |
+| `0008-limenko-sprite-clip.patch` | Limenko games: sprites at the lower edge were written past the end of the bitmap. |
+| `0009-savestates-missing-chip-scans.patch` | **More save states**: sound chips, a palette and EEPROMs that were not in the state. See below. |
+| `0010-psikyo4-sound-upstream-f3b0a88d.patch` | **No sound at all in the Hot Gimmick games** (`hotgmck`, `hotgmcki`, `hotgmck3`, `hotgm4ev`, `hgkairak`) on sources from 2026-12-25. This is the fix FBNeo made itself, [f3b0a88](https://github.com/finalburnneo/FBNeo/commit/f3b0a88d6ec1c8e33af5ba9761fccf7676da33f1): the area that the driver sets aside for a speed hack covered the timer registers of the CPU. Skip it on sources from 2026-12-27 or later. |
+| `0011-cbombers-freeze-not-on-a-button.patch` | `cbombers`: the test input "Freeze" sat on the A button. |
+| `0012-crashes-quizmoon-totcarn-rand-in-netplay.patch` | `quizmoon` and `totcarn` crashed after a minute or so of play: one picked a random color outside of the palette, the other read past the end of its graphics. `blackt96`, `alibaba` and `kingball` fed `rand()` to the game, so two devices in netplay could drift apart. They use the synchronized random numbers now. |
+| `0013-savestates-nine-more-drivers.patch` | **Nine more drivers whose save states came back wrong**, among them `excelsr` (wrong colors), `drgnmst` and `tomagic` (wrong sound), and the second Y8950 chip of `cybertnk`. |
+| `0014-system-multi32-one-screen-per-player.patch` | **Sega System Multi 32 over netplay** (`orunners`, `scross`, `titlef`, `harddunk`). These cabinets have two monitors. The new option "Shown Screens" shows only the left or only the right one, with the sound of that side. In netplay the game runs as the two-player cabinet by itself, so set the guest to "Right" and both players have their own full screen. Sprites of the hidden screen are not drawn. `titlef` also got the button that starts a match between two players. |
+| `0015-savestates-rotary-trackball-dial-pokey-aoh.patch` | **Rotary joysticks, trackballs and dials** turned to a wrong direction after loading a state (`midres`, `poundfor`, `darkplnt`, Ikari Warriors, Heavy Barrel, Jackal and others). `aoh` played wrong voices. Games with a POKEY chip whose driver gives it no clock (`atetris`, `missile`, `foodf`, `cloak`, Gauntlet) got other random numbers after loading, so in netplay the two sides could drift apart. |
+| `0016-netplay-frames-replayed-exactly.patch` | **Netplay that drifts apart.** When a guess about the other player's buttons was wrong, netplay goes back a few frames and runs them again. In 98 of the first 300 multi-player games we tested, the second run did not end up where the first one would have. See below. |
+| `0017-load-states-written-in-netplay.patch` | **A state saved during netplay, loaded later in a normal game** (or the other way round). With `0016` those two kinds of state have different sizes, and FBNeo always read them in the layout of the moment: `altbeast`, `metlclsh` and `pbobble` closed the emulator, `skykid` and `elim2` showed a broken picture. The core now finds the layout by the size. A state that fits neither is refused with a line in the log. |
 
 Six frames is a tested number. We ran about 2,200 games with it, each with a single coin at eight different moments. With 12 frames `btoads`, `lordgun`, `sbubsm` and `popper` still refuse the coin, with exactly 8 `hoccer` and `mirax` do, and in MAME 2003-Plus `mario` and `vssoccer` already do at 10.
 
 **Save states (`0007`).** Loading a state right after starting a game, or from a different scene, gave a broken picture, wrong or missing sound, or a hang in about 90 of our games (`xevious`, `galaga`, `jdreddp`, `f1gp2`, `gstrik2` and `slapshot` among them). Most drivers were missing a variable, a sample bank or a volume in their state, and some sound chips lost the values they get at power-on. To find these we ran every game twice in separate processes, loaded the same state into both, and compared picture and sound frame by frame. We also compared the memory of the two processes variable by variable. States of these games made before the patch have a different size and will not load.
+
+**More save states (`0009`).** The same comparison again, this time loading the state right after the game was started, the way a frontend does when it starts a game from a saved state. We ran the 1,739 games that we play with this core. Fixed: no sound after loading (`btoads`, `macrossp`, `quizmoon`, `freekick`, `futspy`, `congo`, `timber` and others), a black picture (`bygone`), missing sprites (`megablst`), and games that went on differently (`asurabld`, `asurabus`). Nine drivers also left their EEPROM out of the netplay state. States of these games made before the patch will not load.
+
+**Netplay (`0016`).** We ran each game twice from the same state: once straight through, and once the way netplay does it, going back six frames every eight and running them again with other buttons in between. Then we compared the two states byte by byte. They differed for a few reasons:
+
+- **Sound chips that render at their own rate** (`K054539`, `ES5505`/`ES5506`, `C140`, `C352`, `QS1000`, `RF5C68`, the Yamaha FM chips and others) keep a few samples for the next frame. Those were cleared on every load, or not saved, so the chip played another number of samples and its position in the sound moved. This is most of the list: Taito F3, Konami from *Mystic Warriors* on, Namco NB-1/NB-2, Sega System 32.
+- **CPU cycles that carry over to the next frame** (IGS PGM, `snowbro3`, `darius`).
+- **Values that remember the last frame's buttons**: coin switches, the 4-way joystick filter, the counter for a rotary joystick, the blinking of the gun crosshair.
+- **The clock** of the golf games and of `opwolf3`.
+- **The watchdog counter** in 37 drivers. It restarts the machine when a game hangs. Frames that ran again counted twice, so a game could restart itself while it was booting. We noticed it in `landmakr`.
+- **Saving that changed the game.** `fball` went back to sound bank 0 whenever a state was made, and netplay makes one every frame. `honeydol`, `kyros` and `sstingry` did not save their sound chips at all.
+- **A typo in `fm.c`.** `if ((OPN->type = TYPE_YM2612) || ...)` in the envelope code was meant to be a comparison. After the first SSG-EG note had been released, every YM2203 and YM2610 was treated as a YM2612 until the game was closed. This one is not only about netplay.
+
+We ran 1,135 multi-player games this way, once from the tenth second on and once from the first half second on, while the games were still booting. The pictures a player sees were the same in all of them, except in the six CPS-3 games, where some pixels are one color step off for a few frames. The states were the same too, apart from a few bytes in five games that were still booting (`p47acesa`, `sranger`, `darius`, `syvalion`, `pipibibs`).
+
+Except for the sound chips of those three games, the values are only added to the state that netplay and run-ahead use. **Save states you made before still load.** Use `0016` together with `0017`, which keeps the two kinds of state apart. Both sides of a netplay session need this patch.
 
 ```sh
 git clone https://github.com/libretro/FBNeo && cd FBNeo && git checkout a559778bdc4566fe6fa6c27947a320200faf7778
 for p in <this folder>/patches/hyperstone/*.patch <this folder>/patches/speed/*.patch <this folder>/patches/fixes/*.patch; do git apply "$p"; done
 ```
 
-There is no ready-made file with these patches in the releases. `0001`, `0004`, `0005` and the coin part of `0003` went upstream on 2026-12-27 as [FBNeo PR 3000](https://github.com/finalburnneo/FBNeo/pull/3000), `0006` as [PR 3001](https://github.com/finalburnneo/FBNeo/pull/3001) and `0007` as [PR 3002](https://github.com/finalburnneo/FBNeo/pull/3002).
+There is no ready-made file with these patches in the releases. They are only here. We sent some of them to FBNeo on 2026-12-27 and closed those pull requests again: they were too many at once and not checked well enough for a project that has to maintain them. Please report problems with these patches here, not to the FBNeo team. One known gap: `0006` stops the crash of the Neo Geo mahjong games, but their DIP switch list still does not match the hardware.
 
 ## Core options
 

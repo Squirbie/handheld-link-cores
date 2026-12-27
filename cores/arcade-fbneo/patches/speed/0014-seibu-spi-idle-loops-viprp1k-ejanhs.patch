@@ -1,0 +1,64 @@
+diff -ruN a/src/burn/drv/pst90s/d_seibuspi.cpp b/src/burn/drv/pst90s/d_seibuspi.cpp
+--- a/src/burn/drv/pst90s/d_seibuspi.cpp
++++ b/src/burn/drv/pst90s/d_seibuspi.cpp
+@@ -94,6 +94,8 @@
+ 
+ static UINT32 speedhack_address = ~0;
+ static UINT32 speedhack_pc = 0;
++static INT32 speedhack_compare = 0; // the loop compares right where it reads, let it go when the value changed
++static UINT32 speedhack_value = 0;
+ 
+ static UINT8 DrvJoy1[32];
+ static UINT8 DrvJoy2[32];
+@@ -544,8 +546,12 @@
+ 	if (address < 0x40000) {
+ 		if (speedhack_address == address) {
+ 			if (speedhack_pc == i386GetPC(-1)) {
+-				i386RunEnd();
+-				i386HaltUntilInterrupt(1);
++				UINT32 value = BURN_ENDIAN_SWAP_INT32(((UINT32*)DrvMainRAM)[address/4]);
++				if (speedhack_compare == 0 || speedhack_value == value) {
++					i386RunEnd();
++					i386HaltUntilInterrupt(1);
++				}
++				speedhack_value = value;
+ 			}
+ 		//	if (speedhack_pc == 1) { // speedhack finder
+ 		//		bprintf (0, _T("SPEEDHACK: %5.5x\n"), i386GetPC(-1));
+@@ -1808,6 +1814,8 @@
+ 	rom_based_z80 = 0;
+ 	has_eeprom = 0;
+ 	DefaultNVRAM = NULL;
++	speedhack_compare = 0;
++	speedhack_value = 0;
+ 
+ 	BurnFreeMemIndex();
+ 
+@@ -2367,6 +2375,7 @@
+ 		SCAN_VAR(oki_bank);
+ 		SCAN_VAR(coin_latch);
+ 		SCAN_VAR(input_select);
++		if (speedhack_compare) SCAN_VAR(speedhack_value);
+ 
+ 		SCAN_VAR(nExtraCycles);
+ 	}
+@@ -2773,7 +2782,9 @@
+ 
+ static INT32 EjanhsInit()
+ {
+-	return CommonInit(DECRYPT_SEI252, NULL, 0, 0);
++	speedhack_compare = 1;
++
++	return CommonInit(DECRYPT_SEI252, NULL, 0x2d224, 0x3032c7);
+ }
+ 
+ struct BurnDriver BurnDrvEjanhs = {
+@@ -2861,7 +2872,7 @@
+ 
+ static INT32 Viprp1kInit()
+ {
+-	return CommonInit(DECRYPT_SEI252, NULL, 0x1e2e0, 0x202769);
++	return CommonInit(DECRYPT_SEI252, NULL, 0x1e2e0, 0x2027e9);
+ }
+ 
+ struct BurnDriver BurnDrvViprp1k = {

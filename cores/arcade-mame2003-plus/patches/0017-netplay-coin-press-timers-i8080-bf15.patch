@@ -1,0 +1,235 @@
+diff --git a/src/cpu/i8085/i8085.c b/src/cpu/i8085/i8085.c
+index 02168fc..e48c3fa 100644
+--- a/src/cpu/i8085/i8085.c
++++ b/src/cpu/i8085/i8085.c
+@@ -1314,6 +1314,7 @@ void i8085_init(void)
+ 	state_save_register_UINT32("i8085", cpu, "IRQ1", &I.IRQ1, 1);
+ 	state_save_register_INT8("i8085", cpu, "NMI_STATE", &I.nmi_state, 1);
+ 	state_save_register_INT8("i8085", cpu, "IRQ_STATE", I.irq_state, 4);
++	state_save_register_UINT8("x:i8085", cpu, "RIM_IEN", &RIM_IEN, 1);
+ }
+ 
+ /****************************************************************************
+@@ -1711,6 +1712,7 @@ void i8080_init(void)
+ 	state_save_register_UINT32("i8080", cpu, "IRQ1", &I.IRQ1, 1);
+ 	state_save_register_INT8("i8080", cpu, "nmi_state", &I.nmi_state, 1);
+ 	state_save_register_INT8("i8080", cpu, "irq_state", I.irq_state, 1);
++	state_save_register_UINT8("x:i8080", cpu, "IM", &I.IM, 1); /* interrupt enable */
+ }
+ 
+ void i8080_reset(void *param) { i8085_reset(param); }
+diff --git a/src/cpuint.c b/src/cpuint.c
+index ca2ede6..345527f 100644
+--- a/src/cpuint.c
++++ b/src/cpuint.c
+@@ -11,6 +11,7 @@
+ #include "state.h"
+ #include "mamedbg.h"
+ #include "cpuint.h"
++#include <math.h>
+ 
+ #if (HAS_M68000 || HAS_M68010 || HAS_M68020 || HAS_M68EC020)
+ #include "cpu/m68000/m68000.h"
+@@ -78,6 +79,9 @@ static void cpuint_postload(void)
+ 	int cpunum;
+ 	for (cpunum = 0; cpunum < cpu_gettotalcpu(); cpunum++)
+ 	{
++		/* already brought back with the other timers, in its place among those of the same moment */
++		if (irq_event_index[cpunum] && fabs(timer_timeleft(irq_event_timer[cpunum]) - irq_event_timeleft[cpunum]) < TIME_IN_NSEC(1))
++			continue;
+ 		if (irq_event_index[cpunum])
+ 			timer_adjust(irq_event_timer[cpunum], irq_event_timeleft[cpunum], cpunum, 0);
+ 		else
+diff --git a/src/inptport.c b/src/inptport.c
+index 980a9fa..94f6346 100644
+--- a/src/inptport.c
++++ b/src/inptport.c
+@@ -673,6 +673,18 @@ static void save_default_keys(void)
+ /* gear levers and the like flip their own default value: keep the position with the state */
+ static UINT16 input_toggled[MAX_INPUT_PORTS];
+ 
++#define MAX_JOYSTICKS 3
++#define MAX_PLAYERS 8
++static int mJoyCurrent[MAX_JOYSTICKS*MAX_PLAYERS];
++static int mJoyPrevious[MAX_JOYSTICKS*MAX_PLAYERS];
++static int mJoy4Way[MAX_JOYSTICKS*MAX_PLAYERS];
++
++/* how long an IPF_IMPULSE bit still has to be held, and which bits were held in the last frame:
++   netplay and run-ahead load a state in the middle of a press */
++#define MAX_INPUT_BITS 1024
++static UINT8 impulsecount[MAX_INPUT_BITS];
++static UINT8 waspressed[MAX_INPUT_BITS];
++
+ static void input_toggle_state(int loading)
+ {
+ 	struct InputPort *in;
+@@ -751,6 +763,10 @@ getout:
+ 	state_save_register_INT32 ("x:input", 0, "analog now",  input_analog_current_value,  MAX_INPUT_PORTS);
+ 	state_save_register_INT32 ("x:input", 0, "analog last", input_analog_previous_value, MAX_INPUT_PORTS);
+ 	state_save_register_UINT16("x:input", 0, "toggled",     input_toggled,    MAX_INPUT_PORTS);
++	state_save_register_INT32 ("x:input", 0, "joystick now",   (INT32 *)mJoyCurrent, MAX_JOYSTICKS*MAX_PLAYERS);
++	state_save_register_INT32 ("x:input", 0, "joystick 4-way", (INT32 *)mJoy4Way,    MAX_JOYSTICKS*MAX_PLAYERS);
++	state_save_register_UINT8 ("x:input", 0, "impulse",     impulsecount,     MAX_INPUT_BITS);
++	state_save_register_UINT8 ("x:input", 0, "pressed",     waspressed,       MAX_INPUT_BITS);
+ 	state_save_register_func_presave(input_toggle_presave);
+ 	state_save_register_func_postload(input_toggle_postload);
+ 	memset(coinframes, 0, sizeof(coinframes));
+@@ -1181,11 +1197,6 @@ profiler_mark(PROFILER_INPUT);
+ 	profiler_mark(PROFILER_END);
+ }
+ 
+-#define MAX_JOYSTICKS 3
+-#define MAX_PLAYERS 8
+-static int mJoyCurrent[MAX_JOYSTICKS*MAX_PLAYERS];
+-static int mJoyPrevious[MAX_JOYSTICKS*MAX_PLAYERS];
+-static int mJoy4Way[MAX_JOYSTICKS*MAX_PLAYERS];
+ /*
+ The above "Joy" states contain packed bits:
+ 	0001	up
+@@ -1325,9 +1336,6 @@ void update_input_ports(void)
+ 	int port,ib;
+ 	struct InputPort *in;
+ 
+-#define MAX_INPUT_BITS 1024
+-	static int impulsecount[MAX_INPUT_BITS];
+-	static int waspressed[MAX_INPUT_BITS];
+ 	static int pbwaspressed[MAX_INPUT_BITS];
+ 
+ profiler_mark(PROFILER_INPUT);
+diff --git a/src/mame-memory.c b/src/mame-memory.c
+index a471713..e9c9880 100644
+--- a/src/mame-memory.c
++++ b/src/mame-memory.c
+@@ -1694,7 +1694,9 @@ void register_banks(void)
+ 			UINT32 size = memory_region_length(REGION_CPU1 + cpunum);
+ 			if (size > (1<<bits))
+ 				size = 1 << bits;
+-			rg_add_entry(0, size-1, RG_SAVE_READ|RG_SAVE_WRITE);
++			/* a CPU without a ROM region (the Z80 of aladmdb): 0 - 1 would register 4 GB, and saving crashed */
++			if (size)
++				rg_add_entry(0, size-1, RG_SAVE_READ|RG_SAVE_WRITE);
+ 		}
+ 
+ 
+diff --git a/src/mame2003/mame2003.c b/src/mame2003/mame2003.c
+index ef79ed8..9683b3d 100644
+--- a/src/mame2003/mame2003.c
++++ b/src/mame2003/mame2003.c
+@@ -26,6 +26,8 @@
+ #include "fileio.h"
+ #include "controls.h"
+ #include "usrintrf.h"
++#include "state.h"
++#include "state_extra.h"
+ 
+ 
+ const struct GameDriver  *game_driver;
+@@ -173,7 +175,7 @@ void retro_get_system_info(struct retro_system_info *info)
+ #ifndef GIT_VERSION
+ #define GIT_VERSION ""
+ #endif
+-  info->library_version = GIT_VERSION "-blankfix1-bf14";
++  info->library_version = GIT_VERSION "-blankfix1-bf15";
+   info->valid_extensions = "zip";
+   info->need_fullpath = true;
+   info->block_extract = true;
+@@ -631,6 +633,26 @@ int osd_start_audio_stream(int stereo)
+ }
+ 
+ 
++/* games whose frame rate does not divide the sample rate make a frame with one sample more every
++   now and then: a loaded state has to go on counting from the same place */
++static void audio_length_postload(void)
++{
++	if (samples_per_frame < 0 || samples_per_frame > orig_samples_per_frame + 16)
++		samples_per_frame = orig_samples_per_frame;
++	if (!(delta_samples >= 0.0f && delta_samples < 1.0f))
++		delta_samples = 0.0f;
++}
++
++void osd_audio_state_register(void)
++{
++	STATE_EXTRA_MODULE("x:audio");
++
++	STATE_EXTRA(samples_per_frame);
++	STATE_EXTRA(delta_samples);
++	state_save_register_func_postload(audio_length_postload);
++}
++
++
+ int osd_update_audio_stream(INT16 *buffer)
+ {
+ 	int i,j;
+diff --git a/src/sound/mixer.c b/src/sound/mixer.c
+index b0a53b7..8704ccd 100644
+--- a/src/sound/mixer.c
++++ b/src/sound/mixer.c
+@@ -1369,6 +1369,14 @@ static void mixer_state_postload(void)
+ 	}
+ }
+ 
++extern int samples_per_frame; /* mame2003.c */
++extern void osd_audio_state_register(void);
++
++static void mixer_length_postload(void)
++{
++	samples_this_frame = samples_per_frame;
++}
++
+ void mixer_state_register(void)
+ {
+ 	STATE_EXTRA_MODULE("x:mixer");
+@@ -1376,5 +1384,7 @@ void mixer_state_register(void)
+ 	STATE_EXTRA(mixer_state);
+ 	STATE_EXTRA(mixer_sound_enabled);
+ 	state_save_register_func_presave(mixer_state_presave);
++	osd_audio_state_register();
++	state_save_register_func_postload(mixer_length_postload);
+ 	state_save_register_func_postload(mixer_state_postload);
+ }
+diff --git a/src/vidhrdw/taitoic.c b/src/vidhrdw/taitoic.c
+index 62a072f..b7d4120 100644
+--- a/src/vidhrdw/taitoic.c
++++ b/src/vidhrdw/taitoic.c
+@@ -5188,6 +5188,17 @@ static void TC0110PCR_restore_cols_2(void)
+ }
+ 
+ 
++/* The palette RAM starts at zero, so start with black pens too. Otherwise pens the game has not
++   written yet show the default colours, and turn black as soon as a state is loaded. */
++static void TC0110PCR_clear_pens(int chip)
++{
++	int i;
++
++	for (i = 0; i < 256*16; i++)
++		if (i + (chip << 12) < Machine->drv->total_colors)
++			palette_set_color(i + (chip << 12), 0, 0, 0);
++}
++
+ int TC0110PCR_vh_start(void)
+ {
+ 	TC0110PCR_ram[0] = auto_malloc(TC0110PCR_RAM_SIZE * sizeof(*TC0110PCR_ram[0]));
+@@ -5201,6 +5212,7 @@ int TC0110PCR_vh_start(void)
+ 	state_save_register_func_postload(TC0110PCR_restore_cols_0);
+ 
+ 	TC0110PCR_type = 0;	/* default, xBBBBBGGGGGRRRRR */
++	TC0110PCR_clear_pens(0);
+ 
+ 	return 0;
+ }
+@@ -5214,6 +5226,7 @@ int TC0110PCR_1_vh_start(void)
+ 	state_save_register_UINT16("TC0110PCR-1", 0, "memory", TC0110PCR_ram[1],
+ 		TC0110PCR_RAM_SIZE * sizeof(*TC0110PCR_ram[1])/2);
+ 	state_save_register_func_postload(TC0110PCR_restore_cols_1);
++	TC0110PCR_clear_pens(1);
+ 
+ 	return 0;
+ }
+@@ -5227,6 +5240,7 @@ int TC0110PCR_2_vh_start(void)
+ 	state_save_register_UINT16("TC0110PCR-2", 0, "memory", TC0110PCR_ram[2],
+ 		TC0110PCR_RAM_SIZE * sizeof(*TC0110PCR_ram[2])/2);
+ 	state_save_register_func_postload(TC0110PCR_restore_cols_2);
++	TC0110PCR_clear_pens(2);
+ 
+ 	return 0;
+ }

@@ -1,0 +1,261 @@
+diff --git a/Src/Board/Board.c b/Src/Board/Board.c
+index b9a9012..3e928ce 100644
+--- a/Src/Board/Board.c
++++ b/Src/Board/Board.c
+@@ -1358,6 +1358,14 @@ void boardTimerAdd(BoardTimer* timer, UInt32 timeout)
+         return;
+     }
+ 
++    /* While a state is being loaded, devices also hand in the timeouts of timers that ended long ago.
++     * One from before the anchor sorts behind the end of the list, and the loop below never stops. */
++    if (hbRestoreMode && timeout - timeAnchor > timerList->timeout - timeAnchor) {
++        timer->next = timer;
++        timer->prev = timer;
++        return;
++    }
++
+     while (timeout - timeAnchor > refTimer->timeout - timeAnchor) {
+         refTimer = refTimer->next;
+     }
+diff --git a/Src/Memory/AmdFlash.c b/Src/Memory/AmdFlash.c
+index a2c559d..2849812 100644
+--- a/Src/Memory/AmdFlash.c
++++ b/Src/Memory/AmdFlash.c
+@@ -194,6 +194,7 @@ void amdFlashSaveState(AmdFlash* rm)
+     }
+ 
+     saveStateSet(state, "cmdIdx",   rm->cmdIdx);
++    saveStateSet(state, "state",    rm->state);
+ 
+     saveStateClose(state);
+ }
+@@ -212,6 +213,7 @@ void amdFlashLoadState(AmdFlash* rm)
+     }
+ 
+     rm->cmdIdx = saveStateGet(state, "cmdIdx", 0);
++    rm->state  = saveStateGet(state, "state", ST_IDLE);
+ 
+     saveStateClose(state);
+ }
+diff --git a/Src/Memory/romMapperASCII8sram.c b/Src/Memory/romMapperASCII8sram.c
+index 5af2d52..2157dee 100644
+--- a/Src/Memory/romMapperASCII8sram.c
++++ b/Src/Memory/romMapperASCII8sram.c
+@@ -82,7 +82,7 @@ static void loadState(RomMapperASCII8sram* rm)
+ 
+     for (i = 0; i < 4; i++) {   
+         if (rm->sramEnabled & (1 << i)) {
+-            slotMapPage(rm->slot, rm->sslot, rm->startPage + i, rm->sram, 1, 0);
++            slotMapPage(rm->slot, rm->sslot, rm->startPage + i, rm->sram, 1, i > 1);
+         }
+         else {
+             slotMapPage(rm->slot, rm->sslot, rm->startPage + i, rm->romData + rm->romMapper[i] * 0x2000, 1, 0);
+diff --git a/Src/Memory/romMapperGameMaster2.c b/Src/Memory/romMapperGameMaster2.c
+index c1ecbc8..651ddf6 100644
+--- a/Src/Memory/romMapperGameMaster2.c
++++ b/Src/Memory/romMapperGameMaster2.c
+@@ -62,6 +62,7 @@ static void saveState(RomMapperGameMaster2* rm)
+     }
+     
+     saveStateSet(state, "sramEnabled", rm->sramEnabled);
++    saveStateSet(state, "sramBank",    rm->sramBank);
+ 
+     saveStateClose(state);
+ }
+@@ -78,12 +79,13 @@ static void loadState(RomMapperGameMaster2* rm)
+     }
+     
+     rm->sramEnabled = saveStateGet(state, "sramEnabled", 0);
++    rm->sramBank    = saveStateGet(state, "sramBank",    0);
+ 
+     saveStateClose(state);
+ 
+     for (i = 0; i < 4; i++) {   
+         if (rm->sramEnabled & (1 << (i + 2))) {
+-            slotMapPage(rm->slot, rm->sslot, rm->startPage + i, rm->sram, 1, 0);
++            slotMapPage(rm->slot, rm->sslot, rm->startPage + i, rm->sram + rm->sramBank * 0x2000, 1, 0);
+         }
+         else {
+             slotMapPage(rm->slot, rm->sslot, rm->startPage + i, rm->romData + rm->romMapper[i] * 0x2000, 1, 0);
+diff --git a/Src/Memory/romMapperKoei.c b/Src/Memory/romMapperKoei.c
+index 159a3f7..ad399ca 100644
+--- a/Src/Memory/romMapperKoei.c
++++ b/Src/Memory/romMapperKoei.c
+@@ -112,7 +112,7 @@ static void loadState(RomMapperKoei* rm)
+ 
+     for (i = 0; i < 4; i++) {   
+         if (rm->sramEnabled & (1 << i)) {
+-            slotMapPage(rm->slot, rm->sslot, rm->startPage + i, rm->sram + (rm->romMapper[i] & (SRAM_PAGES - 1)) * 0x2000, 1, 0);
++            slotMapPage(rm->slot, rm->sslot, rm->startPage + i, rm->sram + (rm->romMapper[i] & (SRAM_PAGES - 1)) * 0x2000, 1, i != 1);
+         }
+         else {
+             slotMapPage(rm->slot, rm->sslot, rm->startPage + i, rm->romData + rm->romMapper[i] * 0x2000, 1, 0);
+diff --git a/Src/Memory/romMapperMegaFlashRomScc.c b/Src/Memory/romMapperMegaFlashRomScc.c
+index 5f63011..d80099d 100644
+--- a/Src/Memory/romMapperMegaFlashRomScc.c
++++ b/Src/Memory/romMapperMegaFlashRomScc.c
+@@ -86,6 +86,9 @@ static void saveState(RomMapperMegaFlashRomScc* rm)
+     for (i = 0; i < 4; i++) {
+         sprintf(tag, "romMapper%d", i);
+         saveStateSet(state, tag, rm->romMapper[i]);
++        /* romMapper is cut to 512 KB, larger flash ROMs need the full page */
++        sprintf(tag, "flashPage%d", i);
++        saveStateSet(state, tag, rm->flashPage[i]);
+     }
+ 
+     saveStateSet(state, "sccEnable", rm->sccEnable);
+@@ -107,6 +110,8 @@ static void loadState(RomMapperMegaFlashRomScc* rm)
+     for (i = 0; i < 4; i++) {
+         sprintf(tag, "romMapper%d", i);
+         rm->romMapper[i] = saveStateGet(state, tag, 0);
++        sprintf(tag, "flashPage%d", i);
++        rm->flashPage[i] = saveStateGet(state, tag, rm->romMapper[i]);
+     }
+     
+     rm->sccEnable = saveStateGet(state, "sccEnable", 0);
+@@ -119,7 +124,7 @@ static void loadState(RomMapperMegaFlashRomScc* rm)
+     amdFlashLoadState(rm->flash);
+ 
+     for (i = 0; i < 4; i++) {   
+-        mapPage(rm, i, rm->romMapper[i]);
++        mapPage(rm, i, rm->flashPage[i]);
+     }    
+ }
+ 
+diff --git a/Src/Memory/romMapperNettouYakyuu.c b/Src/Memory/romMapperNettouYakyuu.c
+index 07b6f79..1a1b717 100644
+--- a/Src/Memory/romMapperNettouYakyuu.c
++++ b/Src/Memory/romMapperNettouYakyuu.c
+@@ -48,6 +48,15 @@ typedef struct {
+     int romMapper[4];
+ } RomMapperNettouYakyuu;
+ 
++#ifndef NO_EMBEDDED_SAMPLES
++#include "NettouYakyuuSamples.h"
++
++static const void* sampleBufs[16] = {
++    nettou_0, nettou_1, nettou_2, nettou_3, nettou_4, nettou_5, nettou_6, nettou_7,
++    nettou_8, nettou_9, nettou_a, nettou_b, nettou_c, nettou_d, nettou_e, nettou_f
++};
++#endif
++
+ static void saveState(RomMapperNettouYakyuu* rm)
+ {
+     SaveState* state = saveStateOpenForWrite("mapperNettouYakyuu");
+@@ -60,6 +69,10 @@ static void saveState(RomMapperNettouYakyuu* rm)
+     }
+ 
+     saveStateClose(state);
++
++#ifndef NO_EMBEDDED_SAMPLES
++    samplePlayerSaveState(rm->samplePlayer, "nettouSamplePlayer", sampleBufs, 16);
++#endif
+ }
+ 
+ static void loadState(RomMapperNettouYakyuu* rm)
+@@ -75,6 +88,10 @@ static void loadState(RomMapperNettouYakyuu* rm)
+ 
+     saveStateClose(state);
+ 
++#ifndef NO_EMBEDDED_SAMPLES
++    samplePlayerLoadState(rm->samplePlayer, "nettouSamplePlayer", sampleBufs, 16);
++#endif
++
+     for (i = 0; i < 4; i++) {   
+         slotMapPage(rm->slot, rm->sslot, rm->startPage + i, rm->romData + (rm->romMapper[i]&rm->romMask) * 0x2000, (rm->romMapper[i]>>7^1)&1, 0);
+     }
+@@ -151,8 +168,6 @@ int romMapperNettouYakyuuCreate(const char* filename, UInt8* romData,
+ 
+ #else
+ 
+-#include "NettouYakyuuSamples.h"
+-
+ static void destroy(RomMapperNettouYakyuu* rm)
+ {
+     samplePlayerDestroy(rm->samplePlayer);
+diff --git a/Src/Memory/romMapperPAC.c b/Src/Memory/romMapperPAC.c
+index 4c084a9..27e9923 100644
+--- a/Src/Memory/romMapperPAC.c
++++ b/Src/Memory/romMapperPAC.c
+@@ -73,7 +73,7 @@ static void loadState(RomMapperPAC* rm)
+         slotMapPage(rm->slot, rm->sslot, rm->startPage, rm->sram, 1, 0);
+     }
+     else {
+-        slotUnmapPage(rm->slot, rm->sslot, rm->startPage);
++        slotMapPage(rm->slot, rm->sslot, rm->startPage, NULL, 0, 0);
+     }
+ }
+ 
+diff --git a/Src/Memory/romMapperPlayBall.c b/Src/Memory/romMapperPlayBall.c
+index 01cab39..acefabd 100644
+--- a/Src/Memory/romMapperPlayBall.c
++++ b/Src/Memory/romMapperPlayBall.c
+@@ -91,6 +91,22 @@ int romMapperPlayBallCreate(const char* filename, UInt8* romData,
+ 
+ #include "PlayballSamples.h"
+ 
++static const void* sampleBufs[14] = {
++    playball_0, playball_1, playball_2,  playball_3,  playball_4,  playball_6,  playball_7,
++    playball_8, playball_9, playball_10, playball_11, playball_12, playball_13, playball_14
++};
++
++/* the game reads at 7FFFh whether a sample is still playing */
++static void saveState(RomMapperPlayBall* rm)
++{
++    samplePlayerSaveState(rm->samplePlayer, "playBallSamplePlayer", sampleBufs, 14);
++}
++
++static void loadState(RomMapperPlayBall* rm)
++{
++    samplePlayerLoadState(rm->samplePlayer, "playBallSamplePlayer", sampleBufs, 14);
++}
++
+ static void destroy(RomMapperPlayBall* rm)
+ {
+     samplePlayerDestroy(rm->samplePlayer);
+@@ -139,7 +155,7 @@ static void write(RomMapperPlayBall* rm, UInt16 address, UInt8 value)
+ int romMapperPlayBallCreate(const char* filename, UInt8* romData, 
+                           int size, int slot, int sslot, int startPage) 
+ {
+-    DeviceCallbacks callbacks = { destroy, NULL, NULL, NULL };
++    DeviceCallbacks callbacks = { destroy, NULL, saveState, loadState };
+     RomMapperPlayBall* rm;
+ 
+     rm = calloc(1, sizeof(RomMapperPlayBall));
+diff --git a/Src/Memory/romMapperSCCplus.c b/Src/Memory/romMapperSCCplus.c
+index f78ccb3..6c31d54 100644
+--- a/Src/Memory/romMapperSCCplus.c
++++ b/Src/Memory/romMapperSCCplus.c
+@@ -109,7 +109,7 @@ static void loadState(RomMapperSCCplus* rm)
+ 
+     for (bank = 0; bank < 4; bank++) {   
+         if (rm->isMapped[bank]) {
+-            slotMapPage(rm->slot, rm->sslot, rm->startPage + bank, rm->romData + 0x2000 * rm->romMapper[bank], 1, 0);
++            slotMapPage(rm->slot, rm->sslot, rm->startPage + bank, rm->romData + 0x2000 * (rm->romMapper[bank] & rm->mapperMask), 1, 0);
+         }
+         else {
+             slotMapPage(rm->slot, rm->sslot, rm->startPage + bank, rm->romData + 0x20000, 1, 0);
+@@ -120,7 +120,7 @@ static void loadState(RomMapperSCCplus* rm)
+         slotMapPage(rm->slot, rm->sslot, rm->startPage + 2, NULL, 1, 0);
+         slotMapPage(rm->slot, rm->sslot, rm->startPage + 3, NULL, 0, 0);
+     }
+-    else if (rm->sccMode = SCC_COMPATIBLE) {
++    else if (rm->sccMode == SCC_COMPATIBLE) {
+         slotMapPage(rm->slot, rm->sslot, rm->startPage + 2, NULL, 0, 0);
+         slotMapPage(rm->slot, rm->sslot, rm->startPage + 3, NULL, 1, 0);
+     }
+diff --git a/libretro.c b/libretro.c
+index f781748..fa2ef50 100644
+--- a/libretro.c
++++ b/libretro.c
+@@ -242,6 +242,10 @@ unsigned get_image_index(void)
+ 
+ bool set_image_index(unsigned index)
+ {
++   /* index == disk_images means "no disk in the tray", anything above is out of range */
++   if (index > disk_images || index >= sizeof(disk_paths) / sizeof(disk_paths[0]))
++      return false;
++
+    disk_index = index;
+    
+    if(disk_index == disk_images)

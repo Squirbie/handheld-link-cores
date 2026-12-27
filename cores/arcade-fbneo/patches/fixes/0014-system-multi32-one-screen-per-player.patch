@@ -1,0 +1,212 @@
+diff -ruN a/src/burn/drv/sega/d_segas32.cpp b/src/burn/drv/sega/d_segas32.cpp
+--- a/src/burn/drv/sega/d_segas32.cpp
++++ b/src/burn/drv/sega/d_segas32.cpp
+@@ -130,6 +130,7 @@
+ static INT32 single_screen_patch_len[MAX_SINGLE_SCREEN_PATCHES];
+ static UINT8 single_screen_patch_data[MAX_SINGLE_SCREEN_PATCHES][2][12]; // [dual, single][bytes]
+ static INT32 single_screen_mix_sides = 0;
++static INT32 single_screen_mode = 0; // what the program is patched for
+ static INT32 is_radm = 0;
+ static INT32 is_radr = 0;
+ static INT32 is_sonic = 0;
+@@ -978,7 +979,8 @@
+ 
+ static struct BurnInputInfo TitlefInputList[] = {
+ 	{"P1 Coin",				BIT_DIGITAL,	DrvJoy5 + 2,	"p1 coin"	},
+-	{"P1 Start",			BIT_DIGITAL,	DrvJoy5 + 4,	"p1 start"	},
++	{"P1 Start",			BIT_DIGITAL,	DrvJoy5 + 4,	"p1 start"	}, // vs. computer
++	{"P1 Start (VS.)",		BIT_DIGITAL,	DrvJoy5 + 5,	"p1 fire 1"	}, // vs. the other side
+ 	{"P1 Left Stick Up",	BIT_DIGITAL,	DrvJoy1 + 5,	"p1 up"		},
+ 	{"P1 Left Stick Down",	BIT_DIGITAL,	DrvJoy1 + 4,	"p1 down"	},
+ 	{"P1 Left Stick Left",	BIT_DIGITAL,	DrvJoy1 + 7,	"p1 left"	},
+@@ -989,7 +991,8 @@
+ 	{"P1 Right Stick Right",BIT_DIGITAL,	DrvJoy2 + 6,	"p3 right"	},
+ 
+ 	{"P2 Coin",				BIT_DIGITAL,	DrvJoy13 + 2,	"p2 coin"	},
+-	{"P2 Start",			BIT_DIGITAL,	DrvJoy5 + 5,	"p2 start"	},
++	{"P2 Start",			BIT_DIGITAL,	DrvJoy13 + 4,	"p2 start"	},
++	{"P2 Start (VS.)",		BIT_DIGITAL,	DrvJoy13 + 5,	"p2 fire 1"	},
+ 	{"P2 Left Stick Up",	BIT_DIGITAL,	DrvJoy9 + 5,	"p2 up"		},
+ 	{"P2 Left Stick Down",	BIT_DIGITAL,	DrvJoy9 + 4,	"p2 down"	},
+ 	{"P2 Left Stick Left",	BIT_DIGITAL,	DrvJoy9 + 7,	"p2 left"	},
+@@ -999,9 +1002,6 @@
+ 	{"P2 Right Stick Left",	BIT_DIGITAL,	DrvJoy10 + 7,	"p4 left"	},
+ 	{"P2 Right Stick Right",BIT_DIGITAL,	DrvJoy10 + 6,	"p4 right"	},
+ 
+-	{"P3 Start",			BIT_DIGITAL,	DrvJoy13 + 4,	"p3 start"	},
+-	{"P4 Start",			BIT_DIGITAL,	DrvJoy13 + 5,	"p4 start"	},
+-
+ 	{"Reset",				BIT_DIGITAL,	&DrvReset,		"reset"		},
+ 	{"Service Mode",		BIT_DIGITAL,	DrvJoy5 + 1,	"diag"		},
+ 	{"Service 1",			BIT_DIGITAL,	DrvJoy5 + 0,	"service"	},
+@@ -1072,6 +1072,11 @@
+ 	{0   , 0xfe, 0   ,    2, "Cabinet Mode"			},	\
+ 	{0x01, 0x01, 0x01, 0x01, single					},	\
+ 	{0x01, 0x01, 0x01, 0x00, dual					},	\
++														\
++	{0   , 0xfe, 0   ,    3, "Shown Screens"		},	\
++	{0x01, 0x01, 0x06, 0x00, "Both"					},	\
++	{0x01, 0x01, 0x06, 0x02, "Left"					},	\
++	{0x01, 0x01, 0x06, 0x04, "Right"				},	\
+ };														\
+ 														\
+ STDDIPINFO(setname)
+@@ -1090,6 +1095,11 @@
+ 	{0   , 0xfe, 0   ,    2, "Cabinet Mode"			},	\
+ 	{0x01, 0x01, 0x01, 0x01, single					},	\
+ 	{0x01, 0x01, 0x01, 0x00, dual					},	\
++														\
++	{0   , 0xfe, 0   ,    3, "Shown Screens"		},	\
++	{0x01, 0x01, 0x06, 0x00, "Both"					},	\
++	{0x01, 0x01, 0x06, 0x02, "Left"					},	\
++	{0x01, 0x01, 0x06, 0x04, "Right"				},	\
+ 														\
+ 	{0   , 0xfe, 0   ,    2, "Steering Response"	},  \
+ 	{0x01, 0x01, 0x10, 0x10, "Linear"				},  \
+@@ -2041,8 +2051,31 @@
+ static void single_screen_patch_apply()
+ {
+ 	for (INT32 i = 0; i < single_screen_patch_count; i++) {
+-		memcpy(DrvV60ROM + single_screen_patch_offs[i], single_screen_patch_data[i][DrvDips[1] & 1], single_screen_patch_len[i]);
++		memcpy(DrvV60ROM + single_screen_patch_offs[i], single_screen_patch_data[i][single_screen_mode & 1], single_screen_patch_len[i]);
++	}
++}
++
++static void single_screen_check()
++{
++	// in netplay the other side is needed for the 2nd player
++	const INT32 mode = ((DrvDips[1] & 1) && !is_netgame_or_recording()) ? 1 : 0;
++
++	if (single_screen_mode != mode) {
++		single_screen_mode = mode;
++		single_screen_patch_apply();
++	}
++}
++
++// The screens to draw (bit 0: left, bit 1: right). With two of them it is possible to show only one,
++// that makes no difference to the game: in netplay every player can have the screen of their side.
++static INT32 multi_shown_screens()
++{
++	switch (DrvDips[1] & 6) {
++		case 2: return 1;
++		case 4: return 2;
+ 	}
++
++	return (DrvDips[1] & 1) ? 1 : 3;
+ }
+ 
+ static INT32 DrvDoReset()
+@@ -2078,7 +2111,8 @@
+ 		EEPROMFill(DrvEEPROM, 0, 0x80);
+ 	}
+ 
+-	single_screen_patch_apply();
++	single_screen_mode = -1;
++	single_screen_check();
+ 
+ 	BurnShiftReset();
+ 
+@@ -2699,6 +2733,7 @@
+ 	is_scross = 0;
+ 	single_screen_patch_count = 0;
+ 	single_screen_mix_sides = 0;
++	single_screen_mode = 0;
+ 	is_sonic = 0;
+ 	is_slipstrm = 0;
+ 	is_ga2_spidman = 0;
+@@ -3804,6 +3839,10 @@
+ 
+ 	/* if hidden, or top greater than/equal to bottom, or invalid bank, punt */
+ 	if (srcw == 0 || srch == 0 || dstw == 0 || dsth == 0)
++		goto bail;
++
++	/* sprites of a multi32 monitor that is not shown */
++	if (is_multi32 && !(multi_shown_screens() & ((select == MIXER_LAYER_MULTISPR_2) ? 2 : 1)))
+ 		goto bail;
+ 
+ 	// sprite group modes 0-3 take the top group bit from palette bit 15, the other modes use pixel bit 15 for shadows
+@@ -4738,11 +4777,9 @@
+ 
+ static INT32 MultiScreenCheck()
+ {
+-	INT32 screensize = (DrvDips[1] & 1) ? 320 : 640;
++	INT32 screensize = (multi_shown_screens() == 3) ? 640 : 320;
+ 	if (screensize != nScreenWidth)
+ 	{
+-		single_screen_patch_apply();
+-
+ 		BurnTransferSetDimensions(screensize, 224);
+ 		GenericTilesSetClipRaw(0, screensize, 0, 224);
+ 		BurnDrvSetVisibleSize(screensize, 224);
+@@ -4777,18 +4814,24 @@
+ 	UINT16 *vidram = (UINT16*)DrvVidRAM;
+ 	fake_wide_screen = (BURN_ENDIAN_SWAP_INT16(vidram[0x1ff00/2]) & 0x8000) ? 2 : 0;
+ 
+-	if (~DrvDips[1] & 1) {
++	const INT32 shown = multi_shown_screens();
++
++	if (shown & 2) {
+ 		draw_screen(1);
++	}
+ 
++	if (shown == 3) {
+ 		for (INT32 y = 0; y < 224; y++)
+ 		{
+ 			memcpy (BurnBitmapGetPosition(31, 0, y), BurnBitmapGetPosition(0, 0, y), 320 * sizeof(UINT16));
+ 		}
+ 	}
+ 
+-	draw_screen(0);
++	if (shown & 1) {
++		draw_screen(0);
++	}
+ 
+-	if (~DrvDips[1] & 1) {
++	if (shown == 3) {
+ 		for (INT32 y = 0; y < 224; y++)
+ 		{
+ 			memcpy (BurnBitmapGetPosition(0, 320, y), BurnBitmapGetPosition(31, 0, y), 320 * sizeof(UINT16));
+@@ -4840,6 +4883,10 @@
+ {
+ 	if (DrvReset) {
+ 		DrvDoReset();
++	}
++
++	if (is_multi32) {
++		single_screen_check();
+ 	}
+ 
+ 	v60NewFrame();
+@@ -4984,12 +5031,13 @@
+ 		if (is_multi32) {
+ 			MultiPCMUpdate(pBurnSoundOut, nBurnSoundLen);
+ 
+-			if (DrvDips[1] & 1) {
++			if (multi_shown_screens() != 3) {
+ 				// each cabinet side has its own mono speaker (left = side A, right = side B),
+ 				// on a single screen cabinet only side A is heard, unless side B still has something to say
++				const INT32 side = (multi_shown_screens() == 2) ? 1 : 0;
+ 				for (INT32 i = 0; i < nBurnSoundLen; i++) {
+-					INT32 sample = pBurnSoundOut[i * 2 + 0];
+-					if (single_screen_mix_sides) sample += pBurnSoundOut[i * 2 + 1];
++					INT32 sample = pBurnSoundOut[i * 2 + side];
++					if (single_screen_mix_sides && single_screen_mode) sample += pBurnSoundOut[i * 2 + 1];
+ 					pBurnSoundOut[i * 2 + 0] = pBurnSoundOut[i * 2 + 1] = BURN_SND_CLIP(sample);
+ 				}
+ 			}
+@@ -5031,6 +5079,7 @@
+ 		BurnYM3438Scan(nAction, pnMin);
+ 		if (is_multi32) {
+ 			MultiPCMScan(nAction, pnMin);
++			SCAN_VAR(single_screen_mode);
+ 		} else {
+ 			RF5C68PCMScan(nAction, pnMin);
+ 		}
+@@ -5094,6 +5143,7 @@
+ 
+ 		if (is_multi32) {
+ 			pcm_bankswitch(pcm_bankdata);
++			single_screen_patch_apply();
+ 		}
+ 	}
+ 

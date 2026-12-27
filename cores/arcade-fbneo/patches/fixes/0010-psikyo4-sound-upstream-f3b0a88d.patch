@@ -1,0 +1,32 @@
+# FBNeo f3b0a88d6ec1c8e33af5ba9761fccf7676da33f1 by barbudreadmon: "d_psikyo4.cpp: fix regression from recent sh2 improvements"
+diff --git a/src/burn/drv/psikyo/d_psikyo4.cpp b/src/burn/drv/psikyo/d_psikyo4.cpp
+index a8a9520a75..0eedf1d4e8 100644
+--- a/src/burn/drv/psikyo/d_psikyo4.cpp
++++ b/src/burn/drv/psikyo/d_psikyo4.cpp
+@@ -779,10 +779,12 @@ static INT32 DrvInit(INT32 (*LoadCallback)(), INT32 gfx_len)
+ 	Sh2SetWriteWordHandler(0,		ps4_write_word);
+ 	Sh2SetWriteLongHandler(0,		ps4_write_long);
+ 
+-	Sh2MapHandler(1, 0x06000000 | speedhack_address, 0x0600ffff | speedhack_address, MAP_ROM);
+-	Sh2SetReadByteHandler (1,		ps4hack_read_byte);
+-	Sh2SetReadWordHandler (1,		ps4hack_read_word);
+-	Sh2SetReadLongHandler (1,		ps4hack_read_long);
++	if (speedhack_address != (UINT32)~0) { // without one, this would cover the sh2 on-chip registers
++		Sh2MapHandler(1, 0x06000000 | speedhack_address, 0x0600ffff | speedhack_address, MAP_ROM);
++		Sh2SetReadByteHandler (1,		ps4hack_read_byte);
++		Sh2SetReadWordHandler (1,		ps4hack_read_word);
++		Sh2SetReadLongHandler (1,		ps4hack_read_long);
++	}
+ 
+ 	BurnYMF278BInit(28636350, DrvSndROM, 0x400000, &DrvIRQCallback, DrvSynchroniseStream);
+ 	BurnYMF278BSetAllRoutes(1.00, BURN_SND_ROUTE_BOTH);
+@@ -820,6 +822,9 @@ static INT32 DrvExit()
+ 	gamemode_eeprom_offset = 0;
+ 	gamemode_single_screen = 0;
+ 
++	speedhack_address = ~0;
++	memset(speedhack_pc, 0, sizeof(speedhack_pc));
++
+ 	return 0;
+ }
+ 

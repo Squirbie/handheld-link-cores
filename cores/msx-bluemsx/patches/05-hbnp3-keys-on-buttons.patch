@@ -1,0 +1,262 @@
+diff --git a/libretro.c b/libretro.c
+index fa2ef50..e2f790c 100644
+--- a/libretro.c
++++ b/libretro.c
+@@ -58,6 +58,15 @@ static int double_width;
+ 
+ 
+ static char msx_type[256];
++
++/* MSX keys on the RetroPad: EC_ code for each button of player 1, 0 = none */
++static unsigned char pad_keys[RETRO_DEVICE_ID_JOYPAD_R3 + 1];
++/* key held for the first ten seconds after a start or a reset (an MSX2 shows its
++ * logo for five seconds before the disk ROM looks at the keyboard). The end is a
++ * board time, which is part of the save state, so rollback replays it exactly. */
++#define BOOT_KEY_TIME ((UInt64)10 * boardFrequency() * 100000)
++static unsigned char boot_key;
++static UInt64 boot_key_end;
+ static char msx_cartmapper[256];
+ static bool mapper_auto;
+ bool is_coleco, is_sega, is_spectra, is_auto, auto_rewind_cas;
+@@ -521,7 +530,7 @@ void retro_get_system_info(struct retro_system_info *info)
+ {
+    info->library_name     = "blueMSX";
+ #ifdef GIT_VERSION
+-   info->library_version  = "git" GIT_VERSION "-hbnp1";
++   info->library_version  = "git" GIT_VERSION "-hbnp3";
+ #else
+    info->library_version  = "svn";
+ #endif
+@@ -684,6 +693,7 @@ void retro_set_controller_port_device(unsigned port, unsigned device)
+ void retro_reset(void)
+ {
+    actionEmuResetSoft();
++   boot_key_end = boardSystemTime64() + BOOT_KEY_TIME;
+ 
+    /* Apply mapper override on reset, force mapper detection again */
+    if (properties->media.carts[0].fileName[0]){
+@@ -711,12 +721,66 @@ static void extract_directory(char *buf, const char *path, size_t size)
+       buf[0] = '\0';
+ }
+ 
++static unsigned char key_from_name(const char *name)
++{
++   static const struct { const char *name; unsigned char ec; } keys[] = {
++      { "F1", EC_F1 }, { "F2", EC_F2 }, { "F3", EC_F3 }, { "F4", EC_F4 }, { "F5", EC_F5 },
++      { "ESC", EC_ESC }, { "TAB", EC_TAB }, { "STOP", EC_STOP }, { "CLS", EC_CLS }, { "SELECT", EC_SELECT },
++      { "INS", EC_INS }, { "DEL", EC_DEL }, { "BS", EC_BKSPACE }, { "RETURN", EC_RETURN }, { "SPACE", EC_SPACE },
++      { "CTRL", EC_CTRL }, { "SHIFT", EC_LSHIFT }, { "GRAPH", EC_GRAPH }, { "CODE", EC_CODE }, { "CAPS", EC_CAPS },
++      { "Up", EC_UP }, { "Down", EC_DOWN }, { "Left", EC_LEFT }, { "Right", EC_RIGHT },
++      { "0", EC_0 }, { "1", EC_1 }, { "2", EC_2 }, { "3", EC_3 }, { "4", EC_4 },
++      { "5", EC_5 }, { "6", EC_6 }, { "7", EC_7 }, { "8", EC_8 }, { "9", EC_9 },
++      { "A", EC_A }, { "B", EC_B }, { "C", EC_C }, { "D", EC_D }, { "E", EC_E }, { "F", EC_F }, { "G", EC_G },
++      { "H", EC_H }, { "I", EC_I }, { "J", EC_J }, { "K", EC_K }, { "L", EC_L }, { "M", EC_M }, { "N", EC_N },
++      { "O", EC_O }, { "P", EC_P }, { "Q", EC_Q }, { "R", EC_R }, { "S", EC_S }, { "T", EC_T }, { "U", EC_U },
++      { "V", EC_V }, { "W", EC_W }, { "X", EC_X }, { "Y", EC_Y }, { "Z", EC_Z },
++      { "Num 0", EC_NUM0 }, { "Num 1", EC_NUM1 }, { "Num 2", EC_NUM2 }, { "Num 3", EC_NUM3 }, { "Num 4", EC_NUM4 },
++      { "Num 5", EC_NUM5 }, { "Num 6", EC_NUM6 }, { "Num 7", EC_NUM7 }, { "Num 8", EC_NUM8 }, { "Num 9", EC_NUM9 },
++   };
++   unsigned i;
++
++   for (i = 0; i < sizeof(keys) / sizeof(keys[0]); i++)
++      if (!strcmp(name, keys[i].name))
++         return keys[i].ec;
++   return 0;
++}
++
++static void check_key_variables(void)
++{
++   static const struct { unsigned id; const char *key; } buttons[] = {
++      { RETRO_DEVICE_ID_JOYPAD_UP, "bluemsx_key_up" }, { RETRO_DEVICE_ID_JOYPAD_DOWN, "bluemsx_key_down" },
++      { RETRO_DEVICE_ID_JOYPAD_LEFT, "bluemsx_key_left" }, { RETRO_DEVICE_ID_JOYPAD_RIGHT, "bluemsx_key_right" },
++      { RETRO_DEVICE_ID_JOYPAD_A, "bluemsx_key_a" }, { RETRO_DEVICE_ID_JOYPAD_B, "bluemsx_key_b" },
++      { RETRO_DEVICE_ID_JOYPAD_X, "bluemsx_key_x" }, { RETRO_DEVICE_ID_JOYPAD_Y, "bluemsx_key_y" },
++      { RETRO_DEVICE_ID_JOYPAD_START, "bluemsx_key_start" }, { RETRO_DEVICE_ID_JOYPAD_SELECT, "bluemsx_key_select" },
++      { RETRO_DEVICE_ID_JOYPAD_L, "bluemsx_key_l" }, { RETRO_DEVICE_ID_JOYPAD_R, "bluemsx_key_r" },
++      { RETRO_DEVICE_ID_JOYPAD_L2, "bluemsx_key_l2" }, { RETRO_DEVICE_ID_JOYPAD_R2, "bluemsx_key_r2" },
++      { RETRO_DEVICE_ID_JOYPAD_L3, "bluemsx_key_l3" }, { RETRO_DEVICE_ID_JOYPAD_R3, "bluemsx_key_r3" },
++   };
++   struct retro_variable var;
++   unsigned i;
++
++   for (i = 0; i < sizeof(buttons) / sizeof(buttons[0]); i++)
++   {
++      var.key   = buttons[i].key;
++      var.value = NULL;
++      pad_keys[buttons[i].id] = (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value) ? key_from_name(var.value) : 0;
++   }
++
++   var.key   = "bluemsx_boot_key";
++   var.value = NULL;
++   boot_key  = (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value) ? key_from_name(var.value) : 0;
++}
++
+ static void check_variables(bool can_change_machine_type)
+ {
+    struct retro_system_av_info av_info;
+    bool geometry_update = false;
+    struct retro_variable var;
+ 
++   check_key_variables();
++
+    if (can_change_machine_type)
+    {
+       var.key = "bluemsx_msxtype";
+@@ -1135,6 +1199,7 @@ bool retro_load_game(const struct retro_game_info *info)
+    boardSetVideoAutodetect(properties->video.detectActiveMonitor);
+ 
+    emulatorStart(NULL);
++   boot_key_end = boardSystemTime64() + BOOT_KEY_TIME;
+    return true;
+ }
+ 
+@@ -1355,6 +1420,24 @@ void retro_run(void)
+       for (j = 0; j < EC_KEYBOARD_KEYCOUNT; j++)
+          eventMap[j] = input_state_cb(0, RETRO_DEVICE_KEYBOARD, 0, btn_map[j]) ? 1 : 0;
+ 
++      /* RetroPad buttons that press an MSX key instead */
++      if (input_devices[0] == RETRO_DEVICE_JOYPAD)
++      {
++         for (j = 0; j <= RETRO_DEVICE_ID_JOYPAD_R3; j++)
++         {
++            if (!pad_keys[j])
++               continue;
++            for (i = EC_JOY1_UP; i <= EC_JOY1_BUTTON6; i++)
++               if (btn_map[i] == j)
++                  eventMap[i] = 0;
++            if (joypad_bits[0] & (1 << j))
++               eventMap[pad_keys[j]] = 1;
++         }
++      }
++
++      if (boot_key && boardSystemTime64() < boot_key_end)
++         eventMap[boot_key] = 1;
++
+       if (input_devices[0] == RETRO_DEVICE_MAPPER && !is_spectra){
+          eventMap[EC_LEFT]   = joypad_bits[0] & (1 << RETRO_DEVICE_ID_JOYPAD_LEFT)  ? 1 : 0;
+          eventMap[EC_RIGHT]  = joypad_bits[0] & (1 << RETRO_DEVICE_ID_JOYPAD_RIGHT) ? 1 : 0;
+diff --git a/libretro_core_options.h b/libretro_core_options.h
+index 2312777..5939b79 100644
+--- a/libretro_core_options.h
++++ b/libretro_core_options.h
+@@ -26,6 +26,85 @@ extern "C" {
+  * - Will be used as a fallback for any missing entries in
+  *   frontend language definition */
+ 
++#define HB_KEY_VALUES \
++         { "none", NULL }, \
++         { "F1", NULL }, \
++         { "F2", NULL }, \
++         { "F3", NULL }, \
++         { "F4", NULL }, \
++         { "F5", NULL }, \
++         { "ESC", NULL }, \
++         { "TAB", NULL }, \
++         { "STOP", NULL }, \
++         { "CLS", NULL }, \
++         { "SELECT", NULL }, \
++         { "INS", NULL }, \
++         { "DEL", NULL }, \
++         { "BS", NULL }, \
++         { "RETURN", NULL }, \
++         { "SPACE", NULL }, \
++         { "CTRL", NULL }, \
++         { "SHIFT", NULL }, \
++         { "GRAPH", NULL }, \
++         { "CODE", NULL }, \
++         { "CAPS", NULL }, \
++         { "Up", NULL }, \
++         { "Down", NULL }, \
++         { "Left", NULL }, \
++         { "Right", NULL }, \
++         { "0", NULL }, \
++         { "1", NULL }, \
++         { "2", NULL }, \
++         { "3", NULL }, \
++         { "4", NULL }, \
++         { "5", NULL }, \
++         { "6", NULL }, \
++         { "7", NULL }, \
++         { "8", NULL }, \
++         { "9", NULL }, \
++         { "A", NULL }, \
++         { "B", NULL }, \
++         { "C", NULL }, \
++         { "D", NULL }, \
++         { "E", NULL }, \
++         { "F", NULL }, \
++         { "G", NULL }, \
++         { "H", NULL }, \
++         { "I", NULL }, \
++         { "J", NULL }, \
++         { "K", NULL }, \
++         { "L", NULL }, \
++         { "M", NULL }, \
++         { "N", NULL }, \
++         { "O", NULL }, \
++         { "P", NULL }, \
++         { "Q", NULL }, \
++         { "R", NULL }, \
++         { "S", NULL }, \
++         { "T", NULL }, \
++         { "U", NULL }, \
++         { "V", NULL }, \
++         { "W", NULL }, \
++         { "X", NULL }, \
++         { "Y", NULL }, \
++         { "Z", NULL }, \
++         { "Num 0", NULL }, \
++         { "Num 1", NULL }, \
++         { "Num 2", NULL }, \
++         { "Num 3", NULL }, \
++         { "Num 4", NULL }, \
++         { "Num 5", NULL }, \
++         { "Num 6", NULL }, \
++         { "Num 7", NULL }, \
++         { "Num 8", NULL }, \
++         { "Num 9", NULL }, \
++         { NULL, NULL },
++
++#define HB_KEY_OPTION(key, button) \
++   { "bluemsx_key_" key, "MSX Key on RetroPad " button, \
++     "Press this MSX key with the RetroPad " button " button of player 1, instead of what the button does on an MSX joystick. For games that need a keyboard.", \
++     { HB_KEY_VALUES }, "none" }
++
+ struct retro_core_option_definition option_defs_us[] = {
+    {
+       "bluemsx_msxtype",
+@@ -194,6 +273,34 @@ struct retro_core_option_definition option_defs_us[] = {
+       },
+       "disabled"
+    },
++   HB_KEY_OPTION("up", "Up"),
++   HB_KEY_OPTION("down", "Down"),
++   HB_KEY_OPTION("left", "Left"),
++   HB_KEY_OPTION("right", "Right"),
++   HB_KEY_OPTION("a", "A"),
++   HB_KEY_OPTION("b", "B"),
++   HB_KEY_OPTION("x", "X"),
++   HB_KEY_OPTION("y", "Y"),
++   HB_KEY_OPTION("start", "Start"),
++   HB_KEY_OPTION("select", "Select"),
++   HB_KEY_OPTION("l", "L"),
++   HB_KEY_OPTION("r", "R"),
++   HB_KEY_OPTION("l2", "L2"),
++   HB_KEY_OPTION("r2", "R2"),
++   HB_KEY_OPTION("l3", "L3"),
++   HB_KEY_OPTION("r3", "R3"),
++   {
++      "bluemsx_boot_key",
++      "Hold a Key While Starting",
++      "Hold this key for the first ten seconds after a start or a reset. CTRL switches off the second disk drive and leaves more memory for the game, SHIFT switches off the disk drives.",
++      {
++         { "none",   NULL },
++         { "CTRL",   NULL },
++         { "SHIFT",   NULL },
++         { NULL, NULL },
++      },
++      "none"
++   },
+    { NULL, NULL, NULL, {{0}}, NULL },
+ };
+ 

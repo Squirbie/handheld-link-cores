@@ -1,0 +1,612 @@
+diff --git a/core/cart_hw/eeprom_i2c.c b/core/cart_hw/eeprom_i2c.c
+index 4eea442..c2aa2f9 100644
+--- a/core/cart_hw/eeprom_i2c.c
++++ b/core/cart_hw/eeprom_i2c.c
+@@ -888,3 +888,21 @@ static void mapper_i2c_jcart_init(void)
+   eeprom_i2c.sda_in_bit  = 0;
+   eeprom_i2c.sda_out_bit = 7;
+ }
++
++int eeprom_i2c_context_save(uint8 *state)
++{
++  int bufferptr = 0;
++
++  save_param(&eeprom_i2c, sizeof(eeprom_i2c));
++
++  return bufferptr;
++}
++
++int eeprom_i2c_context_load(uint8 *state)
++{
++  int bufferptr = 0;
++
++  load_param(&eeprom_i2c, sizeof(eeprom_i2c));
++
++  return bufferptr;
++}
+diff --git a/core/cart_hw/eeprom_i2c.h b/core/cart_hw/eeprom_i2c.h
+index 47d838d..f37f735 100644
+--- a/core/cart_hw/eeprom_i2c.h
++++ b/core/cart_hw/eeprom_i2c.h
+@@ -41,5 +41,7 @@
+ 
+ /* Function prototypes */
+ extern void eeprom_i2c_init(void);
++extern int eeprom_i2c_context_save(uint8 *state);
++extern int eeprom_i2c_context_load(uint8 *state);
+ 
+ #endif
+diff --git a/core/cart_hw/eeprom_spi.c b/core/cart_hw/eeprom_spi.c
+index 272f047..7547cba 100644
+--- a/core/cart_hw/eeprom_spi.c
++++ b/core/cart_hw/eeprom_spi.c
+@@ -356,3 +356,20 @@ unsigned int eeprom_spi_read(unsigned int address)
+   return (spi_eeprom.out << BIT_DATA);
+ }
+ 
++int eeprom_spi_context_save(uint8 *state)
++{
++  int bufferptr = 0;
++
++  save_param(&spi_eeprom, sizeof(spi_eeprom));
++
++  return bufferptr;
++}
++
++int eeprom_spi_context_load(uint8 *state)
++{
++  int bufferptr = 0;
++
++  load_param(&spi_eeprom, sizeof(spi_eeprom));
++
++  return bufferptr;
++}
+diff --git a/core/cart_hw/eeprom_spi.h b/core/cart_hw/eeprom_spi.h
+index 51ea989..5d62574 100644
+--- a/core/cart_hw/eeprom_spi.h
++++ b/core/cart_hw/eeprom_spi.h
+@@ -41,6 +41,8 @@
+ 
+ /* Function prototypes */
+ extern void eeprom_spi_init(void);
++extern int eeprom_spi_context_save(uint8 *state);
++extern int eeprom_spi_context_load(uint8 *state);
+ extern void eeprom_spi_write(unsigned char data);
+ extern unsigned int eeprom_spi_read(unsigned int address);
+ 
+diff --git a/core/input_hw/gamepad.c b/core/input_hw/gamepad.c
+index 24efa9e..5b97789 100644
+--- a/core/input_hw/gamepad.c
++++ b/core/input_hw/gamepad.c
+@@ -348,3 +348,25 @@ void mastertap_2_write(unsigned char data, unsigned char mask)
+   /* update internal state */
+   flipflop[1].Latch = data;
+ }
++
++int gamepad_context_save(uint8 *state)
++{
++  int bufferptr = 0;
++
++  save_param(gamepad, sizeof(gamepad));
++  save_param(flipflop, sizeof(flipflop));
++  save_param(&latch, sizeof(latch));
++
++  return bufferptr;
++}
++
++int gamepad_context_load(uint8 *state)
++{
++  int bufferptr = 0;
++
++  load_param(gamepad, sizeof(gamepad));
++  load_param(flipflop, sizeof(flipflop));
++  load_param(&latch, sizeof(latch));
++
++  return bufferptr;
++}
+diff --git a/core/input_hw/gamepad.h b/core/input_hw/gamepad.h
+index 1a04bf3..d2fc0c3 100644
+--- a/core/input_hw/gamepad.h
++++ b/core/input_hw/gamepad.h
+@@ -44,6 +44,8 @@
+ extern void gamepad_reset(int port);
+ extern void gamepad_refresh(int port);
+ extern void gamepad_end_frame(int port, unsigned int cycles);
++extern int gamepad_context_save(uint8 *state);
++extern int gamepad_context_load(uint8 *state);
+ extern unsigned char gamepad_1_read(void);
+ extern unsigned char gamepad_2_read(void);
+ extern void gamepad_1_write(unsigned char data, unsigned char mask);
+diff --git a/core/input_hw/teamplayer.c b/core/input_hw/teamplayer.c
+index b1bd006..a433abe 100644
+--- a/core/input_hw/teamplayer.c
++++ b/core/input_hw/teamplayer.c
+@@ -175,3 +175,23 @@ void teamplayer_2_write(unsigned char data, unsigned char mask)
+ {
+   teamplayer_write(1, data, mask);
+ }
++
++int teamplayer_context_save(uint8 *state)
++{
++  int bufferptr = 0;
++
++  save_param(&teamplayer[0].State, 2);
++  save_param(&teamplayer[1].State, 2);
++
++  return bufferptr;
++}
++
++int teamplayer_context_load(uint8 *state)
++{
++  int bufferptr = 0;
++
++  load_param(&teamplayer[0].State, 2);
++  load_param(&teamplayer[1].State, 2);
++
++  return bufferptr;
++}
+diff --git a/core/input_hw/teamplayer.h b/core/input_hw/teamplayer.h
+index ea0e848..415d65d 100644
+--- a/core/input_hw/teamplayer.h
++++ b/core/input_hw/teamplayer.h
+@@ -42,6 +42,8 @@
+ /* Function prototypes */
+ extern void teamplayer_init(int port);
+ extern void teamplayer_reset(int port);
++extern int teamplayer_context_save(uint8 *state);
++extern int teamplayer_context_load(uint8 *state);
+ extern unsigned char teamplayer_1_read(void);
+ extern unsigned char teamplayer_2_read(void);
+ extern void teamplayer_1_write(unsigned char data, unsigned char mask);
+diff --git a/core/sound/blip_buf.c b/core/sound/blip_buf.c
+index ae0db45..a86f262 100644
+--- a/core/sound/blip_buf.c
++++ b/core/sound/blip_buf.c
+@@ -684,3 +684,38 @@ void blip_add_delta_fast( blip_t* m, unsigned time, int delta )
+ 	out [8] += delta2;
+ }
+ #endif
++
++/* what is left in a buffer once all of its samples were read */
++struct blip_buffer_state_t
++{
++	fixed_t offset;
++	int integrator[2];
++	buf_t buffer[2][buf_extra];
++};
++
++blip_buffer_state_t* blip_new_buffer_state( void )
++{
++	return (blip_buffer_state_t*) calloc( 1, sizeof (blip_buffer_state_t) );
++}
++
++void blip_save_buffer_state( const blip_t* m, blip_buffer_state_t* state )
++{
++	int c;
++	for ( c = 0; c < 2; c++ )
++	{
++		state->integrator[c] = m->integrator[c];
++		memcpy( state->buffer[c], m->buffer[c], sizeof state->buffer[c] );
++	}
++	state->offset = m->offset;
++}
++
++void blip_load_buffer_state( blip_t* m, const blip_buffer_state_t* state )
++{
++	int c;
++	for ( c = 0; c < 2; c++ )
++	{
++		m->integrator[c] = state->integrator[c];
++		memcpy( m->buffer[c], state->buffer[c], sizeof state->buffer[c] );
++	}
++	m->offset = state->offset;
++}
+diff --git a/core/sound/blip_buf.h b/core/sound/blip_buf.h
+index 81b986b..ee2decd 100644
+--- a/core/sound/blip_buf.h
++++ b/core/sound/blip_buf.h
+@@ -60,6 +60,12 @@ frame specified. Deltas can have been added slightly past clock_duration (up to
+ however many clocks there are in two output samples). */
+ void blip_end_frame( blip_t*, unsigned int clock_duration );
+ 
++/** Copy of the part of a buffer that is left between frames */
++typedef struct blip_buffer_state_t blip_buffer_state_t;
++blip_buffer_state_t* blip_new_buffer_state( void );
++void blip_save_buffer_state( const blip_t* buf, blip_buffer_state_t* state );
++void blip_load_buffer_state( blip_t* buf, const blip_buffer_state_t* state );
++
+ /** Number of buffered samples available for reading. */
+ int blip_samples_avail( const blip_t* );
+ 
+diff --git a/core/sound/psg.c b/core/sound/psg.c
+index ca4d422..f0a9d0b 100644
+--- a/core/sound/psg.c
++++ b/core/sound/psg.c
+@@ -140,6 +140,29 @@ void psg_reset(void)
+   psg.clocks = 0;
+ }
+ 
++/* current level of all channels, as last sent to the resampler */
++void psg_get_output(int *out)
++{
++  int i;
++
++  out[0] = out[1] = 0;
++
++  if (psg.noiseShiftValue & 1)
++  {
++    out[0] = psg.chanOut[3][0];
++    out[1] = psg.chanOut[3][1];
++  }
++
++  for (i=0; i<3; i++)
++  {
++    if (psg.polarity[i] > 0)
++    {
++      out[0] += psg.chanOut[i][0];
++      out[1] += psg.chanOut[i][1];
++    }
++  }
++}
++
+ int psg_context_save(uint8 *state)
+ {
+   int bufferptr = 0;
+diff --git a/core/sound/psg.h b/core/sound/psg.h
+index 9e73777..55a1b5d 100644
+--- a/core/sound/psg.h
++++ b/core/sound/psg.h
+@@ -53,6 +53,7 @@ extern void psg_init(PSG_TYPE type);
+ extern void psg_reset(void);
+ extern int psg_context_save(uint8 *state);
+ extern int psg_context_load(uint8 *state);
++extern void psg_get_output(int *out);
+ extern void psg_write(unsigned int clocks, unsigned int data);
+ extern void psg_config(unsigned int clocks, unsigned int preamp, unsigned int panning);
+ extern void psg_end_frame(unsigned int clocks);
+diff --git a/core/sound/sound.c b/core/sound/sound.c
+index 61b4e21..3d8d7c7 100644
+--- a/core/sound/sound.c
++++ b/core/sound/sound.c
+@@ -61,6 +61,16 @@ static int fm_cycles_busy;
+ 
+ /* YM chip function pointers */
+ static void (*YM_Update)(int *buffer, int length);
++
++/* Run-ahead and netplay load a state many times per second. Loading one clears the
++   resampler, which can be heard as clicks, so keep a copy of it for those. */
++static struct
++{
++  blip_buffer_state_t *blips[3];
++  int fm_last[2];
++  int psg_out[2];
++  int valid;
++} sound_copy;
+ void (*fm_reset)(unsigned int cycles);
+ void (*fm_write)(unsigned int cycles, unsigned int address, unsigned int data);
+ unsigned int (*fm_read)(unsigned int cycles, unsigned int address);
+@@ -286,6 +296,8 @@ static unsigned int OPLL2413_Read(unsigned int cycles, unsigned int a)
+ 
+ void sound_init( void )
+ {
++  sound_copy.valid = 0;
++
+   /* Initialize FM chip */
+   if ((system_hw & SYSTEM_PBC) == SYSTEM_MD)
+   {
+@@ -562,3 +574,73 @@ int sound_context_load(uint8 *state)
+ 
+   return bufferptr;
+ }
++
++/* The YM2612 busy flag. It is not part of the original state format, see state_save() */
++int sound_context_save_extra(uint8 *state)
++{
++  int bufferptr = 0;
++
++  save_param(&fm_cycles_busy, sizeof(fm_cycles_busy));
++
++  return bufferptr;
++}
++
++int sound_context_load_extra(uint8 *state)
++{
++  int bufferptr = 0;
++
++  load_param(&fm_cycles_busy, sizeof(fm_cycles_busy));
++
++  return bufferptr;
++}
++
++void sound_buffer_save(void)
++{
++  int i;
++
++  for (i=0; i<3; i++)
++  {
++    if (snd.blips[i])
++    {
++      if (!sound_copy.blips[i])
++      {
++        sound_copy.blips[i] = blip_new_buffer_state();
++      }
++
++      if (sound_copy.blips[i])
++      {
++        blip_save_buffer_state(snd.blips[i], sound_copy.blips[i]);
++      }
++    }
++  }
++
++  sound_copy.fm_last[0] = fm_last[0];
++  sound_copy.fm_last[1] = fm_last[1];
++  psg_get_output(sound_copy.psg_out);
++  sound_copy.valid = 1;
++}
++
++void sound_buffer_restore(void)
++{
++  int i, psg_out[2];
++
++  if (!sound_copy.valid)
++  {
++    return;
++  }
++
++  for (i=0; i<3; i++)
++  {
++    if (snd.blips[i] && sound_copy.blips[i])
++    {
++      blip_load_buffer_state(snd.blips[i], sound_copy.blips[i]);
++    }
++  }
++
++  fm_last[0] = sound_copy.fm_last[0];
++  fm_last[1] = sound_copy.fm_last[1];
++
++  /* the loaded state can be older than the copy: go from the copied PSG level to the loaded one */
++  psg_get_output(psg_out);
++  blip_add_delta_fast(snd.blips[0], 0, psg_out[0] - sound_copy.psg_out[0], psg_out[1] - sound_copy.psg_out[1]);
++}
+diff --git a/core/sound/sound.h b/core/sound/sound.h
+index fc8a347..84cf1a5 100644
+--- a/core/sound/sound.h
++++ b/core/sound/sound.h
+@@ -45,6 +45,10 @@ extern void sound_init(void);
+ extern void sound_reset(void);
+ extern int sound_context_save(uint8 *state);
+ extern int sound_context_load(uint8 *state);
++extern int sound_context_save_extra(uint8 *state);
++extern int sound_context_load_extra(uint8 *state);
++extern void sound_buffer_save(void);
++extern void sound_buffer_restore(void);
+ extern int sound_update(unsigned int cycles);
+ extern void (*fm_reset)(unsigned int cycles);
+ extern void (*fm_write)(unsigned int cycles, unsigned int address, unsigned int data);
+diff --git a/core/state.c b/core/state.c
+index 79264f1..48acd21 100644
+--- a/core/state.c
++++ b/core/state.c
+@@ -37,6 +37,94 @@
+  ****************************************************************************************/
+ 
+ #include "shared.h"
++#include "gamepad.h"
++#include "teamplayer.h"
++#include "eeprom_i2c.h"
++#include "eeprom_93c.h"
++#include "eeprom_spi.h"
++
++/*
++  Values that the state format left out. They are added after everything else, behind an
++  ID, so states made without them still load and older versions can load the new ones.
++  Without them a loaded state does not go on exactly as the original run did, and the two
++  sides of a netplay session drift apart after a rollback.
++*/
++static const char extra_id[4] = {'E','X','T','1'};
++static const char sram_id[4] = {'S','R','A','M'};
++
++int state_with_sram = 0;
++
++static int extra_context_save(unsigned char *state)
++{
++  int bufferptr = 0;
++
++  save_param(extra_id, 4);
++  save_param(&z80_last_fetch, sizeof(z80_last_fetch));
++  bufferptr += vdp_context_save_extra(&state[bufferptr]);
++  bufferptr += sound_context_save_extra(&state[bufferptr]);
++  bufferptr += gamepad_context_save(&state[bufferptr]);
++  bufferptr += teamplayer_context_save(&state[bufferptr]);
++  bufferptr += eeprom_i2c_context_save(&state[bufferptr]);
++  bufferptr += eeprom_spi_context_save(&state[bufferptr]);
++  save_param(&eeprom_93c, sizeof(eeprom_93c));
++
++  if ((system_hw & SYSTEM_PBC) == SYSTEM_MD)
++  {
++    save_param(&m68k.refresh_cycles, sizeof(m68k.refresh_cycles));
++  }
++
++  /* A normal state does not touch the player's save. A rollback has to undo writes to it. */
++  if (state_with_sram && sram.on && (system_hw != SYSTEM_MCD))
++  {
++    save_param(sram_id, 4);
++    save_param(sram.sram, 0x10000);
++  }
++  else
++  {
++    memset(&state[bufferptr], 0, 4);
++    bufferptr += 4;
++  }
++
++  return bufferptr;
++}
++
++static int extra_context_load(unsigned char *state)
++{
++  int bufferptr = 4;
++
++  if (memcmp(state, extra_id, 4))
++  {
++    /* older state: the refresh cycle still has the value from power-on, bring it in line with the 68000 */
++    if ((system_hw & SYSTEM_PBC) == SYSTEM_MD)
++    {
++      m68k.refresh_cycles = ((m68k.cycles / (128*7)) * (128*7)) + 128*7;
++    }
++
++    return 0;
++  }
++
++  load_param(&z80_last_fetch, sizeof(z80_last_fetch));
++  bufferptr += vdp_context_load_extra(&state[bufferptr]);
++  bufferptr += sound_context_load_extra(&state[bufferptr]);
++  bufferptr += gamepad_context_load(&state[bufferptr]);
++  bufferptr += teamplayer_context_load(&state[bufferptr]);
++  bufferptr += eeprom_i2c_context_load(&state[bufferptr]);
++  bufferptr += eeprom_spi_context_load(&state[bufferptr]);
++  load_param(&eeprom_93c, sizeof(eeprom_93c));
++
++  if ((system_hw & SYSTEM_PBC) == SYSTEM_MD)
++  {
++    load_param(&m68k.refresh_cycles, sizeof(m68k.refresh_cycles));
++  }
++
++  if (state_with_sram && sram.on && !memcmp(&state[bufferptr], sram_id, 4))
++  {
++    bufferptr += 4;
++    load_param(sram.sram, 0x10000);
++  }
++
++  return bufferptr;
++}
+ 
+ int state_load(unsigned char *state)
+ {
+@@ -187,6 +275,8 @@ int state_load(unsigned char *state)
+     sms_cart_switch(~io_reg[0x0E]);
+   }
+ 
++  bufferptr += extra_context_load(&state[bufferptr]);
++
+   return bufferptr;
+ }
+ 
+@@ -278,6 +368,8 @@ int state_save(unsigned char *state)
+     bufferptr += sms_cart_context_save(&state[bufferptr]);
+   }
+ 
++  bufferptr += extra_context_save(&state[bufferptr]);
++
+   /* return total size */
+   return bufferptr;
+ }
+diff --git a/core/state.h b/core/state.h
+index 7f6e46b..7dc9f5c 100644
+--- a/core/state.h
++++ b/core/state.h
+@@ -40,6 +40,9 @@
+ #define _STATE_H_
+ 
+ #define STATE_SIZE    0xfd000
++
++/* run-ahead and netplay: states also hold what the cartridge has in its backup memory */
++extern int state_with_sram;
+ #define STATE_VERSION "GENPLUS-GX 1.7.6"
+ 
+ #define load_param(param, size) \
+diff --git a/core/vdp_ctrl.c b/core/vdp_ctrl.c
+index 6f57b0f..9a87db8 100644
+--- a/core/vdp_ctrl.c
++++ b/core/vdp_ctrl.c
+@@ -482,6 +482,27 @@ int vdp_context_save(uint8 *state)
+   return bufferptr;
+ }
+ 
++/* values that are not part of the original state format, see state_save() */
++int vdp_context_save_extra(uint8 *state)
++{
++  int bufferptr = 0;
++
++  save_param(&fifo_byte_access, sizeof(fifo_byte_access));
++  save_param(&hvc_latch, sizeof(hvc_latch));
++
++  return bufferptr;
++}
++
++int vdp_context_load_extra(uint8 *state)
++{
++  int bufferptr = 0;
++
++  load_param(&fifo_byte_access, sizeof(fifo_byte_access));
++  load_param(&hvc_latch, sizeof(hvc_latch));
++
++  return bufferptr;
++}
++
+ int vdp_context_load(uint8 *state)
+ {
+   int i, bufferptr = 0;
+diff --git a/core/vdp_ctrl.h b/core/vdp_ctrl.h
+index 84e1225..3e64dbc 100644
+--- a/core/vdp_ctrl.h
++++ b/core/vdp_ctrl.h
+@@ -94,6 +94,8 @@ extern void vdp_init(void);
+ extern void vdp_reset(void);
+ extern int vdp_context_save(uint8 *state);
+ extern int vdp_context_load(uint8 *state);
++extern int vdp_context_save_extra(uint8 *state);
++extern int vdp_context_load_extra(uint8 *state);
+ extern void vdp_dma_update(unsigned int cycles);
+ extern void vdp_68k_ctrl_w(unsigned int data);
+ extern void vdp_z80_ctrl_w(unsigned int data);
+diff --git a/libretro/libretro.c b/libretro/libretro.c
+index c632d64..844a577 100644
+--- a/libretro/libretro.c
++++ b/libretro/libretro.c
+@@ -3006,13 +3006,32 @@ void retro_set_controller_port_device(unsigned port, unsigned device)
+ 
+ size_t retro_serialize_size(void) { return STATE_SIZE; }
+ 
++/* run-ahead and netplay: the state is made and loaded many times while the game goes on */
++static bool in_rollback(void)
++{
++   int value = 0;
++
++   if (environ_cb(RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE, &value) && (value & 4))
++      return true;
++
++   value = 0;
++   if (environ_cb(72 | RETRO_ENVIRONMENT_EXPERIMENTAL /* GET_SAVESTATE_CONTEXT */, &value) && value > 0)
++      return true;
++
++   return false;
++}
++
+ bool retro_serialize(void *data, size_t size)
+ { 
+    if (size != STATE_SIZE)
+       return FALSE;
+ 
++   state_with_sram = in_rollback();
+    state_save(data);
+ 
++   if (state_with_sram)
++      sound_buffer_save();
++
+    return TRUE;
+ }
+ 
+@@ -3021,9 +3040,13 @@ bool retro_unserialize(const void *data, size_t size)
+    if (size != STATE_SIZE)
+       return FALSE;
+ 
++   state_with_sram = in_rollback();
+    if (!state_load((uint8_t*)data))
+       return FALSE;
+ 
++   if (state_with_sram)
++      sound_buffer_restore();
++
+ #ifdef HAVE_OVERCLOCK
+    update_overclock();
+ #endif

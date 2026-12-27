@@ -1,0 +1,311 @@
+diff -ruN a/src/cpu/e132xs/e132xs.cpp b/src/cpu/e132xs/e132xs.cpp
+--- a/src/cpu/e132xs/e132xs.cpp
++++ b/src/cpu/e132xs/e132xs.cpp
+@@ -508,6 +508,9 @@
+ static INT32    sleep_until_int;
+ static UINT32	masked_start;	// E132XSMapMaskedWrite()
+ static UINT32	masked_size;
++static UINT8 *	pen_ram;		// E132XSMapPenWrite()
++static UINT32	pen_start;
++static UINT32	pen_size;
+ 
+ struct regs_decode
+ {
+@@ -4718,6 +4721,8 @@
+ {
+ 	memset (mem, 0, sizeof(mem));
+ 	masked_start = masked_size = 0;
++	pen_ram = NULL;
++	pen_start = pen_size = 0;
+ 
+ 	write_byte_handler = NULL;
+ 	write_word_handler = NULL;
+@@ -4940,6 +4945,15 @@
+ {
+ 	masked_start = start;
+ 	masked_size = end - start + 1;
++}
++
++// Video memory in which writes of a byte with the value 0xff are ignored. The driver's write handlers
++// have to do the same thing (byte and long, words are always left to them). start: 4KB aligned
++void E132XSMapPenWrite(UINT8 *ram, UINT32 start, UINT32 end)
++{
++	pen_ram = ram;
++	pen_start = start;
++	pen_size = end - start + 1;
+ }
+ 
+ void E132XSBurnUntilInt()
+diff -ruN a/src/cpu/e132xs/e132xsfast.inc b/src/cpu/e132xs/e132xsfast.inc
+--- a/src/cpu/e132xs/e132xsfast.inc
++++ b/src/cpu/e132xs/e132xsfast.inc
+@@ -135,6 +135,20 @@
+ static inline void fast_masked(UINT8 *ptr, UINT32 data)
+ {
+ 	if (!(data & 0x8000)) *((UINT16*)ptr) = BURN_ENDIAN_SWAP_INT16((UINT16)data);
++}
++
++// video memory in which bytes with the value 0xff leave the old ones in place (E132XSMapPenWrite)
++static inline void fast_pen_byte(UINT8 *ptr, UINT32 data)
++{
++	if ((data & 0xff) != 0xff) *ptr = data;
++}
++
++static inline void fast_pen_dword(UINT8 *ptr, UINT32 data)
++{
++	fast_pen_byte(ptr + 1, data >> 24);
++	fast_pen_byte(ptr + 0, data >> 16);
++	fast_pen_byte(ptr + 3, data >> 8);
++	fast_pen_byte(ptr + 2, data);
+ }
+ 
+ static FAST_COLD INT32 fast_break(INT32 icount)
+@@ -181,6 +195,7 @@
+ 	do {                                                                    \
+ 		UINT32 a_ = (address); UINT32 v_ = (value); UINT8 *p_ = mem[1][a_ >> 12]; \
+ 		if (FAST_LIKELY(p_ != NULL)) p_[(a_ & 0xfff) ^ 1] = v_;             \
++		else if (a_ - pen_start < pen_size) fast_pen_byte(pen_ram + ((a_ - pen_start) ^ 1), v_); \
+ 		else F_HANDLER(fast_write_byte(a_, v_));                            \
+ 	} while (0)
+ #define F_WH(address, value)                                                \
+@@ -195,6 +210,7 @@
+ 		UINT32 a_ = (address) & ~3; UINT32 v_ = (value); UINT8 *p_ = mem[1][a_ >> 12]; \
+ 		if (FAST_LIKELY(p_ != NULL)) { v_ = (v_ << 16) | (v_ >> 16); *((UINT32*)(p_ + (a_ & 0xffe))) = BURN_ENDIAN_SWAP_INT32(v_); } \
+ 		else if (a_ - masked_start < masked_size && (p_ = mem[0][a_ >> 12]) != NULL) { fast_masked(p_ + (a_ & 0xffc), v_ >> 16); fast_masked(p_ + (a_ & 0xffc) + 2, v_); } \
++		else if (a_ - pen_start < pen_size) fast_pen_dword(pen_ram + (a_ - pen_start), v_); \
+ 		else F_HANDLER(fast_write_dword(a_, v_));                           \
+ 	} while (0)
+ 
+@@ -466,8 +482,13 @@
+ 				dp = mem[1][dst >> 12];
+ 				if (dp == NULL)
+ 				{
+-					if (st.size == 1 || dst - masked_start >= masked_size || (dp = mem[0][dst >> 12]) == NULL) break;
+-					masked = 1;
++					if (st.size != 2 && dst - pen_start < pen_size) {
++						dp = pen_ram + ((dst - pen_start) & ~0xfff);
++						masked = 2;
++					} else {
++						if (st.size == 1 || dst - masked_start >= masked_size || (dp = mem[0][dst >> 12]) == NULL) break;
++						masked = 1;
++					}
+ 				}
+ 				if (dp == code) break; // it might overwrite itself
+ 				dst_page = dst;
+@@ -499,8 +520,15 @@
+ 			}
+ 			else if (st.size == 1)
+ 			{
+-				dp[(dst & 0xfff) ^ 1] = v;
++				if (masked) fast_pen_byte(dp + ((dst & 0xfff) ^ 1), v);
++				else dp[(dst & 0xfff) ^ 1] = v;
+ 			}
++			else if (masked == 2)
++			{
++				UINT8 *d = dp + (dst & 0xffc);
++				fast_pen_dword(d, v);
++				if (st.size == 8) fast_pen_dword(d + 4, vf);
++			}
+ 			else if (masked)
+ 			{
+ 				UINT8 *d = dp + (dst & 0xffc);
+@@ -542,9 +570,113 @@
+ reject:
+ 	rejected[(branch >> 1) & 0xff] = key;
+ 	return 0;
++}
++
++// Sprite row with transparent pixels, the same compiler:
++//
++//   loop:  ldbu  v,[src]+1    cmpi v,0    bne draw
++//          addi  dst,1        addi counter,-1   bne loop    br out
++//   draw:  addi  counter,-1   dbne loop   (delay slot: stb [dst]+1,v)
++//
++// Both ways through it take 7 cycles and 6 instructions. fast_blit() is called when one of the
++// two branches back is taken and leaves everything as it is at the head of the loop, after at
++// least one more pixel; the last pixel is always left to the instructions. The branch itself
++// is still accounted for by the caller.
++
++struct fast_blit_state { INT32 cycles, intblock, length; };
++
++static __attribute__((noinline)) INT32 fast_blit(UINT32 *const L, UINT32 *const srp, UINT8 *const code, const UINT32 head, const UINT32 branch, const INT32 delayed, INT32 cycles, struct fast_blit_state *bs)
++{
++	if ((head & 0xffe) > 0x1000 - 24 || branch != head + (delayed ? 18 : 12)) return 0;
++
++	const UINT16 *const w = (const UINT16*)(code + (head & 0xffe));
++	#define W(n) ((UINT32)BURN_ENDIAN_SWAP_INT16(w[n]))
++	const UINT32 val = W(0) & 0x0f, src = (W(0) >> 4) & 0x0f, dst = (W(4) >> 4) & 0x0f, counter = (W(5) >> 4) & 0x0f;
++	if ((W(0) >> 8) != 0x97 || W(1) != 0x1001 || W(2) != (0x6200 | (val << 4)) || W(3) != 0xf308 ||
++		W(4) != (0x6a01 | (dst << 4)) || W(5) != (0x6b0f | (counter << 4)) || W(6) != 0xf373 || W(7) != 0xfc08 ||
++		W(8) != W(5) || W(9) != 0xe36d || W(10) != (0x9f00 | (dst << 4) | val) || W(11) != 0x1001) return 0;
++	#undef W
++	if (val == src || val == dst || val == counter || src == dst || src == counter || dst == counter) return 0;
++
++	const UINT32 fp = *srp >> 25;
++	#define LR(n) L[((n) + fp) & 63]
++	UINT32 n = LR(counter) - 1; // pixels that can be done here
++	if (delayed) cycles--;
++	if (cycles < 7 || LR(counter) < 2) return 0;
++	if (n > (UINT32)cycles / 7) n = (UINT32)cycles / 7;
++
++	UINT32 s = LR(src), d = LR(dst), v = LR(val), k = 0;
++	INT32 ib = bs->intblock, drawn = 0;
++
++	UINT8 *dp = mem[1][d >> 12], *sp = mem[0][s >> 12];
++	if (dp == NULL || dp == code || sp == NULL) return 0;
++
++	if (delayed)
++	{
++		dp[(d & 0xfff) ^ 1] = v;
++		d++;
++		ib = 1;
++		drawn = 1;
++	}
++
++	while (k < n)
++	{
++		// as far as both pages go
++		UINT32 m = n - k, left = 0x1000 - (s & 0xfff);
++		if (m > left) m = left;
++		left = 0x1000 - (d & 0xfff);
++		if (m > left) m = left;
++
++		if ((sp = mem[0][s >> 12]) == NULL || (dp = mem[1][d >> 12]) == NULL || dp == code) break;
++
++		const UINT8 *const a = sp + (s & 0xfff) - (s & 1); // the bytes of each half word are swapped
++		UINT8 *const b = dp + (d & 0xfff) - (d & 1);
++		const UINT32 so = s & 1, dof = d & 1;
++		INT32 last = -1;
++
++		for (UINT32 i = 0; i < m; i++)
++		{
++			v = a[(i + so) ^ 1];
++			if (v) { b[(i + dof) ^ 1] = v; last = i; }
++		}
++
++		if (last >= 0) { ib = 1 - 6 * (INT32)(m - 1 - last); drawn = (last == (INT32)m - 1); }
++		else { ib -= 6 * (INT32)m; drawn = 0; }
++		s += m; d += m; k += m;
++	}
++
++	if (k == 0 && !delayed) return 0;
++
++	LR(src) = s;
++	LR(dst) = d;
++	if (k)
++	{
++		const UINT32 c = LR(counter) - (k - 1), r = c - 1, minus = 0xffffffff;
++		UINT32 sr = *srp;
++		LR(val) = v;
++		LR(counter) = r;
++		F_ADDFLAGS(minus, c, r);
++		*srp = sr & ~0x10;
++	}
++	#undef LR
++
++	bs->cycles = k * 7 + (delayed ? 1 : 0);
++	bs->intblock = ib;
++	bs->length = drawn ? 2 : 1;
++	return 1;
+ }
+ 
+ // a short backward branch is taken: BNE and DBNE, both without extension word
++#define F_BLIT(target, isdelayed, base)                                     \
++	if (rel == ((isdelayed) ? -20 : -14) && (((target) ^ (opc + 6)) & 0xfffff000) == 0 && ((!m_timer_int_pending && !(ISR & 0x7f)) || !interrupt_waiting())) { \
++		struct fast_blit_state bs = { 0, (base), 0 };                       \
++		if (fast_blit(L, &sr, code, target, opc, isdelayed, ((icount - limit) >> m_clock_scale) - 16, &bs)) { \
++			pc = (target);                                                  \
++			icount -= bs.cycles << m_clock_scale;                           \
++			intblock = bs.intblock + 1;                                     \
++			NEXT(bs.length, (isdelayed) ? c1 : c2);                         \
++		}                                                                   \
++	}
+ #define F_LOOP(target, isdelayed)                                           \
+ 	if (rel < 0 && rel >= -24 && (((target) ^ (opc + 6)) & 0xfffff000) == 0 && ((!m_timer_int_pending && !(ISR & 0x7f)) || !interrupt_waiting())) { \
+ 		INT32 instrs = 0;                                                   \
+@@ -552,9 +684,9 @@
+ 		icount -= done << m_clock_scale;                                    \
+ 		intblock -= instrs;                                                 \
+ 	}
+-#define F_BNE() { F_PCREL() if (delayed) BAIL; if (!(sr & 2)) { pc += rel; if (len == 1) { F_LOOP(pc, 0) } sr &= ~0x10; NEXT(len, c2); } NEXT(len, c1); }
++#define F_BNE() { F_PCREL() if (delayed) BAIL; if (!(sr & 2)) { pc += rel; if (len == 1) { F_BLIT(pc, 0, intblock - 1) F_LOOP(pc, 0) } sr &= ~0x10; NEXT(len, c2); } NEXT(len, c1); }
+ #define F_DBNE() { F_PCREL() if (delayed) BAIL; if (!(sr & 2)) { \
+-	delay_pc = pc + rel; if (len == 1) { F_LOOP(delay_pc, 1) } delayed = 1; intblock = 3; ilc = len; icount -= c1; --intblock; \
++	delay_pc = pc + rel; if (len == 1) { F_BLIT(delay_pc, 1, 2) F_LOOP(delay_pc, 1) } delayed = 1; intblock = 3; ilc = len; icount -= c1; --intblock; \
+ 	if (icount <= limit) goto out; FETCH(); real_limit = limit; limit = 0x7fffffff; goto *table[op >> 8]; } NEXT(len, c1); }
+ 
+ #define F_BCC(cond) { F_PCREL() if (delayed) BAIL; if (cond) { pc += rel; sr &= ~0x10; NEXT(len, c2); } NEXT(len, c1); }
+diff -ruN a/src/cpu/e132xs_intf.h b/src/cpu/e132xs_intf.h
+--- a/src/cpu/e132xs_intf.h
++++ b/src/cpu/e132xs_intf.h
+@@ -45,6 +45,7 @@
+ INT32 E132XSInterruptActive();
+ void E132XSBurnUntilInt();
+ void E132XSMapMaskedWrite(UINT32 start, UINT32 end);
++void E132XSMapPenWrite(UINT8 *ram, UINT32 start, UINT32 end);
+ UINT32 E132XSGetPC(INT32);
+ void E132XSRunEnd();
+ void E132XSRunEndBurnAllCycles();
+diff -ruN a/src/burn/drv/pst90s/d_vegaeo.cpp b/src/burn/drv/pst90s/d_vegaeo.cpp
+--- a/src/burn/drv/pst90s/d_vegaeo.cpp
++++ b/src/burn/drv/pst90s/d_vegaeo.cpp
+@@ -62,6 +62,12 @@
+ 	if (todo > 0) mcs51Run(todo);
+ }
+ 
++static void set_vidrambank(INT32 data)
++{
++	vidrambank = (data & 1) * 0x14000;
++	E132XSMapPenWrite(DrvVidRAM + vidrambank, 0x80000000, 0x80013fff);
++}
++
+ static void vega_write_long(UINT32 address, UINT32 data)
+ {
+ 	if ((address & 0xffffff00) == 0xfc000000) {
+@@ -98,7 +104,7 @@
+ 		return;
+ 
+ 		case 0xfca00000:
+-			vidrambank = (data & 1) * 0x14000;
++			set_vidrambank(data);
+ 		return;
+ 	}
+ }
+@@ -134,7 +140,7 @@
+ 		return;
+ 
+ 		case 0xfca00000:
+-			vidrambank = (data & 1) * 0x14000;
++			set_vidrambank(data);
+ 		return;
+ 	}
+ }
+@@ -165,7 +171,7 @@
+ 		return;
+ 
+ 		case 0xfca00000:
+-			vidrambank = (data & 1) * 0x14000;
++			set_vidrambank(data);
+ 		return;
+ 	}
+ }
+@@ -290,7 +296,7 @@
+ 
+ 	qs1000_reset();
+ 
+-	vidrambank = 0;
++	set_vidrambank(0);
+ 	soundlatch = 0;
+ 
+ 	return 0;
+@@ -494,6 +500,10 @@
+ 
+ 		SCAN_VAR(vidrambank);
+ 		SCAN_VAR(soundlatch);
++
++		if (nAction & ACB_WRITE) {
++			set_vidrambank(vidrambank ? 1 : 0);
++		}
+ 	}
+ 
+ 	if (nAction & ACB_NVRAM) {

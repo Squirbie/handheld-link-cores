@@ -1,0 +1,445 @@
+diff --git a/Src/Memory/romMapperGameMaster2.c b/Src/Memory/romMapperGameMaster2.c
+index 651ddf6..a59a23d 100644
+--- a/Src/Memory/romMapperGameMaster2.c
++++ b/Src/Memory/romMapperGameMaster2.c
+@@ -47,6 +47,7 @@ typedef struct {
+     int sramEnabled;
+     int size;
+     int sramBank;
++    int sramPage[4];    /* 0: ROM, 1 or 2: that 4 KB half of the SRAM */
+     int romMapper[4];
+ } RomMapperGameMaster2;
+ 
+@@ -59,6 +60,8 @@ static void saveState(RomMapperGameMaster2* rm)
+     for (i = 0; i < 4; i++) {
+         sprintf(tag, "romMapper%d", i);
+         saveStateSet(state, tag, rm->romMapper[i]);
++        sprintf(tag, "sramPage%d", i);
++        saveStateSet(state, tag, rm->sramPage[i]);
+     }
+     
+     saveStateSet(state, "sramEnabled", rm->sramEnabled);
+@@ -81,11 +84,17 @@ static void loadState(RomMapperGameMaster2* rm)
+     rm->sramEnabled = saveStateGet(state, "sramEnabled", 0);
+     rm->sramBank    = saveStateGet(state, "sramBank",    0);
+ 
++    for (i = 0; i < 4; i++) {
++        /* older states only say whether bank 3 is SRAM */
++        sprintf(tag, "sramPage%d", i);
++        rm->sramPage[i] = saveStateGet(state, tag, i == 3 && rm->sramEnabled ? rm->sramBank + 1 : 0);
++    }
++
+     saveStateClose(state);
+ 
+     for (i = 0; i < 4; i++) {   
+-        if (rm->sramEnabled & (1 << (i + 2))) {
+-            slotMapPage(rm->slot, rm->sslot, rm->startPage + i, rm->sram + rm->sramBank * 0x2000, 1, 0);
++        if (rm->sramPage[i]) {
++            slotMapPage(rm->slot, rm->sslot, rm->startPage + i, rm->sram + (rm->sramPage[i] - 1) * 0x2000, 1, 0);
+         }
+         else {
+             slotMapPage(rm->slot, rm->sslot, rm->startPage + i, rm->romData + rm->romMapper[i] * 0x2000, 1, 0);
+@@ -127,11 +136,13 @@ static void write(RomMapperGameMaster2* rm, UInt16 address, UInt8 value)
+                 slotMapPage(rm->slot, rm->sslot, rm->startPage + bank, rm->sram, 1, 0);
+                 rm->sramBank = 0;
+             }
++            rm->sramPage[bank] = rm->sramBank + 1;
+         }
+         else {
+             value &= 0x0f;
+ 
+             rm->romMapper[bank] = value;
++            rm->sramPage[bank] = 0;
+             
+             slotMapPage(rm->slot, rm->sslot, rm->startPage + bank, rm->romData + ((int)value << 13), 1, 0);
+         }
+diff --git a/Src/Memory/romMapperMegaFlashRomScc.c b/Src/Memory/romMapperMegaFlashRomScc.c
+index d80099d..6a5fcfa 100644
+--- a/Src/Memory/romMapperMegaFlashRomScc.c
++++ b/Src/Memory/romMapperMegaFlashRomScc.c
+@@ -216,7 +216,7 @@ static void write(RomMapperMegaFlashRomScc* rm, UInt16 address, UInt8 value)
+     }
+ 
+     value &= rm->romMask;
+-    if (rm->romMapper[bank] != value || change) {
++    if (rm->flashPage[bank] != value || change) { /* romMapper is masked to 512 KB */
+         mapPage(rm, bank, value);
+     }
+ }
+diff --git a/libretro.c b/libretro.c
+index e2f790c..4698168 100644
+--- a/libretro.c
++++ b/libretro.c
+@@ -67,6 +67,24 @@ static unsigned char pad_keys[RETRO_DEVICE_ID_JOYPAD_R3 + 1];
+ #define BOOT_KEY_TIME ((UInt64)10 * boardFrequency() * 100000)
+ static unsigned char boot_key;
+ static UInt64 boot_key_end;
++
++/* On-screen keyboard. It opens with a RetroPad button that has the key "KEYBOARD".
++ * All of its state is in this struct, which goes into the save state. */
++#define OSK_BUTTON 255
++#define OSK_COLS   12
++#define OSK_ROWS   6
++#define OSK_SHIFT  1
++#define OSK_CTRL   2
++#define OSK_GRAPH  4
++static struct
++{
++   unsigned char open, x, y, top;  /* shown, selected key, at the top of the picture */
++   unsigned char mods;             /* SHIFT, CTRL and GRAPH stay down until the next key */
++   unsigned char key, button;      /* MSX key that is down, and the RetroPad button that holds it */
++   unsigned char repeat;
++   unsigned char last[2];          /* RetroPad buttons of the last frame */
++} osk;
++static bool osk_used;
+ static char msx_cartmapper[256];
+ static bool mapper_auto;
+ bool is_coleco, is_sega, is_spectra, is_auto, auto_rewind_cas;
+@@ -530,7 +548,7 @@ void retro_get_system_info(struct retro_system_info *info)
+ {
+    info->library_name     = "blueMSX";
+ #ifdef GIT_VERSION
+-   info->library_version  = "git" GIT_VERSION "-hbnp3";
++   info->library_version  = "git" GIT_VERSION "-hbnp4";
+ #else
+    info->library_version  = "svn";
+ #endif
+@@ -694,6 +712,7 @@ void retro_reset(void)
+ {
+    actionEmuResetSoft();
+    boot_key_end = boardSystemTime64() + BOOT_KEY_TIME;
++   memset(&osk, 0, sizeof(osk));
+ 
+    /* Apply mapper override on reset, force mapper detection again */
+    if (properties->media.carts[0].fileName[0]){
+@@ -737,6 +756,7 @@ static unsigned char key_from_name(const char *name)
+       { "V", EC_V }, { "W", EC_W }, { "X", EC_X }, { "Y", EC_Y }, { "Z", EC_Z },
+       { "Num 0", EC_NUM0 }, { "Num 1", EC_NUM1 }, { "Num 2", EC_NUM2 }, { "Num 3", EC_NUM3 }, { "Num 4", EC_NUM4 },
+       { "Num 5", EC_NUM5 }, { "Num 6", EC_NUM6 }, { "Num 7", EC_NUM7 }, { "Num 8", EC_NUM8 }, { "Num 9", EC_NUM9 },
++      { "KEYBOARD", OSK_BUTTON },
+    };
+    unsigned i;
+ 
+@@ -761,12 +781,17 @@ static void check_key_variables(void)
+    struct retro_variable var;
+    unsigned i;
+ 
++   osk_used = false;
+    for (i = 0; i < sizeof(buttons) / sizeof(buttons[0]); i++)
+    {
+       var.key   = buttons[i].key;
+       var.value = NULL;
+       pad_keys[buttons[i].id] = (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value) ? key_from_name(var.value) : 0;
++      if (pad_keys[buttons[i].id] == OSK_BUTTON)
++         osk_used = true;
+    }
++   if (!osk_used)
++      memset(&osk, 0, sizeof(osk));
+ 
+    var.key   = "bluemsx_boot_key";
+    var.value = NULL;
+@@ -1217,6 +1242,208 @@ UInt8 archJoystickGetState(int joystickNo)
+          (eventMap[EC_JOY1_BUTTON4] << 7));
+ }
+ 
++/* the keys of the on-screen keyboard, row by row; the space bar takes three places */
++static const struct { const char *label; unsigned char ec; } osk_map[OSK_ROWS][OSK_COLS] =
++{
++   { {"ESC",EC_ESC}, {"F1",EC_F1}, {"F2",EC_F2}, {"F3",EC_F3}, {"F4",EC_F4}, {"F5",EC_F5},
++     {"SEL",EC_SELECT}, {"STP",EC_STOP}, {"COD",EC_CODE}, {"INS",EC_INS}, {"DEL",EC_DEL}, {"BS",EC_BKSPACE} },
++   { {"1",EC_1}, {"2",EC_2}, {"3",EC_3}, {"4",EC_4}, {"5",EC_5}, {"6",EC_6},
++     {"7",EC_7}, {"8",EC_8}, {"9",EC_9}, {"0",EC_0}, {"-",EC_NEG}, {"^",EC_CIRCFLX} },
++   { {"Q",EC_Q}, {"W",EC_W}, {"E",EC_E}, {"R",EC_R}, {"T",EC_T}, {"Y",EC_Y},
++     {"U",EC_U}, {"I",EC_I}, {"O",EC_O}, {"P",EC_P}, {"@",EC_AT}, {"[",EC_LBRACK} },
++   { {"A",EC_A}, {"S",EC_S}, {"D",EC_D}, {"F",EC_F}, {"G",EC_G}, {"H",EC_H},
++     {"J",EC_J}, {"K",EC_K}, {"L",EC_L}, {";",EC_SEMICOL}, {":",EC_COLON}, {"]",EC_RBRACK} },
++   { {"Z",EC_Z}, {"X",EC_X}, {"C",EC_C}, {"V",EC_V}, {"B",EC_B}, {"N",EC_N},
++     {"M",EC_M}, {",",EC_COMMA}, {".",EC_PERIOD}, {"/",EC_DIV}, {"TAB",EC_TAB}, {"HOM",EC_CLS} },
++   { {"SHF",EC_LSHIFT}, {"CTL",EC_CTRL}, {"GRP",EC_GRAPH}, {"CAP",EC_CAPS}, {"",EC_SPACE}, {"SPACE",EC_SPACE},
++     {"",EC_SPACE}, {"\001",EC_LEFT}, {"\002",EC_UP}, {"\003",EC_DOWN}, {"\004",EC_RIGHT}, {"RET",EC_RETURN} },
++};
++
++/* 5x7 letters, one byte for each column, lowest bit at the top */
++static const unsigned char *osk_glyph(char c)
++{
++   static const struct { char c; unsigned char col[5]; } font[] = {
++      {'0',{0x3e,0x51,0x49,0x45,0x3e}}, {'1',{0x00,0x42,0x7f,0x40,0x00}}, {'2',{0x42,0x61,0x51,0x49,0x46}}, {'3',{0x21,0x41,0x45,0x4b,0x31}},
++      {'4',{0x18,0x14,0x12,0x7f,0x10}}, {'5',{0x27,0x45,0x45,0x45,0x39}}, {'6',{0x3c,0x4a,0x49,0x49,0x30}}, {'7',{0x01,0x71,0x09,0x05,0x03}},
++      {'8',{0x36,0x49,0x49,0x49,0x36}}, {'9',{0x06,0x49,0x49,0x29,0x1e}}, {'A',{0x7e,0x11,0x11,0x11,0x7e}}, {'B',{0x7f,0x49,0x49,0x49,0x36}},
++      {'C',{0x3e,0x41,0x41,0x41,0x22}}, {'D',{0x7f,0x41,0x41,0x22,0x1c}}, {'E',{0x7f,0x49,0x49,0x49,0x41}}, {'F',{0x7f,0x09,0x09,0x09,0x01}},
++      {'G',{0x3e,0x41,0x49,0x49,0x7a}}, {'H',{0x7f,0x08,0x08,0x08,0x7f}}, {'I',{0x00,0x41,0x7f,0x41,0x00}}, {'J',{0x20,0x40,0x41,0x3f,0x01}},
++      {'K',{0x7f,0x08,0x14,0x22,0x41}}, {'L',{0x7f,0x40,0x40,0x40,0x40}}, {'M',{0x7f,0x02,0x0c,0x02,0x7f}}, {'N',{0x7f,0x04,0x08,0x10,0x7f}},
++      {'O',{0x3e,0x41,0x41,0x41,0x3e}}, {'P',{0x7f,0x09,0x09,0x09,0x06}}, {'Q',{0x3e,0x41,0x51,0x21,0x5e}}, {'R',{0x7f,0x09,0x19,0x29,0x46}},
++      {'S',{0x46,0x49,0x49,0x49,0x31}}, {'T',{0x01,0x01,0x7f,0x01,0x01}}, {'U',{0x3f,0x40,0x40,0x40,0x3f}}, {'V',{0x1f,0x20,0x40,0x20,0x1f}},
++      {'W',{0x3f,0x40,0x38,0x40,0x3f}}, {'X',{0x63,0x14,0x08,0x14,0x63}}, {'Y',{0x07,0x08,0x70,0x08,0x07}}, {'Z',{0x61,0x51,0x49,0x45,0x43}},
++      {'-',{0x08,0x08,0x08,0x08,0x08}}, {'^',{0x04,0x02,0x01,0x02,0x04}}, {'@',{0x3e,0x41,0x5d,0x59,0x4e}}, {'[',{0x00,0x7f,0x41,0x41,0x00}},
++      {']',{0x00,0x41,0x41,0x7f,0x00}}, {';',{0x00,0x56,0x36,0x00,0x00}}, {':',{0x00,0x36,0x36,0x00,0x00}}, {',',{0x00,0x50,0x30,0x00,0x00}},
++      {'.',{0x00,0x60,0x60,0x00,0x00}}, {'/',{0x20,0x10,0x08,0x04,0x02}}, {'\001',{0x08,0x1c,0x2a,0x08,0x08}}, {'\002',{0x04,0x02,0x7f,0x02,0x04}},
++      {'\003',{0x10,0x20,0x7f,0x20,0x10}}, {'\004',{0x08,0x08,0x2a,0x1c,0x08}},
++   };
++   unsigned i;
++
++   for (i = 0; i < sizeof(font) / sizeof(font[0]); i++)
++      if (font[i].c == c)
++         return font[i].col;
++   return NULL;
++}
++
++/* Takes the RetroPad buttons of player 1 and gives back those that the game may see. */
++static uint16_t osk_input(uint16_t bits)
++{
++   static const struct { unsigned char button, ec; } shortcuts[] = {
++      { RETRO_DEVICE_ID_JOYPAD_B, EC_BKSPACE }, { RETRO_DEVICE_ID_JOYPAD_X, EC_SPACE }, { RETRO_DEVICE_ID_JOYPAD_START, EC_RETURN },
++      { RETRO_DEVICE_ID_JOYPAD_L, EC_LEFT }, { RETRO_DEVICE_ID_JOYPAD_R, EC_RIGHT },
++   };
++   const uint16_t pad  = (1 << RETRO_DEVICE_ID_JOYPAD_UP) | (1 << RETRO_DEVICE_ID_JOYPAD_DOWN) | (1 << RETRO_DEVICE_ID_JOYPAD_LEFT) | (1 << RETRO_DEVICE_ID_JOYPAD_RIGHT);
++   const uint16_t last = osk.last[0] | (osk.last[1] << 8);
++   const uint16_t hit  = bits & ~last;
++   bool move = false;
++   unsigned i;
++
++   osk.last[0] = bits & 0xff;
++   osk.last[1] = bits >> 8;
++
++   for (i = 0; i <= RETRO_DEVICE_ID_JOYPAD_R3; i++)
++      if (pad_keys[i] == OSK_BUTTON && (hit & (1 << i)))
++      {
++         osk.open = !osk.open;
++         osk.mods = 0;
++         osk.key  = 0;
++         /* what is held now must not reach the game when the keyboard closes */
++         return 0;
++      }
++   if (!osk.open)
++      return bits;
++
++   if (osk.key && !(bits & (1 << osk.button)))
++   {
++      osk.key  = 0;
++      osk.mods = 0;
++   }
++
++   if (hit & pad)
++   {
++      move       = true;
++      osk.repeat = 18;
++   }
++   else if ((bits & pad) && osk.repeat && --osk.repeat == 0)
++   {
++      move       = true;
++      osk.repeat = 5;
++   }
++   if (move && !osk.key)
++   {
++      const unsigned char now = osk_map[osk.y][osk.x].ec;
++      if (bits & (1 << RETRO_DEVICE_ID_JOYPAD_UP))
++         osk.y = (osk.y + OSK_ROWS - 1) % OSK_ROWS;
++      else if (bits & (1 << RETRO_DEVICE_ID_JOYPAD_DOWN))
++         osk.y = (osk.y + 1) % OSK_ROWS;
++      else
++         do
++            osk.x = (osk.x + ((bits & (1 << RETRO_DEVICE_ID_JOYPAD_LEFT)) ? OSK_COLS - 1 : 1)) % OSK_COLS;
++         while (osk_map[osk.y][osk.x].ec == now);
++   }
++
++   if (hit & ((1 << RETRO_DEVICE_ID_JOYPAD_L2) | (1 << RETRO_DEVICE_ID_JOYPAD_R2)))
++      osk.top = !osk.top;
++   if (hit & (1 << RETRO_DEVICE_ID_JOYPAD_Y))
++      osk.mods ^= OSK_SHIFT;
++   if (!osk.key)
++   {
++      if (hit & (1 << RETRO_DEVICE_ID_JOYPAD_A))
++      {
++         const unsigned char ec = osk_map[osk.y][osk.x].ec;
++         if (ec == EC_LSHIFT)
++            osk.mods ^= OSK_SHIFT;
++         else if (ec == EC_CTRL)
++            osk.mods ^= OSK_CTRL;
++         else if (ec == EC_GRAPH)
++            osk.mods ^= OSK_GRAPH;
++         else
++         {
++            osk.key    = ec;
++            osk.button = RETRO_DEVICE_ID_JOYPAD_A;
++         }
++      }
++      else
++         for (i = 0; i < sizeof(shortcuts) / sizeof(shortcuts[0]); i++)
++            if (hit & (1 << shortcuts[i].button))
++            {
++               osk.key    = shortcuts[i].ec;
++               osk.button = shortcuts[i].button;
++               break;
++            }
++   }
++   return 0;
++}
++
++static void osk_press_keys(void)
++{
++   if (!osk.open)
++      return;
++   if (osk.key)
++      eventMap[osk.key] = 1;
++   if (osk.mods & OSK_SHIFT)
++      eventMap[EC_LSHIFT] = 1;
++   if (osk.mods & OSK_CTRL)
++      eventMap[EC_CTRL] = 1;
++   if (osk.mods & OSK_GRAPH)
++      eventMap[EC_GRAPH] = 1;
++}
++
++static void osk_fill(uint16_t *out, unsigned pitch, unsigned w, unsigned h, uint16_t color)
++{
++   unsigned x, y;
++   for (y = 0; y < h; y++)
++      for (x = 0; x < w; x++)
++         out[y * pitch + x] = color;
++}
++
++static void osk_draw(uint16_t *out, unsigned w, unsigned h, unsigned pitch)
++{
++   const unsigned sx = w > 400 ? 2 : 1, sy = h > 300 ? 2 : 1;
++   const unsigned cw = 21 * sx, ch = 11 * sy;
++   unsigned x, y, n, i, j;
++
++   if (w < OSK_COLS * cw + 2 * sx || h < OSK_ROWS * ch + 6 * sy)
++      return;
++   out += (w - OSK_COLS * cw) / 2 + (osk.top ? 3 * sy : h - OSK_ROWS * ch - 3 * sy) * pitch;
++   osk_fill(out - sx - sy * pitch, pitch, OSK_COLS * cw + sx, OSK_ROWS * ch + sy, 0x0000);
++
++   for (y = 0; y < OSK_ROWS; y++)
++      for (x = 0; x < OSK_COLS; x += n)
++      {
++         const unsigned char ec = osk_map[y][x].ec;
++         const char *label      = osk_map[y][x].label;
++         bool selected          = false, down;
++         uint16_t face, ink;
++         uint16_t *key          = out + y * ch * pitch + x * cw, *text;
++         size_t len;
++
++         for (n = 0; x + n < OSK_COLS && osk_map[y][x + n].ec == ec; n++)
++         {
++            if (osk.y == y && osk.x == x + n)
++               selected = true;
++            if (osk_map[y][x + n].label[0])
++               label = osk_map[y][x + n].label;
++         }
++         down = ec == osk.key || (ec == EC_LSHIFT && (osk.mods & OSK_SHIFT)) || (ec == EC_CTRL && (osk.mods & OSK_CTRL)) || (ec == EC_GRAPH && (osk.mods & OSK_GRAPH));
++         face = down ? 0xfd20 : selected ? 0xffff : 0x31a6;
++         ink  = down || selected ? 0x0000 : 0xffff;
++         osk_fill(key, pitch, n * cw - sx, ch - sy, face);
++         if (down && selected)
++            osk_fill(key + (ch - 2 * sy) * pitch, pitch, n * cw - sx, sy, 0xffff);
++
++         len  = strlen(label);
++         text = key + (n * cw - (unsigned)len * 6 * sx) / 2 + 2 * sy * pitch;
++         for (i = 0; i < len; i++)
++         {
++            const unsigned char *g = osk_glyph(label[i]);
++            for (j = 0; g && j < 5 * 7; j++)
++               if (g[j / 7] & (1 << (j % 7)))
++                  osk_fill(text + (i * 6 + j / 7) * sx + (j % 7) * sy * pitch, pitch, sx, sy, ink);
++         }
++      }
++}
++
+ void retro_run(void)
+ {
+    int i,j;
+@@ -1402,6 +1629,9 @@ void retro_run(void)
+    else
+    {
+       /* MSX Input Part */
++      if (osk_used && input_devices[0] == RETRO_DEVICE_JOYPAD)
++         joypad_bits[0] = osk_input(joypad_bits[0]);
++
+       for (i = 0; i < MAX_PADS; i++)
+       {
+          switch (input_devices[i])
+@@ -1430,9 +1660,10 @@ void retro_run(void)
+             for (i = EC_JOY1_UP; i <= EC_JOY1_BUTTON6; i++)
+                if (btn_map[i] == j)
+                   eventMap[i] = 0;
+-            if (joypad_bits[0] & (1 << j))
++            if ((joypad_bits[0] & (1 << j)) && pad_keys[j] != OSK_BUTTON)
+                eventMap[pad_keys[j]] = 1;
+          }
++         osk_press_keys();
+       }
+ 
+       if (boot_key && boardSystemTime64() < boot_key_end)
+@@ -1480,11 +1711,20 @@ void retro_run(void)
+    boardInfo.run(boardInfo.cpuRef);   
+    RETRO_PERFORMANCE_STOP(core_retro_run);
+ 
+-   if (!use_overscan)
+-      video_cb(image_buffer + 8 + (image_buffer_current_width * sizeof(uint16_t) * (12 - (msx2_dif / 2))),
+-         image_buffer_current_width - 16, image_buffer_height - 48 + (msx2_dif * 2), image_buffer_current_width * sizeof(uint16_t));
+-   else
+-      video_cb(image_buffer, image_buffer_current_width, image_buffer_height, image_buffer_current_width * sizeof(uint16_t));
++   {
++      uint16_t *out  = image_buffer;
++      unsigned out_w = image_buffer_current_width, out_h = image_buffer_height;
++
++      if (!use_overscan)
++      {
++         out   += 8 + (image_buffer_current_width * sizeof(uint16_t) * (12 - (msx2_dif / 2)));
++         out_w -= 16;
++         out_h += (msx2_dif * 2) - 48;
++      }
++      if (osk.open && !is_coleco)
++         osk_draw(out, out_w, out_h, image_buffer_current_width);
++      video_cb(out, out_w, out_h, image_buffer_current_width * sizeof(uint16_t));
++   }
+ 
+ }
+ 
+@@ -1625,6 +1865,9 @@ bool retro_serialize(void *data, size_t size)
+    size_t total;
+ 
+    boardSaveState("mem0",0);
++   /* only with a button for the on-screen keyboard, so all other states stay as they were */
++   if (osk_used)
++      zipSaveFile("mem0", "osk", 1, &osk, sizeof(osk));
+    memZipFile = memZipFileFind("mem0");
+    if (!memZipFile)
+       return false;
+@@ -1712,6 +1955,19 @@ bool retro_unserialize(const void *data, size_t size)
+       zipSaveFile("mem0", filename, 1, (void*)data, sz );
+       data     = (char*)data + sz;
+    }
++   memset(&osk, 0, sizeof(osk));
++   {
++      int osk_size = 0;
++      void *osk_data = osk_used ? zipLoadFile("mem0", "osk", &osk_size) : NULL;
++      if (osk_data)
++      {
++         if (osk_size == sizeof(osk))
++            memcpy(&osk, osk_data, sizeof(osk));
++         free(osk_data);
++         if (osk.x >= OSK_COLS || osk.y >= OSK_ROWS || osk.button > RETRO_DEVICE_ID_JOYPAD_R3)
++            memset(&osk, 0, sizeof(osk));
++      }
++   }
+    saveStateCreateForRead("mem0");
+    /* [hbnp1] 불러오기 전 시간줄의 타이머를 모두 지운 뒤 장치들이 저장된 타이머를 다시 걸게 한다
+     * (blueMSX 자체 되감기 boardRewind 와 같은 순서). 안 지우면 옛 타이머가 엉뚱한 때 터져
+diff --git a/libretro_core_options.h b/libretro_core_options.h
+index 5939b79..74d621e 100644
+--- a/libretro_core_options.h
++++ b/libretro_core_options.h
+@@ -98,11 +98,12 @@ extern "C" {
+          { "Num 7", NULL }, \
+          { "Num 8", NULL }, \
+          { "Num 9", NULL }, \
++         { "KEYBOARD", "On-Screen Keyboard" }, \
+          { NULL, NULL },
+ 
+ #define HB_KEY_OPTION(key, button) \
+    { "bluemsx_key_" key, "MSX Key on RetroPad " button, \
+-     "Press this MSX key with the RetroPad " button " button of player 1, instead of what the button does on an MSX joystick. For games that need a keyboard.", \
++     "Press this MSX key with the RetroPad " button " button of player 1, instead of what the button does on an MSX joystick. For games that need a keyboard. On-Screen Keyboard opens and closes a keyboard on the picture.", \
+      { HB_KEY_VALUES }, "none" }
+ 
+ struct retro_core_option_definition option_defs_us[] = {

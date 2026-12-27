@@ -1,0 +1,12 @@
+diff -ruN a/src/burn/drv/taito/d_undrfire.cpp b/src/burn/drv/taito/d_undrfire.cpp
+--- a/src/burn/drv/taito/d_undrfire.cpp
++++ b/src/burn/drv/taito/d_undrfire.cpp
+@@ -62,7 +62,7 @@
+ 
+ 	{"P2 Coin",			BIT_DIGITAL,	TaitoInputPort3 + 3,	"p2 coin"	},
+ 
+-	{"Freeze",			BIT_DIGITAL,	TaitoInputPort1 + 3,	"p1 fire 5"	},
++	{"Freeze",			BIT_DIGITAL,	TaitoInputPort1 + 3,	"service2"	},
+ 	{"Reset",			BIT_DIGITAL,	&TaitoReset,			"reset"		},
+ 	{"Service",			BIT_DIGITAL,	TaitoInputPort3 + 1,	"service"	},
+ 	{"Service Mode",	BIT_DIGITAL,	TaitoInputPort3 + 0,	"diag"	    },
