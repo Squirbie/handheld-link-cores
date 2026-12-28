@@ -9,9 +9,9 @@
 | | |
 |---|---|
 | Core file | `genesisplusgx_libretro.so` (linux aarch64, 6,026,104 bytes, stripped) |
-| Version | `v1.7.4-302fe82-hb2` as reported by the core (core name `Genesis Plus GX`) |
-| md5 | `5ad3429062b54b4019702b0488238ad1` |
-| sha256 | `ddf2d9859a86337b57fc842b048eb0b11e212b9809f9eee6d1d28d6473e29cba` |
+| Version | `v1.7.4-302fe82-hb3` as reported by the core (core name `Genesis Plus GX`) |
+| md5 | `ffd7f6bde946ffb23fea11a1a2b13163` |
+| sha256 | `d28b2aa44b8165526699f75d3b5b0f10c319c4dc22a52142aad1551055842b8d` |
 | Upstream | [libretro/Genesis-Plus-GX](https://github.com/libretro/Genesis-Plus-GX) @ [`302fe82`](https://github.com/libretro/Genesis-Plus-GX/commit/302fe82fccbe2e036c3e13891db6513982a497ac) (2024-02-27), the commit of KNULLI's stock core |
 | License | Genesis Plus GX License: **non-commercial, so it may not be sold**, and modified versions must ship complete source (see the License section below) |
 | Tested on | Anbernic RG35XX Pro · KNULLI |
@@ -20,18 +20,20 @@
 
 - **What was wrong.** A save state of Genesis Plus GX is meant to let you continue a game, and for that it is good enough. It leaves out a few small counters, though. Netplay asks for more: after going back, the replayed frames have to come out exactly as they do on the other device. Because of the missing counters they did not. A timer in the game ticked at a slightly different moment, the random numbers went another way, and the two players were no longer looking at the same match.
 - **How often.** We ran the 82 Mega Drive games for two or more players on our list, went back eight frames every 60 frames and compared every picture a player would see with a run that never went back. **14 of the 82 games showed something different**, up to every single frame from then on. The save state was different in 81 of them. The newest upstream version we built (`5d0164b`, 2026-12-25) gave 12 and 81.
-- **After the fix: 0 and 0.** The same test, starting at four different points of each game (frames 60, 600, 1500 and 3000), gives the same pictures and the same states in all 82 games. 47 Master System and SG-1000 games are the same too, as they already were before.
+- **After the fix: 0 and 0.** The same test, starting at four different points of each game (frames 60, 600, 1500 and 3000), gives the same pictures and the same states in all 82 games. The 15 Master System games on our list are the same too.
+- **SG-1000 (hb3, 2026-12-29).** An earlier version of this page said the SG-1000 games had no problem. That was wrong. Our test went back in time inside a single run of the core, and it could not show this one. In a second test another copy of the core joins a running game from its state, the way a netplay guest does, and there 14 of 32 SG-1000 games drifted apart. The state did not say whether the pause button was being held, so the two sides disagreed about when it was pressed. With the third patch all 32 stay the same.
 - **The sound clicks less.** Loading a state used to empty the sound resampler, so netplay and run-ahead made small clicks. For those two uses the core now keeps the resampler as it was.
 - **Playing alone is unchanged.** Without netplay or run-ahead the picture and the sound are the same as before, frame by frame.
 
 ## What we changed
 
-Two patches on top of `302fe82`:
+Three patches on top of `302fe82`:
 
 | Order | File | What it does |
 |---|---|---|
 | 1 | [`0001-vdp-fifo-timing-during-dma.patch`](patches/0001-vdp-fifo-timing-during-dma.patch) | Taken from upstream, which rewrote the timing of the VDP's write queue during DMA after our base commit. |
 | 2 | [`0002-netplay-complete-states-and-sound.patch`](patches/0002-netplay-complete-states-and-sound.patch) | Ours. Completes the state and keeps the sound resampler during netplay and run-ahead. |
+| 3 | [`0003-pause-button-in-the-state.patch`](patches/0003-pause-button-in-the-state.patch) | Ours. Puts the held pause button of the SG-1000 and Master System in the state. |
 
 What the second patch adds to a state:
 
@@ -57,7 +59,7 @@ Download `md-genesisplusgx-linux-aarch64.zip` from [Releases](https://github.com
 ```sh
 HB=/userdata/system/hanbang_cores/genesisplusgx_libretro.so
 mkdir -p /userdata/system/hanbang_cores
-cat > $HB.new < genesisplusgx_libretro.so       # check that its md5 is 5ad34290… first
+cat > $HB.new < genesisplusgx_libretro.so       # check that its md5 is ffd7f6bd… first
 chmod 755 $HB.new && mv -f $HB.new $HB && sync
 mount -o remount,rw /
 ln -sfn $HB /usr/lib/libretro/genesisplusgx_libretro.so
@@ -79,7 +81,8 @@ cd Genesis-Plus-GX
 git checkout 302fe82fccbe2e036c3e13891db6513982a497ac
 patch -p1 --binary < /path/to/patches/0001-vdp-fifo-timing-during-dma.patch
 patch -p1 --binary < /path/to/patches/0002-netplay-complete-states-and-sound.patch
-make -f Makefile.libretro platform=unix CC="cc -mcpu=cortex-a53" GIT_VERSION="-302fe82-hb2"      # Debian 12 aarch64, gcc 12
+patch -p1 --binary < /path/to/patches/0003-pause-button-in-the-state.patch
+make -f Makefile.libretro platform=unix CC="cc -mcpu=cortex-a53" GIT_VERSION="-302fe82-hb3"      # Debian 12 aarch64, gcc 12
 strip genesis_plus_gx_libretro.so
 # KNULLI calls the file genesisplusgx_libretro.so
 ```
@@ -98,4 +101,4 @@ Not sent. The original author closed a pull request for two of these values in O
 
 ## License
 
-Genesis Plus GX is under its own **non-commercial license** ([`LICENSES/Genesis-Plus-GX_LICENSE.txt`](../../LICENSES/Genesis-Plus-GX_LICENSE.txt)): it may not be sold or used commercially, and modified versions must come with their complete source. The upstream commit above plus these two patches is the complete source of this file, and the patches are under the same terms.
+Genesis Plus GX is under its own **non-commercial license** ([`LICENSES/Genesis-Plus-GX_LICENSE.txt`](../../LICENSES/Genesis-Plus-GX_LICENSE.txt)): it may not be sold or used commercially, and modified versions must come with their complete source. The upstream commit above plus these three patches is the complete source of this file, and the patches are under the same terms.

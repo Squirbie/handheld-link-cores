@@ -8,10 +8,10 @@
 
 | | |
 |---|---|
-| 코어 파일 | `fceumm_libretro.so` (리눅스 aarch64, 4,261,896 바이트, strip 안 한 파일) |
-| 판 | 코어가 알리는 판 `(SVN)-63643ba-hb3` (코어 이름 `FCEUmm`) |
-| md5 | `e53ae89d5cf36050d76ca9aaee46e8eb` |
-| sha256 | `007f430c95c27f8a2469170be3d6e1d14c6006ee9dee0da6de3b271542f061cd` |
+| 코어 파일 | `fceumm_libretro.so` (리눅스 aarch64, 4,261,968 바이트, strip 안 한 파일) |
+| 판 | 코어가 알리는 판 `(SVN)-63643ba-hb5` (코어 이름 `FCEUmm`) |
+| md5 | `f753d98ce2e3d75142c4fe0d5eda1d79` |
+| sha256 | `79bb10c6ad2c6131688483cfd4d9d5bec872a9e454a2fde58fac009bdf156670` |
 | 원본 | [libretro/libretro-fceumm](https://github.com/libretro/libretro-fceumm) `63643ba` ("Remove FCEUD_SoundToggle", 2024-01-25). 시험한 기기에 든 순정 FCEUmm 도 같은 커밋이에요 |
 | 라이선스 | GPL-2.0-or-later (GPL 2.0 이상) |
 | 시험한 기기 | Anbernic RG35XX Pro · KNULLI |
@@ -38,9 +38,21 @@
 - **고친 것.** 프로그램이 딱 512KB 이고 그림 롬이 있는 카트리지이면, 고정된 두 칸을 롬 전체의 맨 끝 두 칸에서 가져와요. 칸을 고르는 레지스터는 전처럼 앞쪽 32칸 가운데서 골라요. 크기가 다른 롬은 예전 길 그대로예요.
 - **결과.** 두 게임 모두 기기에서 켜져요. 이름을 적는 화면과 첫 장면까지 확인했어요. 우리 목록의 패미컴 · 디스크 시스템 파일 306개를 앞 판과 이 판으로 2,400프레임씩 버튼을 누르며 돌려 보니, 304개는 모든 프레임이 똑같았고 달라진 둘이 바로 이 게임들이에요.
 
+### 넷플레이용 상태 (hb4, 2026-12-29)
+
+- **뭐가 문제였나.** 넷플레이는 한 기기의 상태를 다른 기기에 그대로 옮겨요. 그런데 작은 값 두 가지가 상태에 없었어요. 매퍼 64 는 IRQ 박자를 넷으로 나누는데 그 나눗셈이 어디까지 갔는지를 담지 않아서 'Skull & Crossbones' 가 서로 달라졌어요. 디스크 시스템에서는 디스크 넣기 · 바꾸기 버튼을 누르고 있는지를 담지 않아서 한쪽에서만 디스크가 두 번 바뀔 수 있었어요. 이 버튼을 쓴 뒤에는 'Super Lode Runner' 두 편과 'Moero TwinBee' 가 서로 다르게 흘러갔어요.
+- **고친 것.** 두 값을 모두 상태에 담아요. 전에 저장한 상태도 그대로 열려요.
+- **결과.** 저희 목록에서 둘이 하는 패미컴 · 디스크 시스템 게임 105개에, 하고 있는 중간에 다른 코어가 들어와 넷플레이처럼 되감으며 이어 하게 했어요. 세 시점에서 모두 해 보니 서로 어긋나는 게임이 없었어요.
+
+### 저장을 불러온 뒤 글자가 깨지던 것 (hb5, 2026-12-29)
+
+- **뭐가 문제였나.** 매퍼 19(남코 163)에서는 칩의 램을 꺼 둔 채로 `$E0` 이상의 칸 번호를 쓸 수 있어요. 그러면 FCEUmm 은 전에 보여 주던 칸을 그대로 두는데, 상태에는 새로 쓴 번호만 들어 있었어요. 그래서 게임을 새로 켜고 저장을 불러오면 엉뚱한 칸이 그려졌어요. '여신전생 2' 한글화 롬에서는 혼자 할 때도 글자가 절반쯤 초록 무늬로 바뀌었어요.
+- **고친 것.** 화면 여덟 칸이 실제로 무엇을 보여 주고 있는지도 상태에 담아요.
+- **결과.** 이 게임의 저장을 세 시점에서 불러와 뒤이은 300프레임을 견줬어요. 고치기 전에는 첫 시점에서 300프레임이 모두 달랐고, 지금은 하나도 다르지 않아요. 저희가 가진 다른 매퍼 19 게임 셋과 2인용 105개는 전과 같아요. 옛 판으로 저장한 것도 열리지만 빠진 값은 들어 있지 않아서, 게임이 글자를 다시 그릴 때까지는 깨진 채로 보여요.
+
 ## 무엇을 고쳤나
 
-패치는 세 장이에요. 첫째는 [`patches/mapper14_wram.patch`](patches/mapper14_wram.patch), `src/mappers/mapper014.c` 두 곳이에요. 우리가 넣은 주석은 `hanbang:` 으로 시작하는데, '우리가 고친 곳' 표시일 뿐이에요.
+패치는 네 장이에요. 첫째는 [`patches/mapper14_wram.patch`](patches/mapper14_wram.patch), `src/mappers/mapper014.c` 두 곳이에요. 우리가 넣은 주석은 `hanbang:` 으로 시작하는데, '우리가 고친 곳' 표시일 뿐이에요.
 
 1. `UNLSL1632_Init` 에서 `GenMMC3_Init(info, 256, 512, 0, 0)` 를 `GenMMC3_Init(info, 512, 512, 8, info->battery)` 로 바꿔요. 프로그램 크기는 256 → 512KB, 작업용 램은 0 → 8KB 이고, 배터리는 롬 머리 값을 따라요.
 2. `UNLSL1632Power` 에서 쓰기 처리 `SetWriteHandler(0x4100, 0xFFFF, UNLSL1632CMDWrite)` 를 `0x4100`~`0x5FFF` 와 `0x8000`~`0xFFFF` 둘로 나눠요. 그러면 `$6000`~`$7FFF` 는 `GenMMC3Power` 가 정해 둔 작업용 램 처리에 맡겨져요.
@@ -181,7 +193,7 @@
 ```sh
 HB=/userdata/system/hanbang_cores/fceumm_libretro.so
 mkdir -p /userdata/system/hanbang_cores
-cat > $HB.new < fceumm_libretro.so       # md5 가 e53ae89d… 인지 먼저 확인하세요
+cat > $HB.new < fceumm_libretro.so       # md5 가 f753d98c… 인지 먼저 확인하세요
 chmod 755 $HB.new && mv -f $HB.new $HB && sync
 mount -o remount,rw /
 ln -sfn $HB /usr/lib/libretro/fceumm_libretro.so
@@ -207,11 +219,12 @@ git checkout 63643ba02c8eaea15dbe167ef907f3da7a3e6fd7
 patch -p1 < /path/to/patches/mapper14_wram.patch
 patch -p1 < /path/to/patches/mapper176_fs005_wram.patch
 patch -p1 < /path/to/patches/vrc4_512k_prg.patch
-make -f Makefile.libretro platform=unix GIT_VERSION="-63643ba-hb3"      # Debian 12 aarch64, gcc 12, -O2
+patch -p1 --binary < /path/to/patches/netplay_states.patch
+make -f Makefile.libretro platform=unix GIT_VERSION="-63643ba-hb5"      # Debian 12 aarch64, gcc 12, -O2
 # → fceumm_libretro.so
 ```
 
-- 코어가 알리는 판 글자 `(SVN)-63643ba-hb3` 는 `GIT_VERSION` 으로 넣은 거예요. 레트로아크 넷플레이는 코어 **이름**(`FCEUmm`)만 같으면 붙고 판 글자가 다르면 경고만 하므로(레트로아크 소스 확인), 아직 순정인 기기와도 붙어요.
+- 코어가 알리는 판 글자 `(SVN)-63643ba-hb5` 는 `GIT_VERSION` 으로 넣은 거예요. 레트로아크 넷플레이는 코어 **이름**(`FCEUmm`)만 같으면 붙고 판 글자가 다르면 경고만 하므로(레트로아크 소스 확인), 아직 순정인 기기와도 붙어요.
 - 개발 때 가상 머신(Debian 12, gcc 12.2.0, `-O2`)에서 빌드했어요. CPU 플래그는 따로 주지 않았어요. 2026-12-25 에 위 명령을 첫 패치만 걸고 `hb1` 이름으로 돌려 보니, 앞 릴리즈 파일이 바이트까지 똑같이 나왔어요.
 
 ## 패치
@@ -220,7 +233,8 @@ make -f Makefile.libretro platform=unix GIT_VERSION="-63643ba-hb3"      # Debian
 |---|---|---|
 | 1 | [`mapper14_wram.patch`](patches/mapper14_wram.patch) | 매퍼 14 에 작업용 램 8KB 를 붙이고 매퍼 레지스터 쓰기 구간을 나눠 `$6000`~`$7FFF` 가 램에 닿게 해요(`src/mappers/mapper014.c` 두 곳). 이 패치만 건 빌드가 `hb1`, md5 `d944c5c6451efea1aaab950317886426` 이에요 |
 | 2 | [`mapper176_fs005_wram.patch`](patches/mapper176_fs005_wram.patch) | 매퍼 176 서브매퍼 2 가 `$5000`~`$5FFF` 의 늘린 작업용 램을 읽게 해요(`src/mappers/mapper176.c`). 앞의 둘을 건 빌드가 `hb2`, md5 `086d17747d3922b1939ea85b5279fe53` 이에요 |
-| 3 | [`vrc4_512k_prg.patch`](patches/vrc4_512k_prg.patch) | 매퍼 21 · 25 에서 프로그램이 512KB 이면 고정된 두 칸을 롬의 맨 끝에서 가져와요(`src/mappers/hw/vrc2and4.c`). 셋 다 건 빌드가 `hb3`, md5 `e53ae89d5cf36050d76ca9aaee46e8eb` 이에요 |
+| 3 | [`vrc4_512k_prg.patch`](patches/vrc4_512k_prg.patch) | 매퍼 21 · 25 에서 프로그램이 512KB 이면 고정된 두 칸을 롬의 맨 끝에서 가져와요(`src/mappers/hw/vrc2and4.c`). 앞의 셋을 건 빌드가 `hb3`, md5 `e53ae89d5cf36050d76ca9aaee46e8eb` 이에요 |
+| 4 | [`netplay_states.patch`](patches/netplay_states.patch) | 매퍼 64 의 IRQ 나눗셈, 누르고 있는 디스크 버튼, 매퍼 19 가 실제로 보여 주는 그림 칸을 상태에 담고(`src/mappers/mapper064.c` · `src/mappers/mapper210.c` · `src/fds.c` · `src/fds.h` · `libretro/libretro.c`), 조금 작은 옛 상태도 받아요. 네 장을 다 건 빌드가 `hb5`, md5 `f753d98ce2e3d75142c4fe0d5eda1d79` 이에요 |
 
 - **확인함**(웹, 2026-10-29): 원본 `63643ba` 의 `src/mappers/mapper014.c`(110줄)에 패치가 지우는 두 줄 — `SetWriteHandler(0x4100, 0xFFFF, UNLSL1632CMDWrite);` 와 `GenMMC3_Init(info, 256, 512, 0, 0);` — 이 그대로 있어요.
 - **확인함**(2026-12-25): `hb1` 과 `hb2` 를 나란히 빌드해 부품 파일(.o) 322개를 모두 견줬더니 **`mapper176.o` 와 `libretro.o`(판 글자) 둘만 달랐어요.** 다른 매퍼는 전과 같은 코드예요. 같은 매퍼 176 을 쓰는 'Hiryuu no Ken II' · 'Hiryuu no Ken Special' 한글화 롬(서브매퍼 0)도 전처럼 켜지고, 'Hiryuu no Ken Special' 은 두 기기 넷플레이에서 초당 59프레임으로 똑같이 맞물렸어요.

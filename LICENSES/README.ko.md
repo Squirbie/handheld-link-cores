@@ -16,6 +16,7 @@
 | Genesis Plus GX | `Genesis-Plus-GX_LICENSE.txt` | **비상업** · 고친 판은 소스 전체 공개 |
 | blueMSX | `blueMSX-libretro_license.txt` | 파일마다 다름(BSD 계열 · GPL · zlib 등) |
 | FCEUmm | `libretro-fceumm_Copying` | GPL-2.0 |
+| PCSX ReARMed | `pcsx_rearmed_COPYING` | GPL-2.0 |
 | DOSBox Pure | `dosbox-pure_LICENSE` | GPL-2.0 |
 | MAME 2003-Plus | `mame2003-plus-libretro_LICENSE.md` | **비상업**(MAME 옛 라이선스) |
 | FinalBurn Neo | `FBNeo_src_license.txt`(+ `FBNeo_LICENSE.md`) | **비상업** · 소스 고침 공개 · 원문 그대로 함께 |

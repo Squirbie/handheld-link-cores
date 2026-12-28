@@ -1,0 +1,72 @@
+diff --git a/core/state.c b/core/state.c
+index 48acd219..e4ccec3d 100644
+--- a/core/state.c
++++ b/core/state.c
+@@ -51,6 +51,7 @@
+ */
+ static const char extra_id[4] = {'E','X','T','1'};
+ static const char sram_id[4] = {'S','R','A','M'};
++static const char pause_id[4] = {'P','A','U','S'};
+ 
+ int state_with_sram = 0;
+ 
+@@ -85,6 +86,10 @@ static int extra_context_save(unsigned char *state)
+     bufferptr += 4;
+   }
+ 
++  /* 8-bit systems: the pause button is edge-triggered, so whether it was already held counts */
++  save_param(pause_id, 4);
++  save_param(&pause_b, sizeof(pause_b));
++
+   return bufferptr;
+ }
+ 
+@@ -122,6 +127,21 @@ static int extra_context_load(unsigned char *state)
+     bufferptr += 4;
+     load_param(sram.sram, 0x10000);
+   }
++  else
++  {
++    if (!memcmp(&state[bufferptr], sram_id, 4))
++    {
++      bufferptr += 0x10000;
++    }
++
++    bufferptr += 4;
++  }
++
++  if (!memcmp(&state[bufferptr], pause_id, 4))
++  {
++    bufferptr += 4;
++    load_param(&pause_b, sizeof(pause_b));
++  }
+ 
+   return bufferptr;
+ }
+diff --git a/core/system.c b/core/system.c
+index a7eb3707..fcf61e00 100644
+--- a/core/system.c
++++ b/core/system.c
+@@ -51,7 +51,7 @@ uint8 system_bios;
+ uint32 system_clock;
+ int16 SVP_cycles = 800; 
+ 
+-static uint8 pause_b;
++uint8 pause_b;
+ static EQSTATE eq[2];
+ static int16 llp,rrp;
+ 
+diff --git a/core/system.h b/core/system.h
+index fb6ca763..b4077ec5 100644
+--- a/core/system.h
++++ b/core/system.h
+@@ -99,7 +99,8 @@ typedef struct
+ extern t_bitmap bitmap;
+ extern t_snd snd;
+ extern uint32 mcycles_vdp;
+-extern int16 SVP_cycles; 
++extern int16 SVP_cycles;
++extern uint8 pause_b; 
+ extern uint8 system_hw;
+ extern uint8 system_bios;
+ extern uint32 system_clock;

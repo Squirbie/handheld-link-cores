@@ -35,7 +35,7 @@ DRASTIC_LAUNCH=/userdata/system/configs/advanced_drastic/launch.sh
 FORK_BEGIN='# >>> handheld-link-cores: DSperate hand-over (added by install.sh) >>>'
 FORK_END='# <<< handheld-link-cores: DSperate hand-over <<<'
 
-ALL_PKGS="ds-melonds-ds ds-dsperate gb-gambatte-link gba-mgba-dual gba-gpsp-rfu wswan-mednafen-dual ngp-mednafen-dual gg-genesisplusgx-dual md-genesisplusgx msx-bluemsx nes-fceumm-mapper14 dos-dosbox-pure-ipx arcade-mame2003-plus arcade-fbneo arcade-mahjong-pad knulli-scripts"
+ALL_PKGS="ds-melonds-ds ds-dsperate gb-gambatte-link gba-mgba-dual gba-gpsp-rfu wswan-mednafen-dual ngp-mednafen-dual gg-genesisplusgx-dual md-genesisplusgx ps1-pcsx-rearmed msx-bluemsx nes-fceumm-mapper14 dos-dosbox-pure-ipx arcade-mame2003-plus arcade-fbneo arcade-mahjong-pad knulli-scripts"
 
 ROOT=""          # --root: prefix for every absolute path (testing)
 FROM=""          # --from: use zips from this folder instead of downloading
@@ -169,6 +169,10 @@ pkg_meta() {
       M_SYS="Mega Drive"; M_DESC="netplay that stays in sync (replaces the stock Genesis Plus GX)"
       M_LIBS="genesisplusgx_libretro.so=genesisplusgx_libretro.so!"
       M_HINT="none needed: it replaces Genesis Plus GX under its own name" ;;
+    ps1-pcsx-rearmed)
+      M_SYS="PlayStation"; M_DESC="netplay that stays in sync (replaces the stock PCSX ReARMed)"
+      M_LIBS="pcsx_rearmed_libretro.so=pcsx_rearmed_libretro.so!"
+      M_HINT="none needed: it replaces PCSX ReARMed under its own name" ;;
     msx-bluemsx)
       M_SYS="MSX"; M_DESC="saves that stick, netplay that stays in sync (replaces the stock blueMSX)"
       M_LIBS="bluemsx_libretro.so=bluemsx_libretro.so!"

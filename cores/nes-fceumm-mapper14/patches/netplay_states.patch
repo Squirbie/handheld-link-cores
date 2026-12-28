@@ -1,0 +1,120 @@
+--- a/src/mappers/mapper064.c
++++ b/src/mappers/mapper064.c
+@@ -26,6 +26,7 @@
+ 
+ static uint8 cmd, mirr, regs[11];
+ static uint8 rmode, IRQmode, IRQCount, IRQa, IRQLatch;
++static int32 smallcount;
+ 
+ static void (*cwrap)(uint32 A, uint8 V);
+ static int _isM158;
+@@ -39,11 +40,11 @@
+ 	{ &IRQCount, 1, "IRQC" },
+ 	{ &IRQa, 1, "IRQA" },
+ 	{ &IRQLatch, 1, "IRQL" },
++	{ &smallcount, 4 | FCEUSTATE_RLSB, "IRQS" },
+ 	{ 0 }
+ };
+ 
+ static void RAMBO1IRQHook(int a) {
+-	static int32 smallcount;
+ 	if (IRQmode) {
+ 		smallcount += a;
+ 		while (smallcount >= 4) {
+--- a/libretro/libretro.c
++++ b/libretro/libretro.c
+@@ -2677,15 +2677,15 @@
+    {
+       bool curL = input_cb(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L);
+       bool curR = input_cb(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R);
+-      static bool prevL = false, prevR = false;
+ 
+-      if (curL && !prevL)
++      if (curL && !(FDSButtons & 1))
+          FCEU_FDSSelect();          /* Swap FDisk side */
+-      prevL = curL;
+ 
+-      if (curR && !prevR)
++      if (curR && !(FDSButtons & 2))
+          FCEU_FDSInsert(-1);        /* Insert or eject the disk */
+-      prevR = curR;
++
++      /* part of the state, so that a frame that is run again does the same */
++      FDSButtons = (curL ? 1 : 0) | (curR ? 2 : 0);
+    }
+ 
+    /* Handle internal palette switching */
+@@ -2910,7 +2910,8 @@
+    if (geniestage == 1)
+       return false;
+ 
+-   if (size != retro_serialize_size())
++   /* states of older versions can be a little smaller */
++   if (size > retro_serialize_size())
+       return false;
+ 
+    memstream_set_buffer((uint8_t*)data, size);
+--- a/src/fds.c
++++ b/src/fds.c
+@@ -77,6 +77,7 @@
+ static int32 DiskPtr;
+ static int32 DiskSeekIRQ;
+ static uint8 SelectDisk, InDisk;
++uint8 FDSButtons = 0;
+ 
+ enum FDS_DiskBlockIDs {
+ 	DSK_INIT = 0,
+@@ -695,6 +696,7 @@
+ 	AddExState(&DiskSeekIRQ, 4 | FCEUSTATE_RLSB, 1, "DSIR");
+ 	AddExState(&SelectDisk, 1, 0, "SELD");
+ 	AddExState(&InDisk, 1, 0, "INDI");
++	AddExState(&FDSButtons, 1, 0, "DBTN");
+ 	AddExState(&DiskWritten, 1, 0, "DSKW");
+ 
+ 	AddExState(&mapperFDS_control, 1, 0, "CTRG");
+--- a/src/fds.h
++++ b/src/fds.h
+@@ -8,4 +8,6 @@
+ void FCEU_FDSEject(void);
+ void FCEU_FDSSelect(void);
+ 
++extern uint8 FDSButtons;   /* select and insert buttons held in the last frame */
++
+ #endif
+--- a/src/mappers/mapper210.c
++++ b/src/mappers/mapper210.c
+@@ -47,10 +47,12 @@
+ 
+ static uint8 PRG[3];
+ static uint8 CHR[8];
++static uint8 CHRmap[8];	/* the page each window really shows: a value >= 0xE0 can leave the old one in place */
+ 
+ static SFORMAT N106_StateRegs[] = {
+ 	{ PRG, 3, "PRG" },
+ 	{ CHR, 8, "CHR" },
++	{ CHRmap, 8, "CHRM" },
+ 	{ NTAPage, 4, "NTA" },
+ 	{ &IRQCount, 2 | FCEUSTATE_RLSB, "IRQC" },
+ 	{ &IRQa, 1, "IRQA" },
+@@ -117,8 +119,10 @@
+ static void DoCHRRAMROM(int x, uint8 V) {
+ 	CHR[x] = V;
+ 	if (!is210 && !((gorfus >> ((x >> 2) + 6)) & 1) && (V >= 0xE0)) {
+-	} else
++	} else {
++		CHRmap[x] = V;
+ 		setchr1(x << 10, V);
++	}
+ }
+ 
+ static void FixCRR(void) {
+@@ -346,6 +350,9 @@
+ 
+ static void Mapper19_StateRestore(int version) {
+ 	int x;
++	/* first what was there: FixCRR() leaves a window alone when its value is >= 0xE0 and the RAM bit is off */
++	for (x = 0; x < 8; x++)
++		setchr1(x << 10, CHRmap[x]);
+ 	SyncPRG();
+ 	SyncMirror();
+ 	FixNTAR();

@@ -12,7 +12,7 @@
   <a href="https://github.com/Squirbie/handheld-link-cores/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/Squirbie/handheld-link-cores?sort=date&display_name=tag&style=flat-square&label=release&color=2f81f7"></a>
   <img alt="Platform: Linux aarch64" src="https://img.shields.io/badge/platform-Linux%20aarch64-475569?style=flat-square">
   <img alt="Tested on RG35XX Pro with KNULLI" src="https://img.shields.io/badge/tested%20on-RG35XX%20Pro%20%C2%B7%20KNULLI-475569?style=flat-square">
-  <img alt="15 cores plus DSperate" src="https://img.shields.io/badge/cores-15%20%2B%20DSperate-3fb950?style=flat-square">
+  <img alt="16 cores plus DSperate" src="https://img.shields.io/badge/cores-16%20%2B%20DSperate-3fb950?style=flat-square">
   <a href="#license"><img alt="License: per core" src="https://img.shields.io/badge/license-per%20core-f0883e?style=flat-square"></a>
 </p>
 
@@ -122,6 +122,7 @@ Real screens from two RG35XX Pro handhelds linked over Wi-Fi. Left is device 1 (
 | Neo Geo Pocket | [`ngp-mednafen-dual`](cores/ngp-mednafen-dual/) | Links two consoles through serial channel 0 and the BIOS link calls, with deterministic clock, flash and Z80 state. Adds per-player saves and paired versions (Card Fighters SNK ↔ Capcom, Dive Alert Becky ↔ Matt). | [beetle-ngp-libretro](https://github.com/libretro/beetle-ngp-libretro) `139fe34` |
 | Game Gear | [`gg-genesisplusgx-dual`](cores/gg-genesisplusgx-dual/) | Emulates the Gear-to-Gear cable (parallel, UART serial and NMI) and runs two consoles line by line. Each player keeps their own save. | [Genesis Plus GX](https://github.com/libretro/Genesis-Plus-GX) `302fe82` |
 | Mega Drive | [`md-genesisplusgx`](cores/md-genesisplusgx/) | Complete save states, so netplay no longer drifts apart. With the stock core 14 of the 82 multiplayer Mega Drive games we checked ended up with different screens on the two devices, now none do. Also fewer sound clicks during netplay and run-ahead. | [Genesis Plus GX](https://github.com/libretro/Genesis-Plus-GX) `302fe82` |
+| PlayStation | [`ps1-pcsx-rearmed`](cores/ps1-pcsx-rearmed/) | Netplay that stays in sync. With the stock core 3 of the 12 multiplayer games we checked drifted apart, Tekken 3 among them; now none do. Music no longer skips when a state is loaded. | [PCSX ReARMed](https://github.com/libretro/pcsx_rearmed) `9aefd42` |
 | MSX | [`msx-bluemsx`](cores/msx-bluemsx/) | In-game saves (cartridge SRAM and flash) are written to files, disk swapping works, and save states are complete and repeatable, so two-device netplay no longer drifts apart. Pad buttons can press MSX keys, and there is an on-screen keyboard. | [blueMSX-libretro](https://github.com/libretro/blueMSX-libretro) `572c918` |
 | NES / Famicom | [`nes-fceumm-mapper14`](cores/nes-fceumm-mapper14/) | Gives mapper 14 (SL1632) 8 KB of work RAM and sends $6000–$7FFF writes to it, which fixes the black screen in a fan translation of Downtown Special. Mapper 176 submapper 2 (FS005) can read its $5000–$5FFF work RAM, so a fan translation of Chaos World no longer needs Mesen. A 512 KB program works on mappers 21 and 25 (VRC4), so fan translations of both Ganbare Goemon Gaiden games start. | [libretro-fceumm](https://github.com/libretro/libretro-fceumm) `63643ba` |
 | DOS | [`dos-dosbox-pure-ipx`](cores/dos-dosbox-pure-ipx/) | Restarts DOS once when netplay begins, so IPX and the modem start clean and RetroArch no longer crashes when you host Heretic or Hexen over IPX. | [DOSBox Pure](https://codeberg.org/schelling/dosbox-pure) 0.9.9 |
@@ -138,7 +139,7 @@ Releases are dated (`YYYY.MM.DD`). Each package is a zip with the prebuilt file(
 
 | Package | Contents | Size |
 |---|---|---|
-| [**Everything**](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/handheld-link-cores-all-linux-aarch64.zip) | All packages below in one zip | 46.0 MB |
+| [**Everything**](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/handheld-link-cores-all-linux-aarch64.zip) | All packages below in one zip | 46.5 MB |
 | [ds-melonds-ds](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/ds-melonds-ds-linux-aarch64.zip) | `melondsds_libretro.so` | 2.0 MB |
 | [ds-dsperate](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/ds-dsperate-linux-aarch64.zip) | `dsperate` + launch glue | 3.2 MB |
 | [gb-gambatte-link](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/gb-gambatte-link-linux-aarch64.zip) | `gambatte_libretro.so` | 474 KB |
@@ -148,6 +149,7 @@ Releases are dated (`YYYY.MM.DD`). Each package is a zip with the prebuilt file(
 | [ngp-mednafen-dual](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/ngp-mednafen-dual-linux-aarch64.zip) | `mednafen_ngp_dual_libretro.so` + `.info` | 216 KB |
 | [gg-genesisplusgx-dual](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/gg-genesisplusgx-dual-linux-aarch64.zip) | `genesisplusgx_gg_dual_libretro.so` + `.info` | 1.7 MB |
 | [md-genesisplusgx](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/md-genesisplusgx-linux-aarch64.zip) | `genesisplusgx_libretro.so` | 863 KB |
+| [ps1-pcsx-rearmed](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/ps1-pcsx-rearmed-linux-aarch64.zip) | `pcsx_rearmed_libretro.so` | 550 KB |
 | [msx-bluemsx](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/msx-bluemsx-linux-aarch64.zip) | `bluemsx_libretro.so` | 752 KB |
 | [nes-fceumm-mapper14](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/nes-fceumm-mapper14-linux-aarch64.zip) | `fceumm_libretro.so` | 520 KB |
 | [dos-dosbox-pure-ipx](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/dos-dosbox-pure-ipx-linux-aarch64.zip) | `dosbox_pure_hb_ipx_libretro.so` | 1.2 MB |
@@ -185,6 +187,7 @@ sh install.sh --list     # package names and what is installed
 | Link cable for Neo Geo Pocket | `ngp-mednafen-dual` |
 | Gear-to-Gear cable for Game Gear (non-commercial license) | `gg-genesisplusgx-dual` |
 | Mega Drive netplay that stays in sync (non-commercial license) | `md-genesisplusgx` |
+| PlayStation netplay that stays in sync | `ps1-pcsx-rearmed` |
 | Nintendo DS local wireless between two devices | `ds-dsperate` |
 | Big DS ROMs and steadier DS netplay in RetroArch | `ds-melonds-ds` |
 | Arcade netplay that stays in sync (non-commercial license) | `arcade-mame2003-plus` or `arcade-fbneo` |
@@ -296,6 +299,7 @@ These fixes help more people when they live upstream, so on 2026-10-29 we sent t
 | blueMSX | `572c918` | 110 | Open: save areas that came back closed after a load ([#215](https://github.com/libretro/blueMSX-libretro/pull/215)). Closed: upstream fixed two bugs itself ([#212](https://github.com/libretro/blueMSX-libretro/pull/212)). The other save-state fixes are not sent yet |
 | MAME 2003-Plus | `61305d6` | 615 | The flag-bit fix landed upstream on 2026-10-24 ([#2131](https://github.com/libretro/mame2003-plus-libretro/pull/2131)). Merged: [#2177](https://github.com/libretro/mame2003-plus-libretro/pull/2177) (H6280 / battlera, re-tested on master: 0/300 → 300/300), [#2178](https://github.com/libretro/mame2003-plus-libretro/pull/2178) (read-only banks), [#2261](https://github.com/libretro/mame2003-plus-libretro/pull/2261) (`puzznic` read past an array), and [#2262](https://github.com/libretro/mame2003-plus-libretro/pull/2262) (memory starts from zero). The Atari and Vs. System fixes need more work on current master. |
 | FCEUmm | `63643ba` | rewritten | Merged 2026-12-27: [libretro/libretro-fceumm#670](https://github.com/libretro/libretro-fceumm/pull/670) (mapper 176 work RAM, written against the new code). The other two mappers were rewritten upstream |
+| PCSX ReARMed | `9aefd42` | 1,266 | Not sent. The state fixes would have to be ported to the current code first |
 | mGBA Dual, GG Dual, DOSBox Pure, Mahjong Pad | — | — | Not PR candidates: setup-specific features, or upstream rewrote the code |
 
 ## FAQ

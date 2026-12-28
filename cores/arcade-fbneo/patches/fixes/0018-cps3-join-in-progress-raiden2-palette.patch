@@ -473,7 +473,7 @@ index 5a88e39..788d305 100644
  
  #define ACB_FULLSCAN	(ACB_NVRAM | ACB_MEMCARD | ACB_MEMORY_RAM | ACB_DRIVER_DATA)
 diff --git a/src/burner/libretro/retro_memory.cpp b/src/burner/libretro/retro_memory.cpp
-index 93b511a..e5f056c 100644
+index 93b511a..a9e9c58 100644
 --- a/src/burner/libretro/retro_memory.cpp
 +++ b/src/burner/libretro/retro_memory.cpp
 @@ -240,7 +240,10 @@ static int StateWriteAcb(BurnArea *pba)
@@ -498,7 +498,28 @@ index 93b511a..e5f056c 100644
  	pStateBuffer += pba->nLen;
  
  	return 0;
-@@ -342,13 +346,13 @@ static void TweakScanFlags(INT32 &nAction)
+@@ -336,19 +340,34 @@ static void TweakScanFlags(INT32 &nAction)
+ 	}
+ }
+ 
++// Sizes that the frontend has been told in this session. The size of a few games changes a little while they run,
++// and netplay keeps using the one it asked for when it started.
++static size_t nToldSizes[16];
++
++static void RememberToldSize(size_t size)
++{
++	static UINT32 nNext = 0;
++
++	for (INT32 i = 0; i < 16; i++)
++		if (nToldSizes[i] == size)
++			return;
++
++	nToldSizes[nNext++ & 15] = size;
++}
++
+ // During netplay (and runahead) a state holds a few more values than a normal one. The player can save during netplay
+ // and load that file alone later, or the other way round, so look at the size to find out how the state was written.
+ // If it matches neither, it comes from another version: refuse it instead of filling the machine with shifted values.
  static bool FindStateLayout(INT32 &nAction, size_t size)
  {
  	const INT32 nContextFlags = ACB_RUNAHEAD | ACB_2RUNAHEAD | ACB_NET_OPT;
@@ -514,3 +535,26 @@ index 93b511a..e5f056c 100644
  	{
  		nStateLen[nSavestateContext] = 0;
  		BurnAcb = StateLenAcb;
+@@ -364,9 +383,12 @@ static bool FindStateLayout(INT32 &nAction, size_t size)
+ 
+ 	nStateLen[nSavestateContext] = 0;
+ 
+-	// Frames that are run again always come from this session, even if the size has changed a little since then
++	// Frames that are run again always come from this session, even if the size has changed a little since then.
++	// A file from another version doesn't, and it can be loaded during netplay too.
+ 	if (nAction & nContextFlags)
+-		return true;
++		for (INT32 i = 0; i < 16; i++)
++			if (nToldSizes[i] == size)
++				return true;
+ 
+ 	HandleMessage(RETRO_LOG_WARN, "[FBNeo] The size of this savestate doesn't match, it wasn't loaded\n");
+ 	return false;
+@@ -388,6 +410,7 @@ size_t retro_serialize_size()
+ 	nStateLen[nSavestateContext] = 0;
+ 	BurnAcb = StateLenAcb;
+ 	LibretroAreaScan(nAction);
++	RememberToldSize(nStateLen[nSavestateContext]);
+ 
+ 	return nStateLen[nSavestateContext];
+ }

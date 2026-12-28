@@ -1,0 +1,218 @@
+diff --git a/libpcsxcore/cdrom.c b/libpcsxcore/cdrom.c
+index 872cc0c8..0c03d7d3 100644
+--- a/libpcsxcore/cdrom.c
++++ b/libpcsxcore/cdrom.c
+@@ -1788,7 +1788,7 @@ int cdrFreeze(void *f, int Mode) {
+ 				CDR_play(cdr.SetSectorPlay);
+ 		}
+ 		if (!cdr.Muted)
+-			ll = cdr.AttenuatorLeftToLeft, lr = cdr.AttenuatorLeftToLeft,
++			ll = cdr.AttenuatorLeftToLeft, lr = cdr.AttenuatorLeftToRight,
+ 			rl = cdr.AttenuatorRightToLeft, rr = cdr.AttenuatorRightToRight;
+ 		SPU_setCDvol(ll, lr, rl, rr, psxRegs.cycle);
+ 	}
+diff --git a/libpcsxcore/misc.c b/libpcsxcore/misc.c
+index 0848c267..2291f005 100644
+--- a/libpcsxcore/misc.c
++++ b/libpcsxcore/misc.c
+@@ -662,8 +662,32 @@ struct misc_save_data {
+ 	u32 gpuSr;
+ 	u32 frame_counter;
+ 	int CdromFrontendId;
++	u32 cardFlags;
++	u32 subCycle;
+ };
+ 
++// 0x440000 (libretro) - the most that the rest can take, see retro_serialize_size
++#define STREAM_WORDS ((0x440000 - 4397047) / 4 - 8)
++int CALLBACK SPUfreezeStreams(int save, uint32_t *buf, int max_words);
++
++static void streamsFreeze(void *f, int mode)
++{
++	uint32_t *buf = calloc(STREAM_WORDS, 4);
++	int words;
++
++	if (buf == NULL)
++		return;
++	if (mode) {
++		words = SPUfreezeStreams(1, buf, STREAM_WORDS);
++		SaveFuncs.write(f, buf, words ? words * 4 : 4 * 4);
++	}
++	else if (SaveFuncs.read(f, buf, 4 * 4) == 4 * 4 && buf[0] == 0x4d525453
++			&& (u64)buf[1] + buf[2] <= STREAM_WORDS - 4
++			&& SaveFuncs.read(f, buf + 4, (buf[1] + buf[2]) * 4) >= 0)
++		SPUfreezeStreams(0, buf, STREAM_WORDS);
++	free(buf);
++}
++
+ int SaveState(const char *file) {
+ 	struct misc_save_data *misc = (void *)(psxH + 0xf000);
+ 	void *f;
+@@ -690,6 +714,8 @@ int SaveState(const char *file) {
+ 	misc->gpuSr = HW_GPU_STATUS;
+ 	misc->frame_counter = frame_counter;
+ 	misc->CdromFrontendId = CdromFrontendId;
++	misc->cardFlags = sioGetCardFlags();
++	misc->subCycle = psxRegs.subCycle;
+ 
+ 	psxCpu->Notify(R3000ACPU_NOTIFY_BEFORE_SAVE, NULL);
+ 
+@@ -736,6 +762,7 @@ int SaveState(const char *file) {
+ 	mdecFreeze(f, 1);
+ 	new_dyna_freeze(f, 1);
+ 	padFreeze(f, 1);
++	streamsFreeze(f, 1);
+ 
+ 	result = 0;
+ cleanup:
+@@ -790,9 +817,12 @@ int LoadState(const char *file) {
+ 		HW_GPU_STATUS = misc->gpuSr;
+ 		frame_counter = misc->frame_counter;
+ 		CdromFrontendId = misc->CdromFrontendId;
++		sioSetCardFlags(misc->cardFlags);
+ 	}
+ 
+ 	psxCpu->Notify(R3000ACPU_NOTIFY_AFTER_LOAD, NULL);
++	if (misc->magic == MISC_MAGIC)
++		psxRegs.subCycle = misc->subCycle & 0xffff; // 0 in older states
+ 
+ 	if (Config.HLE)
+ 		psxBiosFreeze(0);
+@@ -820,6 +850,7 @@ int LoadState(const char *file) {
+ 	mdecFreeze(f, 0);
+ 	new_dyna_freeze(f, 0);
+ 	padFreeze(f, 0);
++	streamsFreeze(f, 0);
+ 
+ 	events_restore();
+ 	if (Config.HLE)
+diff --git a/libpcsxcore/new_dynarec/emu_if.c b/libpcsxcore/new_dynarec/emu_if.c
+index 3b9f1b4d..3ffdc856 100644
+--- a/libpcsxcore/new_dynarec/emu_if.c
++++ b/libpcsxcore/new_dynarec/emu_if.c
+@@ -283,6 +283,8 @@ static void ari64_notify(enum R3000Anote note, void *data) {
+ 		new_dyna_pcsx_mem_isolate(note == R3000ACPU_NOTIFY_CACHE_ISOLATED);
+ 		break;
+ 	case R3000ACPU_NOTIFY_BEFORE_SAVE:
++		// the emulated icache isn't saved, so make saving do to it what loading does
++		psxInt.Notify(R3000ACPU_NOTIFY_CACHE_ISOLATED, data);
+ 		break;
+ 	case R3000ACPU_NOTIFY_AFTER_LOAD:
+ 		if (data == NULL)
+diff --git a/libpcsxcore/psxcounters.c b/libpcsxcore/psxcounters.c
+index c6271203..8b8931c5 100644
+--- a/libpcsxcore/psxcounters.c
++++ b/libpcsxcore/psxcounters.c
+@@ -575,7 +575,8 @@ s32 psxRcntFreeze( void *f, s32 Mode )
+         {
+             _psxRcntWmode( i, rcnts[i].mode );
+             count = (psxRegs.cycle - rcnts[i].cycleStart) / rcnts[i].rate;
+-            if (count > 0x1000)
++            // only repair timers that ran past their end (old states); touching a good one loses the remainder
++            if (count > 0x1000 && psxRegs.cycle - rcnts[i].cycleStart >= rcnts[i].cycle + 0x10000)
+                 _psxRcntWcount( i, count & 0xffff );
+         }
+         scheduleRcntBase();
+diff --git a/libpcsxcore/sio.c b/libpcsxcore/sio.c
+index 0bc763ca..5fbf9d22 100644
+--- a/libpcsxcore/sio.c
++++ b/libpcsxcore/sio.c
+@@ -770,6 +770,18 @@ void GetMcdBlockInfo(int mcd, int block, McdBlock *Info) {
+ 	strncpy(Info->Name, ptr, 16);
+ }
+ 
++// The "card was changed" bits, for the savestates. 0 is what older states have there.
++u32 sioGetCardFlags(void) {
++	return 0x5a000000 | (cardh2[1] << 8) | cardh1[1];
++}
++
++void sioSetCardFlags(u32 flags) {
++	if ((flags >> 24) != 0x5a)
++		return;
++	cardh1[1] = flags;
++	cardh2[1] = flags >> 8;
++}
++
+ int sioFreeze(void *f, int Mode) {
+ 	gzfreeze(buf, sizeof(buf));
+ 	gzfreeze(&StatReg, sizeof(StatReg));
+diff --git a/libpcsxcore/sio.h b/libpcsxcore/sio.h
+index 2dccdaea..a23c0ca6 100644
+--- a/libpcsxcore/sio.h
++++ b/libpcsxcore/sio.h
+@@ -50,6 +50,8 @@ unsigned short sioReadBaud16();
+ 
+ void sioInterrupt();
+ int sioFreeze(void *f, int Mode);
++u32 sioGetCardFlags(void);
++void sioSetCardFlags(u32 flags);
+ 
+ void LoadMcd(int mcd, char *str);
+ void LoadMcds(char *mcd1, char *mcd2);
+diff --git a/plugins/dfsound/freeze.c b/plugins/dfsound/freeze.c
+index bddf0ada..cc1ae6fa 100644
+--- a/plugins/dfsound/freeze.c
++++ b/plugins/dfsound/freeze.c
+@@ -448,3 +448,62 @@ static void LoadStateUnknown(SPUFreeze_t * pF, uint32_t cycles)
+ 
+ ////////////////////////////////////////////////////////////////////////
+ // vim:shiftwidth=1:expandtab
++
++////////////////////////////////////////////////////////////////////////
++// The XA/CDDA samples that are waiting to be played. The structs above only
++// have room for a part of them, so music skipped on each state load.
++////////////////////////////////////////////////////////////////////////
++
++static int ring_left(const uint32_t *start, const uint32_t *end,
++ const uint32_t *play, const uint32_t *feed)
++{
++ int left = feed - play;
++ return left < 0 ? left + (int)(end - start) : left;
++}
++
++static void ring_get(uint32_t *dst, int count, const uint32_t *start,
++ const uint32_t *end, const uint32_t *play)
++{
++ while (count-- > 0) {
++  if (play == end)
++   play = start;
++  *dst++ = *play++;
++ }
++}
++
++int CALLBACK SPUfreezeStreams(int save, uint32_t *buf, int max_words)
++{
++ int xa, cdda;
++
++ if (save) {
++  xa = ring_left(spu.XAStart, spu.XAEnd, spu.XAPlay, spu.XAFeed);
++  cdda = ring_left(spu.CDDAStart, spu.CDDAEnd, spu.CDDAPlay, spu.CDDAFeed);
++  if (4 + xa + cdda > max_words)
++   return 0; // rare, the old way is used then
++  buf[0] = 0x4d525453; // STRM
++  buf[1] = xa;
++  buf[2] = cdda;
++  buf[3] = spu.interpolation;                          // what kind of data is in spu.sb
++  ring_get(buf + 4, xa, spu.XAStart, spu.XAEnd, spu.XAPlay);
++  ring_get(buf + 4 + xa, cdda, spu.CDDAStart, spu.CDDAEnd, spu.CDDAPlay);
++  return 4 + xa + cdda;
++ }
++
++ if (max_words < 4 || buf[0] != 0x4d525453)
++  return 0;
++ xa = buf[1];
++ cdda = buf[2];
++ if (xa < 0 || cdda < 0 || xa >= spu.XAEnd - spu.XAStart
++     || cdda >= spu.CDDAEnd - spu.CDDAStart || 4 + xa + cdda > max_words)
++  return 0;
++ memcpy(spu.XAStart, buf + 4, xa * 4);
++ spu.XAPlay = spu.XAStart;
++ spu.XAFeed = spu.XAStart + xa;
++ memcpy(spu.CDDAStart, buf + 4 + xa, cdda * 4);
++ spu.CDDAPlay = spu.CDDAStart;
++ spu.CDDAFeed = spu.CDDAStart + cdda;
++ spu.interpolation = buf[3];
++ return 4 + xa + cdda;
++}
++
++// vim:shiftwidth=1:expandtab

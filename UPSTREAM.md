@@ -367,5 +367,6 @@ Testing: a headless harness ran 8 games (MSX1, MSX2, one disk game) for 3600 fra
 - `gba-gpsp-rfu` — setup-specific feature or no stand-alone upstream fix; see the package README.
 - `gg-genesisplusgx-dual` — setup-specific feature or no stand-alone upstream fix; see the package README.
 - `md-genesisplusgx` — the author closed a pull request for the same kind of fix ([ekeeke/Genesis-Plus-GX#672](https://github.com/ekeeke/Genesis-Plus-GX/pull/672)), says exact states are a matter for the libretro version, and asked for no more AI-generated pull requests. We respect that and keep the patches here.
+- `ps1-pcsx-rearmed` — our base is 1,266 commits behind; the timer change alone did not stop the drift on current upstream, so the rest of the state patch has to be ported first.
 - `nes-fceumm-mapper14` — setup-specific feature or no stand-alone upstream fix; see the package README.
 - `dos-dosbox-pure-ipx` — setup-specific feature or no stand-alone upstream fix; see the package README.

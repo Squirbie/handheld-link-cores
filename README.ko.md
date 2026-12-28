@@ -12,7 +12,7 @@
   <a href="https://github.com/Squirbie/handheld-link-cores/releases/latest"><img alt="최신 릴리즈" src="https://img.shields.io/github/v/release/Squirbie/handheld-link-cores?sort=date&display_name=tag&style=flat-square&label=release&color=2f81f7"></a>
   <img alt="리눅스 aarch64" src="https://img.shields.io/badge/platform-Linux%20aarch64-475569?style=flat-square">
   <img alt="RG35XX Pro · KNULLI 에서 시험" src="https://img.shields.io/badge/tested%20on-RG35XX%20Pro%20%C2%B7%20KNULLI-475569?style=flat-square">
-  <img alt="코어 15개 + DSperate" src="https://img.shields.io/badge/cores-15%20%2B%20DSperate-3fb950?style=flat-square">
+  <img alt="코어 16개 + DSperate" src="https://img.shields.io/badge/cores-16%20%2B%20DSperate-3fb950?style=flat-square">
   <a href="#라이선스"><img alt="라이선스: 코어마다" src="https://img.shields.io/badge/license-per%20core-f0883e?style=flat-square"></a>
 </p>
 
@@ -122,6 +122,7 @@ MAME 2003-Plus 상태 저장에 스케줄러 · 타이머 · IRQ 대기줄 · �
 | 네오지오 포켓 | [`ngp-mednafen-dual`](cores/ngp-mednafen-dual/README.ko.md) | 직렬 채널 0 과 바이오스 통신 함수로 두 대를 잇고, 시계 · 플래시 · Z80 상태를 결정적으로 만들었어요. 각자 세이브와 짝 게임(카드 파이터즈 SNK ↔ 캡콤, 다이브 얼러트 베키 ↔ 매트)을 더했어요. | [beetle-ngp-libretro](https://github.com/libretro/beetle-ngp-libretro) `139fe34` |
 | 게임기어 | [`gg-genesisplusgx-dual`](cores/gg-genesisplusgx-dual/README.ko.md) | 기어 투 기어 케이블(병렬 · 직렬 UART · NMI)을 흉내 내 두 대를 줄 단위로 번갈아 돌려요. 각자 자기 세이브도 돼요. | [Genesis Plus GX](https://github.com/libretro/Genesis-Plus-GX) `302fe82` |
 | 메가드라이브 | [`md-genesisplusgx`](cores/md-genesisplusgx/README.ko.md) | 상태 저장에서 빠진 값을 채워서 넷플레이가 어긋나지 않아요. 순정 코어로는 둘 이상이 하는 게임 82개 가운데 14개에서 두 기기의 화면이 달라졌는데, 이제 하나도 없어요. 넷플레이와 런어헤드 중에 소리가 튀는 것도 줄었어요. | [Genesis Plus GX](https://github.com/libretro/Genesis-Plus-GX) `302fe82` |
+| 플레이스테이션 | [`ps1-pcsx-rearmed`](cores/ps1-pcsx-rearmed/README.ko.md) | 넷플레이가 어긋나지 않아요. 순정 코어에서는 확인한 여럿이 하는 게임 12개 가운데 철권 3 을 비롯한 3개가 서로 다른 화면이 됐는데, 이제 하나도 없어요. 상태를 불러올 때 음악이 끊기던 것도 고쳤어요. | [PCSX ReARMed](https://github.com/libretro/pcsx_rearmed) `9aefd42` |
 | MSX | [`msx-bluemsx`](cores/msx-bluemsx/README.ko.md) | 게임 안 저장(카트리지 SRAM · 플래시)이 파일로 남고, 디스크 바꾸기가 먹고, 상태 저장이 빠짐없고 늘 같아서 두 기기 넷플레이가 갈라지지 않아요. 패드 버튼으로 MSX 키도 누를 수 있고 화면 키보드도 있어요. | [blueMSX-libretro](https://github.com/libretro/blueMSX-libretro) `572c918` |
 | 패미컴 | [`nes-fceumm-mapper14`](cores/nes-fceumm-mapper14/README.ko.md) | 매퍼 14(SL1632)에 작업용 램 8KB 를 붙이고 $6000~$7FFF 쓰기를 그 램으로 보내, Downtown Special 한글화 롬의 검은 화면을 고쳤어요. 매퍼 176 서브매퍼 2(FS005)의 $5000~$5FFF 작업용 램도 읽어서, Chaos World 한글화 롬을 메센 없이 켜요. 매퍼 21 · 25(VRC4)에서 512KB 프로그램도 받아서, Ganbare Goemon Gaiden 두 편의 한글화 롬이 켜져요. | [libretro-fceumm](https://github.com/libretro/libretro-fceumm) `63643ba` |
 | DOS | [`dos-dosbox-pure-ipx`](cores/dos-dosbox-pure-ipx/README.ko.md) | 넷플레이가 시작되면 DOS 를 한 번 다시 켜서 IPX · 모뎀이 처음부터 켜지게 했어요. 헤러틱 · 헥센 IPX 방을 열 때 레트로아크가 꺼지지 않아요. | [DOSBox Pure](https://codeberg.org/schelling/dosbox-pure) 0.9.9 |
@@ -138,7 +139,7 @@ KNULLI 에 붙이는 것(같이하기 창 · 각자 세이브 · DS 직접 연�
 
 | 꾸러미 | 들어 있는 것 | 크기 |
 |---|---|---|
-| [**전부**](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/handheld-link-cores-all-linux-aarch64.zip) | 아래 꾸러미 모두를 한 zip 으로 | 46.0 MB |
+| [**전부**](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/handheld-link-cores-all-linux-aarch64.zip) | 아래 꾸러미 모두를 한 zip 으로 | 46.5 MB |
 | [ds-melonds-ds](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/ds-melonds-ds-linux-aarch64.zip) | `melondsds_libretro.so` | 2.0 MB |
 | [ds-dsperate](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/ds-dsperate-linux-aarch64.zip) | `dsperate` + 켜기 파일 | 3.2 MB |
 | [gb-gambatte-link](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/gb-gambatte-link-linux-aarch64.zip) | `gambatte_libretro.so` | 474 KB |
@@ -148,6 +149,7 @@ KNULLI 에 붙이는 것(같이하기 창 · 각자 세이브 · DS 직접 연�
 | [ngp-mednafen-dual](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/ngp-mednafen-dual-linux-aarch64.zip) | `mednafen_ngp_dual_libretro.so` + `.info` | 216 KB |
 | [gg-genesisplusgx-dual](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/gg-genesisplusgx-dual-linux-aarch64.zip) | `genesisplusgx_gg_dual_libretro.so` + `.info` | 1.7 MB |
 | [md-genesisplusgx](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/md-genesisplusgx-linux-aarch64.zip) | `genesisplusgx_libretro.so` | 863 KB |
+| [ps1-pcsx-rearmed](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/ps1-pcsx-rearmed-linux-aarch64.zip) | `pcsx_rearmed_libretro.so` | 550 KB |
 | [msx-bluemsx](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/msx-bluemsx-linux-aarch64.zip) | `bluemsx_libretro.so` | 752 KB |
 | [nes-fceumm-mapper14](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/nes-fceumm-mapper14-linux-aarch64.zip) | `fceumm_libretro.so` | 520 KB |
 | [dos-dosbox-pure-ipx](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/dos-dosbox-pure-ipx-linux-aarch64.zip) | `dosbox_pure_hb_ipx_libretro.so` | 1.2 MB |
@@ -189,6 +191,7 @@ sh install.sh --list     # 꾸러미 이름과 이미 넣은 것
 | 큰 DS 롬 · 더 안정적인 DS 넷플레이 (RetroArch) | `ds-melonds-ds` |
 | 안 어긋나는 오락실 넷플레이 (비상업 라이선스) | `arcade-mame2003-plus` 또는 `arcade-fbneo` |
 | 오락실 마작 게임을 게임패드로 (비상업 라이선스) | `arcade-mahjong-pad` (필요한 오락실 꾸러미 둘도 같이 넣어요) |
+| 안 어긋나는 플레이스테이션 넷플레이 | `ps1-pcsx-rearmed` |
 | 저장이 되는 MSX · 안 어긋나는 MSX 넷플레이 | `msx-bluemsx` |
 | NES 매퍼 14 · 176 · 21 · 25 (검은 화면에서 멈추던 한글화 롬 넷) | `nes-fceumm-mapper14` |
 | 튕김 없는 DOS IPX 넷플레이 | `dos-dosbox-pure-ipx` |
@@ -296,6 +299,7 @@ make platform=unix
 | blueMSX | `572c918` | 110 | 열림: 불러온 뒤 저장 칸이 닫히던 것([#215](https://github.com/libretro/blueMSX-libretro/pull/215)). 닫음: 버그 둘은 원본이 스스로 고침([#212](https://github.com/libretro/blueMSX-libretro/pull/212)). 나머지 상태 저장 고침은 아직 안 보냄 |
 | MAME 2003-Plus | `61305d6` | 615 | 표시 비트 고침은 원본에 2026-10-24 들어감([#2131](https://github.com/libretro/mame2003-plus-libretro/pull/2131)). 받아들여짐: [#2177](https://github.com/libretro/mame2003-plus-libretro/pull/2177)(H6280 · 배틀 레인저스 — 최신판에서 다시 재 봄: 0/300 → 300/300) · [#2178](https://github.com/libretro/mame2003-plus-libretro/pull/2178)(읽기 전용 뱅크) · [#2261](https://github.com/libretro/mame2003-plus-libretro/pull/2261)(`puzznic` 이 배열 밖을 읽던 것) · [#2262](https://github.com/libretro/mame2003-plus-libretro/pull/2262)(메모리를 0 에서 시작). 아타리 · Vs. 시스템은 최신판에 맞춰 더 손봐야 해요. |
 | FCEUmm | `63643ba` | 새로 씀 | 받아들여짐(12-27): [libretro/libretro-fceumm#670](https://github.com/libretro/libretro-fceumm/pull/670)(매퍼 176 작업용 램, 새 코드에 맞춘 것). 다른 두 매퍼는 원본이 새로 썼어요 |
+| PCSX ReARMed | `9aefd42` | 1,266 | 보내지 않음. 상태 고침을 원본의 지금 코드에 맞춰 먼저 옮겨야 해요 |
 | mGBA Dual · GG Dual · DOSBox Pure · 마작 패드 | — | — | 보낼 것 아님 — 우리 구성 전용이거나 원본이 그 코드를 새로 씀 |
 
 ## 자주 묻는 것

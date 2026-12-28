@@ -1,0 +1,92 @@
+diff --git a/src/burn/drv/capcom/cps.h b/src/burn/drv/capcom/cps.h
+index 9cd41b5..1b38fab 100644
+--- a/src/burn/drv/capcom/cps.h
++++ b/src/burn/drv/capcom/cps.h
+@@ -312,6 +312,9 @@ extern INT32 Wofsgzb;
+ extern INT32 Wof3js;
+ extern INT32 Knightsh;
+ extern INT32 Ecofght;
++extern INT32 GanbareHopper;
++extern INT32 nGanbareHopperMotor;
++extern INT32 nGanbareHopperFrames;
+ 
+ extern ClearOpposite<4, UINT8> clear_opposite;
+ 
+diff --git a/src/burn/drv/capcom/cps_rw.cpp b/src/burn/drv/capcom/cps_rw.cpp
+index 55ce3fc..508c636 100644
+--- a/src/burn/drv/capcom/cps_rw.cpp
++++ b/src/burn/drv/capcom/cps_rw.cpp
+@@ -63,6 +63,9 @@ INT32 Wofsgzb = 0;
+ INT32 Wof3js = 0;
+ INT32 Knightsh = 0;
+ INT32 Ecofght = 0;
++INT32 GanbareHopper = 0;			// medal hopper: the motor is output 0x030 bit 3, the medal sensor input 0x018 bit 7
++INT32 nGanbareHopperMotor = 0;
++INT32 nGanbareHopperFrames = 0;		// frames since the motor was turned on
+ 
+ ClearOpposite<4, UINT8> clear_opposite;
+ 
+@@ -241,6 +244,7 @@ static UINT8 CpsReadPort(const UINT32 ia)
+ 	}
+ 	if (ia == 0x018) {
+ 		d = (UINT8)~Inp018;
++		if (GanbareHopper && nGanbareHopperMotor && (nGanbareHopperFrames & 7) >= 4) d &= 0x7f; // a medal goes past the sensor
+ 		return d;
+ 	}
+ 	if (ia == 0x019) {
+@@ -421,6 +425,11 @@ static UINT8 CpsReadPort(const UINT32 ia)
+ // Write output port 0x000-0x1ff
+ void CpsWritePort(const UINT32 ia, UINT8 d)
+ {
++	if (GanbareHopper && ia == 0x030) {
++		if (!(d & 0x08)) nGanbareHopperFrames = 0;
++		nGanbareHopperMotor = d & 0x08;
++	}
++
+ 	if ((Cps & 1) && Cps1Qs == 0) {
+ 		if (!Cps1DisablePSnd) {
+ 			// CPS1 sound code
+diff --git a/src/burn/drv/capcom/d_cps1.cpp b/src/burn/drv/capcom/d_cps1.cpp
+index 306c817..d7dd7a4 100644
+--- a/src/burn/drv/capcom/d_cps1.cpp
++++ b/src/burn/drv/capcom/d_cps1.cpp
+@@ -19411,6 +19411,8 @@ void __fastcall GanbareTimeKeeperWriteWord(UINT32 a, UINT16 d)
+ 
+ static void GanabareTimeKeeperTick()
+ {
++	if (nGanbareHopperMotor) nGanbareHopperFrames++;
++
+ 	if ((GetCurrentFrame() % 60) == 0) TimeKeeperTick(); // refresh is 59.61
+ }
+ 
+@@ -19418,6 +19420,11 @@ static INT32 GanbareScanCallback(INT32 nAction, INT32*)
+ {
+ 	TimeKeeperScan(nAction);
+ 
++	if (!(nAction & (ACB_OLD_LAYOUT | ACB_OLD_LAYOUT_2))) { // not in the states of older versions
++		SCAN_VAR(nGanbareHopperMotor);
++		SCAN_VAR(nGanbareHopperFrames);
++	}
++
+ 	return 0;
+ }
+ 
+@@ -19430,6 +19437,9 @@ static INT32 GanbareInit()
+ 	if (nRet) return nRet;
+ 
+ 	bCpsRasterCounters = 1;					// irq4 comes from the CPS-B-21 raster counters
++
++	GanbareHopper = 1;
++	nGanbareHopperMotor = nGanbareHopperFrames = 0;
+ 	
+ 	SekOpen(0);
+ 	SekMapHandler(1, 0xff0000, 0xffffff, MAP_RAM);
+@@ -19447,6 +19457,8 @@ static INT32 GanbareInit()
+ static INT32 GanbareExit()
+ {
+ 	TimeKeeperExit();
++
++	GanbareHopper = 0;
+ 	
+ 	return DrvExit();
+ }

@@ -1,12 +1,15 @@
 diff --git a/src/burn/burn.cpp b/src/burn/burn.cpp
-index be14c2a..06e24db 100644
+index be14c2a..2598eef 100644
 --- a/src/burn/burn.cpp
 +++ b/src/burn/burn.cpp
-@@ -1349,6 +1349,7 @@ INT32 BurnAreaScan(INT32 nAction, INT32* pnMin)
+@@ -1349,6 +1349,10 @@ INT32 BurnAreaScan(INT32 nAction, INT32* pnMin)
  	BurnArtworkScan(nAction);
  	ProcessJoystickScan(nAction);
  	BurnGunReplayScan(nAction);
-+	if (nAction & ACB_FRAME_REPLAY) BurnRandomScan(ACB_DRIVER_DATA); // not every driver does it, and the seed is different on each machine
++	if (nAction & ACB_FRAME_REPLAY) {
++		BurnRandomScan(ACB_DRIVER_DATA); // not every driver does it, and the seed is different on each machine
++		BurnSoundDCFilterScan();
++	}
  
  #ifdef __LIBRETRO__
  	// standalone method to handle hiscores with runahead
@@ -57,24 +60,226 @@ index 9f3374f..c1b9dc8 100644
  }
  
 diff --git a/src/burn/burn_shift.cpp b/src/burn/burn_shift.cpp
-index c3a2965..53f1b38 100644
+index c3a2965..4ef4341 100644
 --- a/src/burn/burn_shift.cpp
 +++ b/src/burn/burn_shift.cpp
-@@ -596,9 +596,13 @@ INT32 BurnShiftScan(INT32 nAction)
+@@ -31,6 +31,13 @@ static INT32 screen_vertical;
+ static INT32 flipscreen = -1;
+ static INT32 colortab[10] = { 0, 0, 0x42f4f4, 0xffffff, 0x0000ff, 0x9200f4, 0xf4f400, 0xf45900, 0x00d8f4, 0 };
+ static INT32 lhtimer = 0; // color-cycle effect counter
++static UINT32 lhend = 0; // the frame it ends on: also right when frames are run again or not drawn
++
++static void update_lhtimer()
++{
++	const INT32 left = (INT32)(lhend - nCurrentFrame);
++	lhtimer = (left > 0 && left < 20) ? left : 0;
++}
+ 
+ #define a 0,
+ #define b 1,
+@@ -296,7 +303,7 @@ void BurnShiftReset()
+ 
+ 	BurnShiftSetFlipscreen(0);
+ 
+-	lhtimer = 0;
++	lhend = nCurrentFrame;
+ }
+ 
+ void BurnShiftInit(INT32 position, INT32 color, INT32 transparency)
+@@ -364,7 +371,7 @@ static void set_gear_glyph(UINT8 *source)
+ 				BurnGearRender[(y * 8) + x] = source[(y * 8) + x];
+ 			}
+ 		}
+-    lhtimer = (nBurnFPS < 4500) ? 10 : 19; // for color effects
++	lhend = nCurrentFrame + ((nBurnFPS < 4500) ? 10 : 19); // for color effects
+ }
+ 
+ void BurnShiftSetStatus(UINT32 status)
+@@ -389,7 +396,7 @@ void BurnShiftSetGear(INT32 gear, INT32 flash)
+ 
+ 	set_gear_glyph(&BurnGearNum[gear][0]);
+ 
+-	if (flash == 0) lhtimer = 0;
++	if (flash == 0) lhend = nCurrentFrame;
+ }
+ 
+ void BurnShiftExit()
+@@ -415,6 +422,7 @@ void BurnShiftExit()
+ 	nScreenWidth = 0;
+ 	nScreenHeight = 0;
+ 	lhtimer = 0;
++	lhend = 0;
+ 
+ 	flipscreen = -1;
+ 	
+@@ -429,6 +437,8 @@ void BurnShiftRender()
+ 
+ 	if (!BurnShiftEnabled) return;
+ 
++	update_lhtimer();
++
+ 	INT32 xpos = shift_xpos;
+ 	INT32 ypos = shift_ypos;
+ 	INT32 color = BurnHighCol((shift_color >> 16) & 0xff, (shift_color >> 8) & 0xff, (shift_color >> 0) & 0xff, 0);
+@@ -469,7 +479,6 @@ void BurnShiftRender()
+ 		xpos += shift_xadv;
+ 		ypos += shift_yadv;
+ 	}
+-	if (lhtimer > 0) lhtimer--;
+ }
+ 
+ void BurnShiftRenderDoubleSize()
+@@ -480,6 +489,8 @@ void BurnShiftRenderDoubleSize()
+ 
+ 	if (!BurnShiftEnabled) return;
+ 
++	update_lhtimer();
++
+     if (shift_size == 8) { // need to re-init some things for 16x16 mode
+         shift_size = 16;
+         set_shift_draw_position();
+@@ -525,7 +536,6 @@ void BurnShiftRenderDoubleSize()
+ 		xpos += shift_xadv;
+ 		ypos += shift_yadv;
+ 	}
+-	if (lhtimer > 0) lhtimer--;
+ }
+ 
+ // Like BurnShiftRender(), but every pixel of the 8x8 gear is drawn as a
+@@ -539,6 +549,8 @@ void BurnShiftRenderScaled(INT32 scale)
+ 
+ 	if (!BurnShiftEnabled) return;
+ 
++	update_lhtimer();
++
+ 	if (scale < 1) scale = 1;
+ 
+ 	if (shift_size != 8 * scale || shift_margin != scale) { // re-init the position for this size
+@@ -583,7 +595,6 @@ void BurnShiftRenderScaled(INT32 scale)
+ 		}
+ 	}
+ 
+-	if (lhtimer > 0) lhtimer--;
+ }
+ 
+ INT32 BurnShiftScan(INT32 nAction)
+@@ -596,9 +607,15 @@ INT32 BurnShiftScan(INT32 nAction)
  		SCAN_VAR(bBurnShiftStatus);
  	}
  
 +	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the button must not count as pressed twice
 +		SCAN_VAR(prev_shift);
++		SCAN_VAR(lhend);
 +	}
 +
  	if (nAction & ACB_WRITE) {
++		const UINT32 end = lhend; // loading a state is not a gear change: do not start the flash again
  		BurnShiftSetStatus(bBurnShiftStatus);
 -		lhtimer = 0;
-+		if (!(nAction & ACB_FRAME_REPLAY)) lhtimer = 0;
++		lhend = (nAction & ACB_FRAME_REPLAY) ? end : nCurrentFrame;
  	}
  
  	return 0;
+diff --git a/src/burn/burn_sound.cpp b/src/burn/burn_sound.cpp
+index 0e55599..a369d91 100644
+--- a/src/burn/burn_sound.cpp
++++ b/src/burn/burn_sound.cpp
+@@ -43,6 +43,16 @@ void BurnSoundDCFilterReset()
+ 	limiting = 0;
+ }
+ 
++// Called in burn.cpp when frames can be run again: the filter has to follow the state
++void BurnSoundDCFilterScan()
++{
++	SCAN_VAR(dac_lastin_r);
++	SCAN_VAR(dac_lastout_r);
++	SCAN_VAR(dac_lastin_l);
++	SCAN_VAR(dac_lastout_l);
++	SCAN_VAR(limiting);
++}
++
+ // Runs a dc-blocking filter on pBurnSoundOut - see drv/pre90s/d_mappy.cpp for usage.
+ void BurnSoundDCFilter()
+ {
+diff --git a/src/burn/burn_sound.h b/src/burn/burn_sound.h
+index ebfea0e..588beef 100644
+--- a/src/burn/burn_sound.h
++++ b/src/burn/burn_sound.h
+@@ -40,6 +40,7 @@ inline INT32 BURN_SND_CLIP(INT32 sam)
+ }
+ 
+ void BurnSoundDCFilter();
++void BurnSoundDCFilterScan(); // called in burn.cpp: BurnAreaScan()
+ void BurnSoundDCFilterReset(); // called in burn.cpp: BurnDrvInit()
+ 
+ void BurnSoundClear();
+diff --git a/src/burn/devices/atarirle.cpp b/src/burn/devices/atarirle.cpp
+index 094d57f..904b28e 100644
+--- a/src/burn/devices/atarirle.cpp
++++ b/src/burn/devices/atarirle.cpp
+@@ -402,6 +402,10 @@ INT32 atarirle_scan(INT32 nAction, INT32 *pnMin)
+ 
+ 				SCAN_VAR(mo->control_bits);
+ 				SCAN_VAR(mo->command);
++
++				if (nAction & ACB_FRAME_REPLAY) {
++					SCAN_VAR(mo->partial_scanline);
++				}
+ 			}
+ 		}
+ 	}
+diff --git a/src/burn/devices/seibusnd.cpp b/src/burn/devices/seibusnd.cpp
+index af25b46..64f1d4a 100644
+--- a/src/burn/devices/seibusnd.cpp
++++ b/src/burn/devices/seibusnd.cpp
+@@ -770,6 +770,13 @@ void seibu_sound_scan(INT32 nAction, INT32 *pnMin)
+ 		SCAN_VAR(adpcmnibble);
+ 		SCAN_VAR(adpcmend);
+ 		SCAN_VAR(adpcmplaying);
++
++		if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the decoder has to follow the state too
++			SCAN_VAR(adpcmending);
++			SCAN_VAR(adpcmsignal);
++			SCAN_VAR(adpcmstep);
++			SCAN_VAR(adpcmcurrsampl);
++		}
+ 	}
+ 
+ 	if (nAction & ACB_WRITE)
+diff --git a/src/burn/drv/atari/d_atarig1.cpp b/src/burn/drv/atari/d_atarig1.cpp
+index dd9abf3..0f69ebf 100644
+--- a/src/burn/drv/atari/d_atarig1.cpp
++++ b/src/burn/drv/atari/d_atarig1.cpp
+@@ -721,8 +721,6 @@ static INT32 DrvDraw()
+ 
+ 	if (nBurnLayer & 2) GenericTilemapDraw(1, pTransDraw, 0);
+ 
+-	atarirle_eof();
+-
+ 	BurnTransferCopy(DrvPalette);
+ 
+ 	return 0;
+@@ -781,6 +779,8 @@ static INT32 DrvFrame()
+ 			if (pBurnDraw) {
+ 				BurnDrvRedraw();
+ 			}
++
++			atarirle_eof(); // erases the old sprites, also in a frame that is not drawn
+ 		}
+ 
+ 		AtariJSAInterruptUpdate(nInterleave);
+@@ -824,6 +824,11 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		SekScan(nAction);
+ 
+ 		atarirle_scan(nAction, pnMin);
++
++		if (nAction & ACB_FRAME_REPLAY) { // the sprites aren't rendered every frame
++			ScanVar(BurnBitmapGetBitmap(1), nScreenWidth * nScreenHeight * sizeof(UINT16), "Sprite Bitmap");
++			ScanVar(BurnBitmapGetBitmap(2), nScreenWidth * nScreenHeight * sizeof(UINT16), "Sprite Bitmap");
++		}
+ 		AtariJSAScan(nAction, pnMin);
+ 		AtariSlapsticScan(nAction, pnMin);
+ 
 diff --git a/src/burn/drv/atari/d_toobin.cpp b/src/burn/drv/atari/d_toobin.cpp
 index 88725a2..837e755 100644
 --- a/src/burn/drv/atari/d_toobin.cpp
@@ -414,6 +619,21 @@ index d0a6eea..8255a3f 100644
  
  	return 0;
  }
+diff --git a/src/burn/drv/galaxian/gal_sound.cpp b/src/burn/drv/galaxian/gal_sound.cpp
+index 4c5c8fd..6938517 100644
+--- a/src/burn/drv/galaxian/gal_sound.cpp
++++ b/src/burn/drv/galaxian/gal_sound.cpp
+@@ -521,6 +521,10 @@ void GalSoundScan(INT32 nAction, INT32 *pnMin)
+ 		ppi8255_scan();
+ 	}
+ 
++	if ((nAction & ACB_FRAME_REPLAY) && GalSoundType == GAL_SOUND_HARDWARE_TYPE_HUNCHBACKAY8910) {
++		SCAN_VAR(HunchbksSoundIrqFire);
++	}
++
+ 	if (GalSoundType == GAL_SOUND_HARDWARE_TYPE_SCORPIONAY8910) {
+ 		digitalker_scan(nAction, pnMin);
+ 	}
 diff --git a/src/burn/drv/galaxian/gal_stars.cpp b/src/burn/drv/galaxian/gal_stars.cpp
 index 6e42900..3a1751e 100644
 --- a/src/burn/drv/galaxian/gal_stars.cpp
@@ -469,6 +689,35 @@ index 6e42900..3a1751e 100644
  	
  	for (INT32 Offs = 0; Offs < 252; Offs++) {
  		INT32 x, y;
+diff --git a/src/burn/drv/pre90s/d_alpha68k2.cpp b/src/burn/drv/pre90s/d_alpha68k2.cpp
+index 42a2f9f..197367f 100644
+--- a/src/burn/drv/pre90s/d_alpha68k2.cpp
++++ b/src/burn/drv/pre90s/d_alpha68k2.cpp
+@@ -2239,7 +2239,7 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		bankswitch(bankdata);
+ 		ZetClose();
+ 
+-		RotateStateload();
++		if (!(nAction & ACB_FRAME_REPLAY)) RotateStateload(); // a replayed frame goes on turning
+ 	}
+ 
+ 	return 0;
+diff --git a/src/burn/drv/pre90s/d_asteroids.cpp b/src/burn/drv/pre90s/d_asteroids.cpp
+index 49b9965..13a6ba5 100644
+--- a/src/burn/drv/pre90s/d_asteroids.cpp
++++ b/src/burn/drv/pre90s/d_asteroids.cpp
+@@ -1143,9 +1143,10 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		SCAN_VAR(avgOK);
+ 		SCAN_VAR(bankdata);
+ 		SCAN_VAR(nThrust);
++		if (!(nAction & (ACB_OLD_LAYOUT | ACB_OLD_LAYOUT_2))) SCAN_VAR(nThrustTarget); // not in the states of older versions
+ 
+ 		if (llander) {
+-			llander_sound_scan();
++			llander_sound_scan(nAction);
+ 		} else {
+ 			// asteroids / astdelux
+ 			asteroid_sound_scan();
 diff --git a/src/burn/drv/pre90s/d_aztarac.cpp b/src/burn/drv/pre90s/d_aztarac.cpp
 index dde3817..76e3490 100644
 --- a/src/burn/drv/pre90s/d_aztarac.cpp
@@ -484,6 +733,69 @@ index dde3817..76e3490 100644
  	}
  	
  	if (pnMin != NULL) {
+diff --git a/src/burn/drv/pre90s/d_battlex.cpp b/src/burn/drv/pre90s/d_battlex.cpp
+index ba4e09b..6430936 100644
+--- a/src/burn/drv/pre90s/d_battlex.cpp
++++ b/src/burn/drv/pre90s/d_battlex.cpp
+@@ -418,12 +418,14 @@ static void DrvGfxExpand(INT32 len, INT32 game_select)
+ static void init_stars() // hack
+ {
+ 	UINT8 *dst = tmpbitmap;
++	UINT32 seed = 1; // the same stars on every machine
+ 
+ 	for (INT32 y = 0; y < 224; y++)
+ 	{
+ 		for (INT32 x = 0; x < 256; x++)
+ 		{
+-			UINT16 z = rand() & 0x1ff;
++			seed = seed * 1103515245 + 12345;
++			UINT16 z = (seed >> 16) & 0x1ff;
+ 
+ 			if (z==0xf6) dst[x] = 0xc1;
+ 		}
+diff --git a/src/burn/drv/pre90s/d_berzerk.cpp b/src/burn/drv/pre90s/d_berzerk.cpp
+index f999b4e..96bd10f 100644
+--- a/src/burn/drv/pre90s/d_berzerk.cpp
++++ b/src/burn/drv/pre90s/d_berzerk.cpp
+@@ -563,7 +563,7 @@ static void exidy_sound_exit()
+ 	s14001a_exit();
+ }
+ 
+-static void exidy_sound_scan()
++static void exidy_sound_scan(INT32 nAction)
+ {
+ 	SCAN_VAR(sh6840_MSB);
+ 	SCAN_VAR(sh6840_volume);
+@@ -573,6 +573,11 @@ static void exidy_sound_scan()
+ 	SCAN_VAR(sh6840_LFSR_1);
+ 	SCAN_VAR(sh6840_LFSR_2);
+ 	SCAN_VAR(sh6840_LFSR_3);
++
++	if (!(nAction & (ACB_OLD_LAYOUT | ACB_OLD_LAYOUT_2))) { // not in the states of older versions
++		SCAN_VAR(sh6840_timer);
++		SCAN_VAR(sh6840_clock_count);
++	}
+ }
+ 
+ static void berzerk_sound_write(UINT8 offset, UINT8 data); //forward
+@@ -1277,7 +1282,7 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
+ 
+-	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the carried samples have to follow the state
++	if (!(nAction & (ACB_OLD_LAYOUT | ACB_OLD_LAYOUT_2))) { // not in the states of older versions: the carried samples have to follow the state
+ 		stream.scan(nAction);
+ 	}
+ 
+@@ -1295,7 +1300,7 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 
+ 		ZetScan(nAction);
+ 
+-		exidy_sound_scan();
++		exidy_sound_scan(nAction);
+ 
+ 		if (moonwarp_mode) {
+ 			BurnTrackballScan();
 diff --git a/src/burn/drv/pre90s/d_capbowl.cpp b/src/burn/drv/pre90s/d_capbowl.cpp
 index 0b7d936..79ce7dd 100644
 --- a/src/burn/drv/pre90s/d_capbowl.cpp
@@ -551,6 +863,19 @@ index cc1565c..5907a53 100644
  			if (nAction & ACB_WRITE) {
  				ZetOpen(0);
  				dealer_set_bank();
+diff --git a/src/burn/drv/pre90s/d_fastfred.cpp b/src/burn/drv/pre90s/d_fastfred.cpp
+index 885a024..90d01ca 100644
+--- a/src/burn/drv/pre90s/d_fastfred.cpp
++++ b/src/burn/drv/pre90s/d_fastfred.cpp
+@@ -1228,7 +1228,7 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		}
+ 	}
+ 
+-	if (imagomode & nAction & ACB_WRITE) {
++	if (imagomode && (nAction & ACB_WRITE)) {
+ 		ImagoSpritesDecode();
+ 	}
+ 
 diff --git a/src/burn/drv/pre90s/d_galaga.cpp b/src/burn/drv/pre90s/d_galaga.cpp
 index baa4f6e..ac350ba 100644
 --- a/src/burn/drv/pre90s/d_galaga.cpp
@@ -595,6 +920,200 @@ index baa4f6e..ac350ba 100644
  static void galagaRenderChars(void)
  {
  	GenericTilemapSetScrollX(0, 0);
+diff --git a/src/burn/drv/pre90s/d_ladybug.cpp b/src/burn/drv/pre90s/d_ladybug.cpp
+index 372f44e..aefbedc 100644
+--- a/src/burn/drv/pre90s/d_ladybug.cpp
++++ b/src/burn/drv/pre90s/d_ladybug.cpp
+@@ -1233,8 +1233,6 @@ static INT32 SraiderDraw()
+ 	} else {
+ 		redclash_draw_stars(0x60, 1, 0x00, 0xd8);
+ 	}
+-	redclash_update_stars();
+-
+ 	draw_grid();
+ 
+ 	draw_layer();
+@@ -1358,6 +1356,8 @@ static INT32 SraiderFrame()
+ 		SraiderDraw();
+ 	}
+ 
++	redclash_update_stars(); // also when the frame is not drawn
++
+ 	return 0;
+ }
+ 
+diff --git a/src/burn/drv/pre90s/d_naughtyb.cpp b/src/burn/drv/pre90s/d_naughtyb.cpp
+index 993b907..9a5173c 100644
+--- a/src/burn/drv/pre90s/d_naughtyb.cpp
++++ b/src/burn/drv/pre90s/d_naughtyb.cpp
+@@ -579,6 +579,10 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		SCAN_VAR(prot_seed);
+ 		SCAN_VAR(prot_index);
+ 		SCAN_VAR(question_offset);
++
++		if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: a coin must not be seen twice
++			SCAN_VAR(prevcoin);
++		}
+ 	}
+ 
+ 	return 0;
+diff --git a/src/burn/drv/pre90s/d_nitedrvr.cpp b/src/burn/drv/pre90s/d_nitedrvr.cpp
+index fa8ab3f..e8b6a1c 100644
+--- a/src/burn/drv/pre90s/d_nitedrvr.cpp
++++ b/src/burn/drv/pre90s/d_nitedrvr.cpp
+@@ -1086,6 +1086,10 @@ static INT32 DrvFrame()
+ 
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
++	if (!(nAction & (ACB_OLD_LAYOUT | ACB_OLD_LAYOUT_2))) { // not in the states of older versions: the samples have to follow the state
++		BurnSampleScan(nAction, pnMin);
++	}
++
+ 	if (pnMin) {
+ 		*pnMin = 0x029702;
+ 	}
+diff --git a/src/burn/drv/pre90s/d_safarir.cpp b/src/burn/drv/pre90s/d_safarir.cpp
+index 9492338..9277610 100644
+--- a/src/burn/drv/pre90s/d_safarir.cpp
++++ b/src/burn/drv/pre90s/d_safarir.cpp
+@@ -317,6 +317,7 @@ static void draw_layer_bg()
+ 		}
+ 
+ 		Render8x8Tile_Clip(pTransDraw, code & 0x7f, sx, sy, color, 1, 0, DrvGfxROM0);
++		if (sx < 0) Render8x8Tile_Clip(pTransDraw, code & 0x7f, sx + 256, sy, color, 1, 0, DrvGfxROM0); // the other half of the column
+ 	}
+ }
+ 
+diff --git a/src/burn/drv/pre90s/d_snk68.cpp b/src/burn/drv/pre90s/d_snk68.cpp
+index 7624181..10af0c2 100644
+--- a/src/burn/drv/pre90s/d_snk68.cpp
++++ b/src/burn/drv/pre90s/d_snk68.cpp
+@@ -1619,7 +1619,7 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		SCAN_VAR(nAutoFireCounter);
+ 
+ 		if (nAction & ACB_WRITE) {
+-			RotateStateload();
++			if (!(nAction & ACB_FRAME_REPLAY)) RotateStateload(); // a replayed frame goes on turning
+ 		}
+ 	}
+ 
+diff --git a/src/burn/drv/pre90s/d_sstrangr.cpp b/src/burn/drv/pre90s/d_sstrangr.cpp
+index 504e9ce..5603d38 100644
+--- a/src/burn/drv/pre90s/d_sstrangr.cpp
++++ b/src/burn/drv/pre90s/d_sstrangr.cpp
+@@ -403,6 +403,10 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
+ 	struct BurnArea ba;
+ 
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the samples have to follow the state
++		BurnSampleScan(nAction, pnMin);
++	}
++
+ 	if (pnMin) {
+ 		*pnMin = 0x029702;
+ 	}
+diff --git a/src/burn/drv/pre90s/d_suna8.cpp b/src/burn/drv/pre90s/d_suna8.cpp
+index 7b93e81..6d6b219 100644
+--- a/src/burn/drv/pre90s/d_suna8.cpp
++++ b/src/burn/drv/pre90s/d_suna8.cpp
+@@ -3172,6 +3172,11 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		SCAN_VAR(hardhead_ip);
+ 		SCAN_VAR(sample_number);
+ 
++		if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the place in the sample has to follow the state
++			SCAN_VAR(sample_start);
++			SCAN_VAR(sample_offset);
++		}
++
+ 		SCAN_VAR(nCyclesExtra);
+ 
+ 		if (Brickzn) {
+diff --git a/src/burn/drv/pre90s/d_tsamurai.cpp b/src/burn/drv/pre90s/d_tsamurai.cpp
+index 03091ee..e0041ca 100644
+--- a/src/burn/drv/pre90s/d_tsamurai.cpp
++++ b/src/burn/drv/pre90s/d_tsamurai.cpp
+@@ -1234,6 +1234,7 @@ static void draw_bg_layer()
+ 		INT32 code = DrvBgVidRAM[offs * 2 + 0] + ((attr & 0xc0) << 2) + ((attr & 0x20) << 5);
+ 
+ 		Render8x8Tile_Clip(pTransDraw, code, sx, sy, attr & 0x1f, 3, 0, DrvGfxROM0);
++		if (sx < 0) Render8x8Tile_Clip(pTransDraw, code, sx + 256, sy, attr & 0x1f, 3, 0, DrvGfxROM0); // the other half of the column
+ 	}
+ }
+ 
+@@ -1313,8 +1314,10 @@ static INT32 DrvDraw()
+ 	}
+ 	else
+ 	{
++		DrvPaletteInit(); // the loop below also overwrites the entries back_color can point at
++		const UINT32 back = DrvPalette[back_color];
+ 		for (INT32 i = 0; i < 0x100; i+=8) {
+-			DrvPalette[i] = DrvPalette[back_color];
++			DrvPalette[i] = back;
+ 		}
+ 
+ 		draw_bg_layer();
+diff --git a/src/burn/drv/pre90s/d_warpwarp.cpp b/src/burn/drv/pre90s/d_warpwarp.cpp
+index 6bcee8b..4340069 100644
+--- a/src/burn/drv/pre90s/d_warpwarp.cpp
++++ b/src/burn/drv/pre90s/d_warpwarp.cpp
+@@ -434,6 +434,10 @@ static INT32 music_signal = 0;
+ static INT32 music_volume = 0;
+ static INT32 music_volume_timer = 0;
+ static INT32 noise = 0;
++static INT32 vcarry = 0;
++static INT32 vcount = 0;
++static INT32 mcarry = 0;
++static INT32 mcount = 0;
+ 
+ static void warpwarp_sound_reset()
+ {
+@@ -447,9 +451,10 @@ static void warpwarp_sound_reset()
+ 	music_volume = 0;
+ 	music_volume_timer = 0;
+ 	noise = 0;
++	vcarry = vcount = mcarry = mcount = 0;
+ }
+ 
+-static void warpwarp_sound_scan()
++static void warpwarp_sound_scan(INT32 nAction)
+ {
+ 	SCAN_VAR(sound_latch);
+ 	SCAN_VAR(music1_latch);
+@@ -461,6 +466,13 @@ static void warpwarp_sound_scan()
+ 	SCAN_VAR(music_volume);
+ 	SCAN_VAR(music_volume_timer);
+ 	SCAN_VAR(noise);
++
++	if (!(nAction & (ACB_OLD_LAYOUT | ACB_OLD_LAYOUT_2))) { // not in the states of older versions: the counters have to follow the state
++		SCAN_VAR(vcarry);
++		SCAN_VAR(vcount);
++		SCAN_VAR(mcarry);
++		SCAN_VAR(mcount);
++	}
+ }
+ 
+ static void sound_volume_decay()
+@@ -521,11 +533,6 @@ static void warpwarp_timer_tiktiktik(INT32 /*ticks*/)
+ 
+ static void warpwarp_sound_update(INT16 *buffer, INT32 length)
+ {
+-    static int vcarry = 0;
+-    static int vcount = 0;
+-    static int mcarry = 0;
+-	static int mcount = 0;
+-
+ 	memset(buffer, 0, length * 2 * sizeof(INT16));
+ 
+     while (length--)
+@@ -1281,7 +1288,7 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 
+ 		i8080Scan(nAction);
+ 
+-		warpwarp_sound_scan();
++		warpwarp_sound_scan(nAction);
+ 
+ 		if (use_paddle) {
+ 			BurnTrackballScan();
 diff --git a/src/burn/drv/psikyo/d_psikyo.cpp b/src/burn/drv/psikyo/d_psikyo.cpp
 index aac8e7a..6a907f2 100644
 --- a/src/burn/drv/psikyo/d_psikyo.cpp
@@ -640,6 +1159,33 @@ index 9735263..c84d7c1 100644
  INT32 PsikyoSpriteBuffer()
  {
  	UINT16* pSprite;
+diff --git a/src/burn/drv/pst90s/d_diverboy.cpp b/src/burn/drv/pst90s/d_diverboy.cpp
+index ec6d0be..5823688 100644
+--- a/src/burn/drv/pst90s/d_diverboy.cpp
++++ b/src/burn/drv/pst90s/d_diverboy.cpp
+@@ -365,6 +365,8 @@ static INT32 DrvDraw()
+ 		DrvRecalc = 1;
+ 	}
+ 
++	BurnTransferClear(); // the sprites do not cover the whole screen
++
+ 	draw_sprites();
+ 
+ 	BurnTransferCopy(DrvPalette);
+diff --git a/src/burn/drv/pst90s/d_f-32.cpp b/src/burn/drv/pst90s/d_f-32.cpp
+index 365b51f..dd85699 100644
+--- a/src/burn/drv/pst90s/d_f-32.cpp
++++ b/src/burn/drv/pst90s/d_f-32.cpp
+@@ -330,6 +330,9 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 	if (nAction & ACB_DRIVER_DATA) {
+ 		E132XSScan(nAction);
+ 
++		if (!(nAction & (ACB_OLD_LAYOUT | ACB_OLD_LAYOUT_2))) { // not in the states of older versions
++			BurnYM2151Scan(nAction, pnMin);
++		}
+ 		MSM6295Scan(nAction, pnMin);
+ 	}
+ 
 diff --git a/src/burn/drv/pst90s/d_kaneko16.cpp b/src/burn/drv/pst90s/d_kaneko16.cpp
 index e019b36..5af44e8 100644
 --- a/src/burn/drv/pst90s/d_kaneko16.cpp
@@ -670,6 +1216,18 @@ index 21cdf9d..4dc3dff 100644
  		SCAN_VAR(finallap_prot_count);
  
  		SCAN_VAR(key_sendval);
+diff --git a/src/burn/drv/pst90s/d_oneshot.cpp b/src/burn/drv/pst90s/d_oneshot.cpp
+index 11afa9a..f07520c 100644
+--- a/src/burn/drv/pst90s/d_oneshot.cpp
++++ b/src/burn/drv/pst90s/d_oneshot.cpp
+@@ -728,6 +728,7 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 
+ 		if (uses_gun) {
+ 			BurnGunScan();
++			if (nAction & ACB_FRAME_REPLAY) SCAN_VAR(input_x_wobble);
+ 		}
+ 
+ 		BurnYM3812Scan(nAction, pnMin);
 diff --git a/src/burn/drv/pst90s/d_tecmosys.cpp b/src/burn/drv/pst90s/d_tecmosys.cpp
 index debdbc8..15f6de9 100644
 --- a/src/burn/drv/pst90s/d_tecmosys.cpp
@@ -891,6 +1449,173 @@ index dc8da60..e3edb1c 100644
  		SCAN_VAR(BootlegBgPage);
  		SCAN_VAR(BootlegFgPage);
  		SCAN_VAR(System16AnalogSelect);
+diff --git a/src/burn/drv/taito/d_galastrm.cpp b/src/burn/drv/taito/d_galastrm.cpp
+index 624568b..9306eb6 100644
+--- a/src/burn/drv/taito/d_galastrm.cpp
++++ b/src/burn/drv/taito/d_galastrm.cpp
+@@ -29,6 +29,9 @@ static INT32 rsyb = 0;
+ static INT32 rsxb = 0;
+ static INT32 rsxoffs = 0;
+ static INT32 rsyoffs = 0;
++static INT32 rsx_draw = 0;
++static INT32 rsy_draw = 0;
++static INT32 frames_replayed = 0; // netplay, run-ahead
+ 
+ static UINT8 DrvRecalc;
+ 
+@@ -568,6 +571,58 @@ static void tc0610_draw_scanline(void *dest, INT32 scan_line, const poly_extent
+ 	}
+ }
+ 
++static void tc0610_update_offsets() // once every frame, also when the frame is not drawn
++{
++	INT32 rsx = tc0610_reg[1][0];
++	INT32 rsy = tc0610_reg[1][1];
++
++	if ((rsx == -240 && rsy == 1072) || !tc0610_reg[1][7])
++	{
++		rsxoffs = 0;
++		rsyoffs = 0;
++	}
++	else
++	{
++		if (rsx > rsxb && rsxb < 0 && rsx-rsxb > 0x8000)
++		{
++			if (rsxoffs == 0)
++				rsxoffs = -0x10000;
++			else
++				rsxoffs = 0;
++		}
++		if (rsx < rsxb && rsxb > 0 && rsxb-rsx > 0x8000)
++		{
++			if (rsxoffs == 0)
++				rsxoffs = 0x10000-1;
++			else
++				rsxoffs = 0;
++		}
++		if (rsy > rsyb && rsyb < 0 && rsy-rsyb > 0x8000)
++		{
++			if (rsyoffs == 0)
++				rsyoffs = -0x10000;
++			else
++				rsyoffs = 0;
++		}
++		if (rsy < rsyb && rsyb > 0 && rsyb-rsy > 0x8000)
++		{
++			if (rsyoffs == 0)
++				rsyoffs = 0x10000-1;
++			else
++				rsyoffs = 0;
++		}
++	}
++	rsxb = rsx;
++	rsyb = rsy;
++	if (rsxoffs) rsx += rsxoffs;
++	if (rsyoffs) rsy += rsyoffs;
++	if (rsx < -0x14000 || rsx >= 0x14000) rsxoffs = 0;
++	if (rsy < -0x14000 || rsy >= 0x14000) rsyoffs = 0;
++
++	rsx_draw = rsx;
++	rsy_draw = rsy;
++}
++
+ static void tc0610_rotate_draw()
+ {
+ 	struct rectangle clip;
+@@ -583,8 +638,8 @@ static void tc0610_rotate_draw()
+ 	poly_extra_data *extra = (poly_extra_data *)poly_get_extra_data(poly);
+ 	poly_draw_scanline_func callback;
+ 	poly_vertex vert[4];
+-	INT32 rsx = tc0610_reg[1][0];
+-	INT32 rsy = tc0610_reg[1][1];
++	const INT32 rsx = rsx_draw;
++	const INT32 rsy = rsy_draw;
+ 	const INT32 rzx = tc0610_reg[1][2];
+ 	const INT32 rzy = tc0610_reg[1][3];
+ 	const INT32 ryx = tc0610_reg[1][5];
+@@ -621,49 +676,6 @@ static void tc0610_rotate_draw()
+ 	zcs = ((float)pxx/4096.0) / (float)(lx / 2);
+ 
+ 
+-	if ((rsx == -240 && rsy == 1072) || !tc0610_reg[1][7])
+-	{
+-		rsxoffs = 0;
+-		rsyoffs = 0;
+-	}
+-	else
+-	{
+-		if (rsx > rsxb && rsxb < 0 && rsx-rsxb > 0x8000)
+-		{
+-			if (rsxoffs == 0)
+-				rsxoffs = -0x10000;
+-			else
+-				rsxoffs = 0;
+-		}
+-		if (rsx < rsxb && rsxb > 0 && rsxb-rsx > 0x8000)
+-		{
+-			if (rsxoffs == 0)
+-				rsxoffs = 0x10000-1;
+-			else
+-				rsxoffs = 0;
+-		}
+-		if (rsy > rsyb && rsyb < 0 && rsy-rsyb > 0x8000)
+-		{
+-			if (rsyoffs == 0)
+-				rsyoffs = -0x10000;
+-			else
+-				rsyoffs = 0;
+-		}
+-		if (rsy < rsyb && rsyb > 0 && rsyb-rsy > 0x8000)
+-		{
+-			if (rsyoffs == 0)
+-				rsyoffs = 0x10000-1;
+-			else
+-				rsyoffs = 0;
+-		}
+-	}
+-	rsxb = rsx;
+-	rsyb = rsy;
+-	if (rsxoffs) rsx += rsxoffs;
+-	if (rsyoffs) rsy += rsyoffs;
+-	if (rsx < -0x14000 || rsx >= 0x14000) rsxoffs = 0;
+-	if (rsy < -0x14000 || rsy >= 0x14000) rsyoffs = 0;
+-
+ 	pxx = 0;
+ 	pxy = 0;
+ 	pyx = 0;
+@@ -837,10 +849,13 @@ static INT32 DrvDraw()
+ 	pTransDraw = BurnBitmapGetBitmap(3); // tmp2
+ 	pPrioDraw = BurnBitmapGetPriomap(3);
+ 
+-	BurnBitmapCopy(2, pTransDraw, NULL, 0, 0, 0xf, 0);
++	// The rotated layer is shown one frame later. When frames are run again without
++	// drawing (netplay), the bitmap is not the one of the last frame: show it at once.
++	if (!frames_replayed) BurnBitmapCopy(2, pTransDraw, NULL, 0, 0, 0xf, 0);
+ 	BurnBitmapFill(2, 0); // poly bitmap
+ 
+ 	tc0610_rotate_draw();
++	if (frames_replayed) BurnBitmapCopy(2, pTransDraw, NULL, 0, 0, 0xf, 0);
+ 
+ 	BurnBitmapPrimapClear(3);
+ 
+@@ -917,6 +932,8 @@ static INT32 DrvFrame()
+ 		TaitoF3SoundUpdate(pBurnSoundOut, nBurnSoundLen);
+ 	}
+ 
++	tc0610_update_offsets();
++
+ 	if (pBurnDraw) {
+ 		BurnDrvRedraw();
+ 	}
+@@ -932,6 +949,8 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		*pnMin = 0x029702;
+ 	}
+ 
++	frames_replayed = (nAction & ACB_FRAME_REPLAY) ? 1 : 0;
++
+ 	if (nAction & ACB_VOLATILE) {
+ 		memset(&ba, 0, sizeof(ba));
+ 
 diff --git a/src/burn/drv/taito/d_taitof3.cpp b/src/burn/drv/taito/d_taitof3.cpp
 index fbae0df..6f0ed19 100644
 --- a/src/burn/drv/taito/d_taitof3.cpp
@@ -936,6 +1661,32 @@ index fbae0df..6f0ed19 100644
  	}
  
  	switch (sprite_lag) {
+diff --git a/src/burn/drv/taito/d_taitosj.cpp b/src/burn/drv/taito/d_taitosj.cpp
+index 8df5b80..6976e8c 100644
+--- a/src/burn/drv/taito/d_taitosj.cpp
++++ b/src/burn/drv/taito/d_taitosj.cpp
+@@ -1958,6 +1958,8 @@ static void draw_layers()
+ 	memset (bitmap[1], 0, 256*256*2);
+ 	memset (bitmap[2], 0, 256*256*2);
+ 
++	for (INT32 i = 6; i < 9; i++) memset (bitmap[i], 0, 256*256*2); // nothing of the last frame may be left for the collisions
++
+ 	INT32 colbank0 = color_bank[0] & 7;
+ 	INT32 colbank1 =(color_bank[0] >> 4) & 7;
+ 	INT32 colbank2 = color_bank[1] & 7;
+@@ -2218,6 +2220,12 @@ static void copyscrollbitmap(UINT16 *dest, UINT16 *src, INT32 rows, INT32 *scrol
+ 		shifty = 16;
+ 	}
+ 
++	if (transparent == -1) // the area of a sprite, its last row and column belong to it
++	{
++		maxx++;
++		maxy++;
++	}
++
+ 	for (INT32 y = miny; y < maxy; y++)
+ 	{
+ 		for (INT32 x = minx; x < maxx; x++)
 diff --git a/src/burn/drv/taito/taitof3_video.cpp b/src/burn/drv/taito/taitof3_video.cpp
 index 8abcc56..9e3a450 100644
 --- a/src/burn/drv/taito/taitof3_video.cpp
@@ -1384,6 +2135,114 @@ index 1b27b14..6c4ec8b 100644
 +			ToaPalUpdate();
  		}
  	}
+ 
+diff --git a/src/burn/snd/llander.cpp b/src/burn/snd/llander.cpp
+index 9996f0a..e269f69 100644
+--- a/src/burn/snd/llander.cpp
++++ b/src/burn/snd/llander.cpp
+@@ -258,7 +258,7 @@ void llander_sound_lfsr_reset()
+ 	lfsr_index=0;
+ }
+ 
+-void llander_sound_scan()
++void llander_sound_scan(INT32 nAction)
+ {
+ 	SCAN_VAR(volume);
+ 	SCAN_VAR(tone_3khz);
+@@ -270,6 +270,13 @@ void llander_sound_scan()
+ 	SCAN_VAR(lastoversampnum);
+ 	SCAN_VAR(dac_lastin_r);
+ 	SCAN_VAR(dac_lastout_r);
++
++	if (!(nAction & (ACB_OLD_LAYOUT | ACB_OLD_LAYOUT_2))) { // not in the states of older versions: the noise and the filters have to follow the state
++		SCAN_VAR(lfsr_index);
++		biquad_explode.scan();
++		biquad_thrust.scan();
++		biquad_thrust_bp.scan();
++	}
+ }
+ 
+ void llander_sound_reset()
+diff --git a/src/burn/snd/llander.h b/src/burn/snd/llander.h
+index 173e8e5..5003225 100644
+--- a/src/burn/snd/llander.h
++++ b/src/burn/snd/llander.h
+@@ -5,4 +5,4 @@ void llander_sound_update(INT16 *buffer, INT32 n);
+ void llander_sound_lfsr_reset();
+ void llander_sound_reset();
+ void llander_sound_write(UINT8 data);
+-void llander_sound_scan();
++void llander_sound_scan(INT32 nAction);
+diff --git a/src/burn/snd/pleiadssound.cpp b/src/burn/snd/pleiadssound.cpp
+index b3467b9..6df0287 100644
+--- a/src/burn/snd/pleiadssound.cpp
++++ b/src/burn/snd/pleiadssound.cpp
+@@ -94,6 +94,10 @@ void pleiads_sound_scan(INT32 nAction, INT32 *pnMin)
+ 	SCAN_VAR(pa6_level);
+ 	SCAN_VAR(noise_counter);
+ 	SCAN_VAR(noise_polyoffs);
++
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the noise bit has to follow the state
++		SCAN_VAR(polybit);
++	}
+ }
+ 
+ /*****************************************************************************
+diff --git a/src/burn/snd/s14001a.cpp b/src/burn/snd/s14001a.cpp
+index 3f40a81..3f21339 100644
+--- a/src/burn/snd/s14001a.cpp
++++ b/src/burn/snd/s14001a.cpp
+@@ -319,7 +319,7 @@ void s14001a_exit()
+ 
+ void s14001a_scan(INT32 nAction, INT32 *pnMin)
+ {
+-	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the carried samples have to follow the state
++	if (!(nAction & (ACB_OLD_LAYOUT | ACB_OLD_LAYOUT_2))) { // not in the states of older versions: the carried samples have to follow the state
+ 		stream.scan(nAction);
+ 	}
+ 
+diff --git a/src/burn/snd/snk6502_sound.cpp b/src/burn/snd/snk6502_sound.cpp
+index b8e49e5..7fd009d 100644
+--- a/src/burn/snd/snk6502_sound.cpp
++++ b/src/burn/snd/snk6502_sound.cpp
+@@ -295,6 +295,16 @@ void snk6502_sound_savestate(INT32 nAction, INT32 *pnMin)
+ 	SCAN_VAR(m_hd38880_speed);
+ 	SCAN_VAR(speechnum_playing);
+ 
++	if (!(nAction & (ACB_OLD_LAYOUT | ACB_OLD_LAYOUT_2))) { // not in the states of older versions: the place inside a tone has to follow the state
++		for (INT32 i = 0; i < CHANNELS; i++)
++		{
++			SCAN_VAR(m_tone_channels[i].sample_rate);
++			SCAN_VAR(m_tone_channels[i].sample_step);
++			SCAN_VAR(m_tone_channels[i].sample_cur);
++		}
++		SCAN_VAR(m_tone_clock_expire);
++	}
++
+ 	BurnSampleScan(nAction, pnMin);
+ }
+ 
+diff --git a/src/burn/snd/upd7759.cpp b/src/burn/snd/upd7759.cpp
+index 894d5df..8cc6573 100644
+--- a/src/burn/snd/upd7759.cpp
++++ b/src/burn/snd/upd7759.cpp
+@@ -772,6 +772,17 @@ void UPD7759Scan(INT32 nAction, INT32 *pnMin)
+ 		SCAN_VAR(sChip->romoffset);
+ 		SCAN_VAR(sChip->volume);
+ 		SCAN_VAR(sChip->output_dir);
++
++		if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the samples on their way out have to follow the state
++			SCAN_VAR(sChip->sample_counts);
++			SCAN_VAR(sChip->out_pos);
++			SCAN_VAR(sChip->resamp.nFractionalPosition);
++			SCAN_VAR(sChip->biquadL.z1);
++			SCAN_VAR(sChip->biquadL.z2);
++			SCAN_VAR(sChip->biquadR.z1);
++			SCAN_VAR(sChip->biquadR.z2);
++			ScanVar(sChip->out_buf, out_buf_size * sizeof(INT16), "UPD7759 out_buf");
++		}
+ 	}
+ }
  
 diff --git a/src/burner/libretro/libretro.cpp b/src/burner/libretro/libretro.cpp
 index 364840c..9512e92 100644

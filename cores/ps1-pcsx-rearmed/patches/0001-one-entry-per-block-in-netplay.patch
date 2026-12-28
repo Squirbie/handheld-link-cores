@@ -1,0 +1,110 @@
+diff --git a/frontend/libretro.c b/frontend/libretro.c
+index 0a98e83e..a5a0e752 100644
+--- a/frontend/libretro.c
++++ b/frontend/libretro.c
+@@ -3082,6 +3082,13 @@ void retro_run(void)
+    if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &updated) && updated)
+       update_variables(true);
+ 
++   if (psxCpu == &psxRec)
++   {
++      int context = RETRO_SAVESTATE_CONTEXT_NORMAL;
++      environ_cb(RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT, &context);
++      new_dynarec_set_single_entry(context == RETRO_SAVESTATE_CONTEXT_ROLLBACK_NETPLAY);
++   }
++
+    stop = 0;
+    psxCpu->Execute();
+ 
+diff --git a/libpcsxcore/new_dynarec/emu_if.c b/libpcsxcore/new_dynarec/emu_if.c
+index 6c1b48c5..3b9f1b4d 100644
+--- a/libpcsxcore/new_dynarec/emu_if.c
++++ b/libpcsxcore/new_dynarec/emu_if.c
+@@ -344,6 +344,7 @@ void new_dynarec_init() {}
+ void new_dyna_start(void *context) {}
+ void new_dynarec_cleanup() {}
+ void new_dynarec_clear_full() {}
++void new_dynarec_set_single_entry(int enable) {}
+ void new_dynarec_invalidate_all_pages() {}
+ void new_dynarec_invalidate_range(unsigned int start, unsigned int end) {}
+ void new_dyna_pcsx_mem_init(void) {}
+diff --git a/libpcsxcore/new_dynarec/new_dynarec.c b/libpcsxcore/new_dynarec/new_dynarec.c
+index d9438d88..ca73ad05 100644
+--- a/libpcsxcore/new_dynarec/new_dynarec.c
++++ b/libpcsxcore/new_dynarec/new_dynarec.c
+@@ -409,6 +409,12 @@ void ndrc_add_jump_out(u_int vaddr, void *src);
+ void ndrc_write_invalidate_one(u_int addr);
+ static void ndrc_write_invalidate_many(u_int addr, u_int end);
+ 
++// The cycles counted for some code depend on where its block starts and ends,
++// and normally that depends on what was compiled before. Machines linked by
++// netplay compile things in a different order, so the emulated time drifts
++// apart. With this set, a block depends only on its start address: it can only
++// be entered at the start and other blocks don't make it shorter.
++static int ndrc_single_entry;
+ static int new_recompile_block(u_int addr);
+ static void invalidate_block(struct block_info *block);
+ static void exception_assemble(int i, const struct regstat *i_regs, int ccadj_);
+@@ -6226,6 +6232,14 @@ static int get_cycle_multiplier(void)
+ 
+ // clear the state completely, instead of just marking
+ // things invalid like invalidate_all_pages() does
++void new_dynarec_set_single_entry(int enable)
++{
++  if (ndrc_single_entry == enable)
++    return;
++  ndrc_single_entry = enable;
++  new_dynarec_clear_full();
++}
++
+ void new_dynarec_clear_full(void)
+ {
+   int n;
+@@ -6913,6 +6927,8 @@ static void disassemble_one(int i, u_int src)
+ static noinline void pass1_disassemble(u_int pagelimit)
+ {
+   int i, j, done = 0, ni_count = 0;
++  if (ndrc_single_entry)
++    stop_after_jal = 0;
+   int ds_next = 0;
+ 
+   for (i = 0; !done; i++)
+@@ -7057,7 +7073,7 @@ static noinline void pass1_disassemble(u_int pagelimit)
+         if((source[i+1]&0xfc00003f)==0x0d) done=1;
+       }
+       // Don't recompile stuff that's already compiled
+-      if(check_addr(start+i*4+4)) done=1;
++      if (!ndrc_single_entry && check_addr(start+i*4+4)) done=1;
+       // Don't get too close to the limit
+       if (i > MAXBLOCK - 64)
+         done = 1;
+@@ -9335,7 +9351,7 @@ static int new_recompile_block(u_int addr)
+   assert(instr_addr[0]);
+   for (i = 1; i < slen; i++)
+   {
+-    if (dops[i].bt && instr_addr[i])
++    if (!ndrc_single_entry && dops[i].bt && instr_addr[i])
+       jump_in_count++;
+   }
+ 
+@@ -9346,7 +9362,7 @@ static int new_recompile_block(u_int addr)
+   int jump_in_i = 0;
+   for (i = 0; i < slen; i++)
+   {
+-    if ((i == 0 || dops[i].bt) && instr_addr[i])
++    if ((i == 0 || (!ndrc_single_entry && dops[i].bt)) && instr_addr[i])
+     {
+       assem_debug("%p (%d) <- %8x\n", instr_addr[i], i, start + i*4);
+       u_int vaddr = start + i*4;
+diff --git a/libpcsxcore/new_dynarec/new_dynarec.h b/libpcsxcore/new_dynarec/new_dynarec.h
+index d18ff630..0d18d91a 100644
+--- a/libpcsxcore/new_dynarec/new_dynarec.h
++++ b/libpcsxcore/new_dynarec/new_dynarec.h
+@@ -20,6 +20,7 @@ extern int new_dynarec_hacks_old;
+ void new_dynarec_init(void);
+ void new_dynarec_cleanup(void);
+ void new_dynarec_clear_full(void);
++void new_dynarec_set_single_entry(int enable);
+ void new_dyna_start(void *context);
+ int  new_dynarec_save_blocks(void *save, int size);
+ void new_dynarec_load_blocks(const void *save, int size);

@@ -8,10 +8,10 @@
 
 | | |
 |---|---|
-| Core file | `fceumm_libretro.so` (linux aarch64, 4,261,896 bytes, not stripped) |
-| Version | `(SVN)-63643ba-hb3` as reported by the core (core name `FCEUmm`) |
-| md5 | `e53ae89d5cf36050d76ca9aaee46e8eb` |
-| sha256 | `007f430c95c27f8a2469170be3d6e1d14c6006ee9dee0da6de3b271542f061cd` |
+| Core file | `fceumm_libretro.so` (linux aarch64, 4,261,968 bytes, not stripped) |
+| Version | `(SVN)-63643ba-hb5` as reported by the core (core name `FCEUmm`) |
+| md5 | `f753d98ce2e3d75142c4fe0d5eda1d79` |
+| sha256 | `79bb10c6ad2c6131688483cfd4d9d5bec872a9e454a2fde58fac009bdf156670` |
 | Upstream | [libretro/libretro-fceumm](https://github.com/libretro/libretro-fceumm) at `63643ba` ("Remove FCEUD_SoundToggle", 2024-01-25); the stock FCEUmm on the tested device is the same commit |
 | License | GPL-2.0-or-later |
 | Tested on | Anbernic RG35XX Pro · KNULLI |
@@ -38,9 +38,21 @@ Work RAM is extra memory on the cartridge board that a game can use as scratch s
 - **The fix.** When the program is exactly 512 KB and the cartridge has graphics ROM, the fixed banks are the last two banks of the whole ROM. The bank registers still pick one of the first 32 banks. Every other size takes the old path unchanged.
 - **The result.** Both games start on the device. We played them as far as the name entry screen and the first scene. We ran all 306 NES and Famicom Disk System files on our game list through the previous build and this one, 2,400 frames each with buttons pressed: 304 gave the same picture in every frame, and the two that differ are these two games.
 
+### Netplay states (hb4, 2026-12-29)
+
+- **What was wrong.** Netplay copies the state of one device to the other, and two small things were missing from it. Mapper 64 divides its IRQ clock by four and did not save that divider, so "Skull & Crossbones" drifted apart. On the Famicom Disk System the state did not say whether the insert and select buttons were being held, so a disk change could happen twice on one side: "Super Lode Runner", "Super Lode Runner II" and "Moero TwinBee" went different ways once those buttons had been used.
+- **The fix.** Both are part of the state now. States made with older versions still load.
+- **The result.** We let a second copy of the core join all 105 two-player NES and Disk System games on our list, at three different moments, and replayed frames the way netplay does. Every game stayed in step.
+
+### Broken letters after loading a state (hb5, 2026-12-29)
+
+- **What was wrong.** On mapper 19 (Namco 163) a game can write a page number of `$E0` or higher while the chip's RAM is switched off. FCEUmm then leaves the old page on screen, but the state only held the number that was written. After starting the game again and loading a state, a different page was drawn. In a fan translation of "Megami Tensei II" about half of the letters turned into green patterns, in single player too.
+- **The fix.** The state now also holds the page that each window really shows.
+- **The result.** We loaded a state of that game at three moments and compared the next 300 frames. Before, all 300 differed at the first moment; now none do. The other three mapper 19 games we have and the 105 two-player games give the same result as before. A state saved by an older version still loads, but it does not hold the missing page, so its letters stay broken until the game draws them again.
+
 ## What we changed
 
-There are three patches. The first is [`patches/mapper14_wram.patch`](patches/mapper14_wram.patch), two places in `src/mappers/mapper014.c`. The comments we added start with `hanbang:`; that is only our marker for "changed here".
+There are four patches. The first is [`patches/mapper14_wram.patch`](patches/mapper14_wram.patch), two places in `src/mappers/mapper014.c`. The comments we added start with `hanbang:`; that is only our marker for "changed here".
 
 1. In `UNLSL1632_Init`, `GenMMC3_Init(info, 256, 512, 0, 0)` becomes `GenMMC3_Init(info, 512, 512, 8, info->battery)`: the program size goes from 256 to 512 KB, the work RAM from 0 to 8 KB, and the battery flag comes from the ROM header.
 2. In `UNLSL1632Power`, the write handler `SetWriteHandler(0x4100, 0xFFFF, UNLSL1632CMDWrite)` is split in two, `0x4100`–`0x5FFF` and `0x8000`–`0xFFFF`, which leaves `$6000`–`$7FFF` to the work-RAM handlers that `GenMMC3Power` sets up.
@@ -181,7 +193,7 @@ This is how we install it. Download `nes-fceumm-mapper14-linux-aarch64.zip` from
 ```sh
 HB=/userdata/system/hanbang_cores/fceumm_libretro.so
 mkdir -p /userdata/system/hanbang_cores
-cat > $HB.new < fceumm_libretro.so       # check that its md5 is e53ae89d… first
+cat > $HB.new < fceumm_libretro.so       # check that its md5 is f753d98c… first
 chmod 755 $HB.new && mv -f $HB.new $HB && sync
 mount -o remount,rw /
 ln -sfn $HB /usr/lib/libretro/fceumm_libretro.so
@@ -207,11 +219,12 @@ git checkout 63643ba02c8eaea15dbe167ef907f3da7a3e6fd7
 patch -p1 < /path/to/patches/mapper14_wram.patch
 patch -p1 < /path/to/patches/mapper176_fs005_wram.patch
 patch -p1 < /path/to/patches/vrc4_512k_prg.patch
-make -f Makefile.libretro platform=unix GIT_VERSION="-63643ba-hb3"      # Debian 12 aarch64, gcc 12, -O2
+patch -p1 --binary < /path/to/patches/netplay_states.patch
+make -f Makefile.libretro platform=unix GIT_VERSION="-63643ba-hb5"      # Debian 12 aarch64, gcc 12, -O2
 # → fceumm_libretro.so
 ```
 
-- The version text the core reports, `(SVN)-63643ba-hb3`, comes from `GIT_VERSION`. RetroArch netplay connects as long as the core **name** (`FCEUmm`) matches, and only warns when the version text differs (checked in RetroArch's source), so a device that still has the stock core can connect as well.
+- The version text the core reports, `(SVN)-63643ba-hb5`, comes from `GIT_VERSION`. RetroArch netplay connects as long as the core **name** (`FCEUmm`) matches, and only warns when the version text differs (checked in RetroArch's source), so a device that still has the stock core can connect as well.
 - During development we built in a VM (Debian 12, gcc 12.2.0, `-O2`) without any extra CPU flags. On 2026-12-25 the command above, run with only the first patch and the `hb1` name, reproduced the previous release's file byte for byte.
 
 ## Patches
@@ -220,7 +233,8 @@ make -f Makefile.libretro platform=unix GIT_VERSION="-63643ba-hb3"      # Debian
 |---|---|---|
 | 1 | [`mapper14_wram.patch`](patches/mapper14_wram.patch) | Gives mapper 14 8 KB of work RAM and splits the register write range so `$6000`–`$7FFF` reaches it (two places in `src/mappers/mapper014.c`); the build with only this patch was `hb1`, md5 `d944c5c6451efea1aaab950317886426` |
 | 2 | [`mapper176_fs005_wram.patch`](patches/mapper176_fs005_wram.patch) | Lets mapper 176 submapper 2 read its extended work RAM at `$5000`–`$5FFF` (`src/mappers/mapper176.c`); the build with the first two is `hb2`, md5 `086d17747d3922b1939ea85b5279fe53` |
-| 3 | [`vrc4_512k_prg.patch`](patches/vrc4_512k_prg.patch) | Takes the fixed banks from the end of a 512 KB program on mappers 21 and 25 (`src/mappers/hw/vrc2and4.c`); the build with all three is `hb3`, md5 `e53ae89d5cf36050d76ca9aaee46e8eb` |
+| 3 | [`vrc4_512k_prg.patch`](patches/vrc4_512k_prg.patch) | Takes the fixed banks from the end of a 512 KB program on mappers 21 and 25 (`src/mappers/hw/vrc2and4.c`); the build with the first three is `hb3`, md5 `e53ae89d5cf36050d76ca9aaee46e8eb` |
+| 4 | [`netplay_states.patch`](patches/netplay_states.patch) | Saves the mapper 64 IRQ divider, the held disk buttons and the picture pages mapper 19 really shows (`src/mappers/mapper064.c`, `src/mappers/mapper210.c`, `src/fds.c`, `src/fds.h`, `libretro/libretro.c`), and accepts the slightly smaller states of older versions; the build with all four is `hb5`, md5 `f753d98ce2e3d75142c4fe0d5eda1d79` |
 
 - **Checked** (on the web, 2026-10-29): upstream `63643ba`'s `src/mappers/mapper014.c` (110 lines) still contains the two lines the patch removes, `SetWriteHandler(0x4100, 0xFFFF, UNLSL1632CMDWrite);` and `GenMMC3_Init(info, 256, 512, 0, 0);`.
 - **Checked** (2026-12-25): built `hb1` and `hb2` side by side and compared all 322 object files. **Only `mapper176.o` and `libretro.o` (the version text) differ**, so every other mapper is the same code as before. Two other mapper 176 games, the Korean translations of "Hiryuu no Ken II" and "Hiryuu no Ken Special" (submapper 0), start as before, and "Hiryuu no Ken Special" stayed in step on two devices over netplay at 59 fps.
