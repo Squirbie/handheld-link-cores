@@ -1,0 +1,201 @@
+diff --git a/src/burn/drv/pst90s/d_seta2.cpp b/src/burn/drv/pst90s/d_seta2.cpp
+index 3066d8b..05b329d 100644
+--- a/src/burn/drv/pst90s/d_seta2.cpp
++++ b/src/burn/drv/pst90s/d_seta2.cpp
+@@ -3069,6 +3069,17 @@ static INT32 grdiansExit()
+ 
+ inline static void drawgfx_line(const rectangle &cliprect, INT32 which_gfx, INT32 code, const UINT32 realcolor, INT32 flipx, INT32 flipy, INT32 base_sx, UINT32 xzoom, INT32 use_shadow, INT32 screenline, INT32 line, INT32 opaque)
+ {
++	INT32 minx = cliprect.min_x << 16;
++	INT32 maxx = cliprect.max_x << 16;
++
++	// nothing to do for tiles that are completely off-screen
++	if (xzoom < 0x10000)
++	{
++		const INT64 last = (INT64)base_sx + 7 * (INT64)xzoom;
++		if (last <= 0x7fffffff && (base_sx > maxx || last < minx)) return;
++	}
++	else if (base_sx > maxx) return;
++
+ 	const UINT8 *addr = RomGfx + ((code * 8 * 8) % nRomGfxLen);
+ 
+ 	struct drawmodes
+@@ -3099,9 +3110,6 @@ inline static void drawgfx_line(const rectangle &cliprect, INT32 which_gfx, INT3
+ 
+ 	UINT16* dest = pTransDraw + (screenline * nScreenWidth);
+ 
+-	INT32 minx = cliprect.min_x << 16;
+-	INT32 maxx = cliprect.max_x << 16;
+-
+ 	if (xzoom < 0x10000) // shrink
+ 	{
+ 		INT32 x0 = flipx ? (base_sx + (8 * xzoom) - xzoom) : (base_sx);
+@@ -3153,7 +3161,19 @@ inline static void drawgfx_line(const rectangle &cliprect, INT32 which_gfx, INT3
+ 		}
+ 
+ 		UINT32 countx = 0;
+-		for (INT32 sx = x0; sx < x1; sx += 0x10000)
++		if (x0 < minx && x0 < x1 && xzoom < 0x80000000)
++		{
++			// skip the columns left of the screen (can be thousands when zoomed in a lot)
++			if (x1 <= minx) return;
++			const UINT32 steps = (UINT32)(((INT64)minx - x0 + 0xffff) >> 16);
++			const UINT64 total = (UINT64)steps << 16;
++			const INT32 columns = (INT32)(total / xzoom);
++			column += flipx ? -columns : columns;
++			countx = (UINT32)(total % xzoom);
++			x0 = (INT32)((UINT32)x0 + (steps << 16));
++		}
++
++		for (INT32 sx = x0; sx < x1 && sx <= maxx; sx += 0x10000)
+ 		{
+ 			UINT8 pen = (source[column] & gfx_mask) >> gfx_shift;
+ 
+@@ -3394,9 +3414,6 @@ static void draw_sprites_line(const rectangle &cliprect, INT32 scanline, INT32 r
+ 					for (INT32 x = 0; x < 0x80; x++)
+ 					{
+ 						INT32 code, attr, flipx, flipy, color;
+-						// tilemap data is NOT buffered?
+-						get_tile(spriteram, is_16x16, x * 8, sourceline, page, code, attr, flipx, flipy, color);
+-
+ 						INT32 tileline = sourceline & 0x07;
+ 						INT32 dx = sx + (scrollx & 0x3ff) + xoffs + 0x10;
+ 						INT32 px = (((dx + x * 8) + 0x10) & 0x3ff) - 0x10;
+@@ -3405,6 +3422,9 @@ static void draw_sprites_line(const rectangle &cliprect, INT32 scanline, INT32 r
+ 
+ 						if ((dst_x >= firstcolumn - 8) && (dst_x <= lastcolumn)) // reelnquak reels are heavily glitched without this check
+ 						{
++							// tilemap data is NOT buffered?
++							get_tile(spriteram, is_16x16, x * 8, sourceline, page, code, attr, flipx, flipy, color);
++
+ 							UINT32 realsx = dst_x;
+ 							realsx -= usedxoffset>>16; // need to refactor, this causes loss of lower 16 bits of offset which are important in zoomed cases for precision
+ 							realsx = realsx * usedxzoom;
+diff --git a/src/burn/drv/pst90s/d_suprnova.cpp b/src/burn/drv/pst90s/d_suprnova.cpp
+index e7890e4..1e67cad 100644
+--- a/src/burn/drv/pst90s/d_suprnova.cpp
++++ b/src/burn/drv/pst90s/d_suprnova.cpp
+@@ -1121,7 +1121,11 @@ static INT32 DrvInit(INT32 bios)
+ 	Sh2SetWriteWordHandler(0,		suprnova_write_word);
+ 	Sh2SetWriteLongHandler(0,		suprnova_write_long);
+ 
+-	Sh2MapHandler(1,			0x06000000, 0x060fffff, MAP_ROM);
++	// only data reads from the block with the polled variable need the speedhack check,
++	// opcodes (and reads from the rest of the ram) come straight from memory
++	if (speedhack_address >= 0x06000000 && speedhack_address <= 0x060fffff) {
++		Sh2MapHandler(1,		speedhack_address & ~0xffff, speedhack_address | 0xffff, MAP_READ);
++	}
+ 	Sh2SetReadByteHandler (1,		suprnova_hack_read_byte);
+ 	Sh2SetReadWordHandler (1,		suprnova_hack_read_word);
+ 	Sh2SetReadLongHandler (1,		suprnova_hack_read_long);
+@@ -1392,6 +1396,60 @@ static void suprnova_draw_roz(UINT16 *source, UINT8 *flags, UINT16 *ddest, UINT8
+ 					memcpy(dest + x, source + offset, count * sizeof(UINT16));
+ 					memcpy(destflags + x, flags + offset, count);
+ 					x += count;
++				}
++
++				startx += incyx;
++				starty += incyy;
++				sy++;
++				continue;
++			}
++
++			if (incxy == 0)
++			{
++				// zoomed, not rotated: the whole line comes from one source line (or one row with column scroll)
++				if (wraparound || starty < heightshifted)
++				{
++					const INT32 row = starty >> 16;
++					dest = ddest + (sy * nScreenWidth);
++					destflags = dflags + (sy * nScreenWidth);
++					cx = startx;
++
++					if (columnscroll)
++					{
++						for (x = 0; x < nScreenWidth; x++, cx += incxx)
++						{
++							if (!wraparound && cx >= widthshifted) continue;
++							const INT32 offset = ((row - scrollram[(cx >> 16) & 0x3ff]) & ymask) * 1024 + ((cx >> 16) & xmask);
++							dest[x] = source[offset];
++							destflags[x] = flags[offset];
++						}
++					}
++					else
++					{
++						const UINT16 *src = source + (row & ymask) * 1024;
++						const UINT8 *srcflags = flags + (row & ymask) * 1024;
++						const UINT32 scroll = scrollram[row & 0x3ff];
++
++						if (wraparound)
++						{
++							for (x = 0; x < nScreenWidth; x++, cx += incxx)
++							{
++								const INT32 col = ((cx >> 16) - scroll) & xmask;
++								dest[x] = src[col];
++								destflags[x] = srcflags[col];
++							}
++						}
++						else
++						{
++							for (x = 0; x < nScreenWidth; x++, cx += incxx)
++							{
++								if (cx >= widthshifted) continue;
++								const INT32 col = ((cx >> 16) - scroll) & xmask;
++								dest[x] = src[col];
++								destflags[x] = srcflags[col];
++							}
++						}
++					}
+ 				}
+ 
+ 				startx += incyx;
+@@ -1775,10 +1833,6 @@ static INT32 DrvDraw()
+ 
+ 	render_and_copy_layers();
+ 
+-	// mix sprites next frame (necessary 1frame sprite lag)
+-	memset (DrvTmpScreenC,  0, nScreenWidth * nScreenHeight * 2);
+-	if (nSpriteEnable & 1) skns_draw_sprites(DrvTmpScreenC, (UINT32*)DrvSprRAM, 0x4000, DrvGfxROM0, nGfxLen0, (UINT32*)DrvSprRegs, 0);
+-
+ 	if (nBurnBpp != 4) {
+ 		for (INT32 i = 0; i < nScreenWidth * nScreenHeight; i++) {
+ 			INT32 d = DrvTmpDraw[i];
+@@ -1797,12 +1851,24 @@ static UINT8 read_paddle(INT32 num)
+ }
+ 
+ 
++// Sprites are one frame late: draw them from the sprite ram the previous frame left behind,
++// before the cpu touches it. (Works after a state load and after a frame that wasn't drawn, too)
++static void draw_lagged_sprites()
++{
++	memset (DrvTmpScreenC,  0, nScreenWidth * nScreenHeight * 2);
++	if (nSpriteEnable & 1) skns_draw_sprites(DrvTmpScreenC, (UINT32*)DrvSprRAM, 0x4000, DrvGfxROM0, nGfxLen0, (UINT32*)DrvSprRegs, 0);
++}
++
+ static INT32 DrvFrame()
+ {
+ 	if (DrvReset) {
+ 		DrvDoReset();
+ 	}
+ 
++	if (pBurnDraw) {
++		draw_lagged_sprites();
++	}
++
+ 	{
+ 		DrvInputs[0] = ~0;
+ 		for (INT32 i = 0; i < 32; i++) {
+diff --git a/src/cpu/arm7/arm7core.h b/src/cpu/arm7/arm7core.h
+index ef5ce6a..600febc 100644
+--- a/src/cpu/arm7/arm7core.h
++++ b/src/cpu/arm7/arm7core.h
+@@ -387,7 +387,8 @@ enum
+ /* At one point I thought these needed to be cpu implementation specific, but they don't.. */
+ #define GET_REGISTER(reg)       GetRegister(reg)
+ #define SET_REGISTER(reg, val)  SetRegister(reg, val)
+-#define ARM7_CHECKIRQ           arm7_check_irq_state()
++// called after every instruction, the function does nothing unless something is pending
++#define ARM7_CHECKIRQ           do { if (ARM7.pendingIrq | ARM7.pendingFiq | ARM7.pendingAbtD | ARM7.pendingAbtP | ARM7.pendingUnd | ARM7.pendingSwi) arm7_check_irq_state(); } while (0)
+ 
+ extern void (*arm7_coproc_do_callback)(unsigned int, unsigned int);
+ extern unsigned int (*arm7_coproc_rt_r_callback)(unsigned int);

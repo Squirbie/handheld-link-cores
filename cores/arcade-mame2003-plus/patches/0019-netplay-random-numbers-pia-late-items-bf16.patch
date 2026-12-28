@@ -1,0 +1,2035 @@
+diff --git a/src/cpu/nec/nec.c b/src/cpu/nec/nec.c
+index b486864..3dd2182 100644
+--- a/src/cpu/nec/nec.c
++++ b/src/cpu/nec/nec.c
+@@ -1069,6 +1069,7 @@ static void nec_init(int type)
+ 	state_save_register_UINT32(names[type], cpu, "ZV", &I.ZeroVal, 1);
+ 	state_save_register_UINT32(names[type], cpu, "CV", &I.CarryVal, 1);
+ 	state_save_register_UINT32(names[type], cpu, "PV", &I.ParityVal, 1);
++	state_save_register_int("x:+cpu/nec", cpu, "no_interrupt", &no_interrupt);
+ }
+ 
+ /* Wrappers for the different CPU types */
+diff --git a/src/drivers/40love.c b/src/drivers/40love.c
+index 050a304..27c806c 100644
+--- a/src/drivers/40love.c
++++ b/src/drivers/40love.c
+@@ -622,7 +622,8 @@ static void fortyl_postload(void)
+ {
+ 	if (banknum >= 0)
+ 		cpu_setbank( 1, memory_region(REGION_CPU1) + (banknum * 0x2000) + 0x10000 );
+-	set_volumes();
++	if (!state_save_has_late())	/* else the mixer was in the state */
++		set_volumes();
+ }
+ 
+ static void fortyl_state_register(void)
+diff --git a/src/drivers/8080bw_drivers.c b/src/drivers/8080bw_drivers.c
+index ffe971f..21a5517 100644
+--- a/src/drivers/8080bw_drivers.c
++++ b/src/drivers/8080bw_drivers.c
+@@ -85,6 +85,7 @@
+ /****************************************************************************/
+ 
+ #include "driver.h"
++#include "state.h"
+ #include "8080bw.h"
+ #include "vidhrdw/generic.h"
+ #include "cpu/i8039/i8039.h"
+@@ -1873,7 +1874,7 @@ static READ_HANDLER( indianbt_r )
+                 case 0x5ffc:    return 0;
+         }
+         logerror("unknown port 0 read @ %x\n",activecpu_get_pc());
+-        return rand();
++        return state_rand();
+ }
+ 
+ static PORT_READ_START( indianbt_readport )
+diff --git a/src/drivers/aburner.c b/src/drivers/aburner.c
+index 0bee64f..a089991 100644
+--- a/src/drivers/aburner.c
++++ b/src/drivers/aburner.c
+@@ -919,6 +919,7 @@ void state_extra_drivers_aburner(void)
+ 	STATE_EXTRA(sys16_analog_select);
+ 	STATE_EXTRA(aburner_unknown);
+ 	STATE_EXTRA(aburner_lamp);
++	state_extra_data("x:+drivers/aburner", "math0_context", &math0_context, sizeof(math0_context));
+ 	STATE_EXTRA(math1_context);
+ }
+ /* --- end of generated save state block --- */
+diff --git a/src/drivers/ace.c b/src/drivers/ace.c
+index a7012d0..b88ef3d 100644
+--- a/src/drivers/ace.c
++++ b/src/drivers/ace.c
+@@ -38,6 +38,7 @@ A1                   2101            2101
+ ****************************************************************************/
+ 
+ #include "driver.h"
++#include "state.h"
+ 
+ 
+ static unsigned char *ace_scoreram;
+@@ -137,7 +138,7 @@ static WRITE_HANDLER( ace_characterram_w )
+ 
+ static READ_HANDLER( unk_r )
+ {
+-	return rand()&0xff;
++	return state_rand()&0xff;
+ }
+ 
+ 
+diff --git a/src/drivers/airbustr.c b/src/drivers/airbustr.c
+index dc88125..e47181d 100644
+--- a/src/drivers/airbustr.c
++++ b/src/drivers/airbustr.c
+@@ -186,6 +186,7 @@ c760	rom bank
+ ***************************************************************************/
+ 
+ #include "driver.h"
++#include "state.h"
+ #include "cpu/z80/z80.h"
+ 
+ unsigned char *devram, *sharedram;
+@@ -271,7 +272,7 @@ READ_HANDLER( devram_r )
+ 		   equal values */
+ 		case 0xff4:
+ 		{
+-			return rand();
++			return state_rand();
+ 		}	break;
+ 
+ 		default:	{ return devram[offset]; break;}
+diff --git a/src/drivers/atarigx2.c b/src/drivers/atarigx2.c
+index dfd4b07..44e7b54 100644
+--- a/src/drivers/atarigx2.c
++++ b/src/drivers/atarigx2.c
+@@ -20,6 +20,7 @@
+ 
+ 
+ #include "driver.h"
++#include "state.h"
+ #include "machine/atarigen.h"
+ #include "sndhrdw/atarijsa.h"
+ #include "vidhrdw/atarirle.h"
+@@ -1146,7 +1147,7 @@ static READ32_HANDLER( atarigx2_protection_r )
+ 		if (lookup_table[i][0] == 0xffffffff)
+ 		{
+ 			if (last_write_offset*2 >= 0x700 && last_write_offset*2 < 0x720)
+-				result = rand() << 16;
++				result = state_rand() << 16;
+ 			else
+ 				result = 0xffff << 16;
+ 			log_cb(RETRO_LOG_DEBUG, LOGPRE "%06X:Unhandled protection R@%04X = %04X\n", activecpu_get_previouspc(), offset, result);
+diff --git a/src/drivers/blmbycar.c b/src/drivers/blmbycar.c
+index a0def46..feee1e2 100644
+--- a/src/drivers/blmbycar.c
++++ b/src/drivers/blmbycar.c
+@@ -17,6 +17,7 @@ To Do:
+ ***************************************************************************/
+ 
+ #include "driver.h"
++#include "state.h"
+ #include "vidhrdw/generic.h"
+ 
+ /* Variables defined in vidhrdw: */
+@@ -86,7 +87,7 @@ static WRITE16_HANDLER( blmbycar_pot_wheel_shift_w )
+ static READ16_HANDLER( blmbycar_pot_wheel_r )
+ {
+ 	return	((pot_wheel & 0x80) ? 0x04 : 0) |
+-			(rand() & 0x08);
++			(state_rand() & 0x08);
+ }
+ 
+ 
+diff --git a/src/drivers/ddrible.c b/src/drivers/ddrible.c
+index 8076ce4..aaf1391 100644
+--- a/src/drivers/ddrible.c
++++ b/src/drivers/ddrible.c
+@@ -7,6 +7,7 @@ Driver by Manuel Abadia <manu@teleline.es>
+ ***************************************************************************/
+ 
+ #include "driver.h"
++#include "state.h"
+ #include "cpu/m6809/m6809.h"
+ #include "vidhrdw/generic.h"
+ 
+@@ -88,7 +89,7 @@ static WRITE_HANDLER( ddrible_coin_counter_w )
+ 
+ static READ_HANDLER( ddrible_vlm5030_busy_r )
+ {
+-	return rand(); /* patch */
++	return state_rand(); /* patch */
+ 	if (VLM5030_BSY()) return 1;
+ 	else return 0;
+ }
+diff --git a/src/drivers/deco32.c b/src/drivers/deco32.c
+index f1c29b9..a0bf468 100644
+--- a/src/drivers/deco32.c
++++ b/src/drivers/deco32.c
+@@ -102,6 +102,7 @@ from Dragon Gun.
+ ***************************************************************************/
+ 
+ #include "driver.h"
++#include "state.h"
+ #include "vidhrdw/generic.h"
+ #include "cpu/arm/arm.h"
+ #include "cpu/h6280/h6280.h"
+@@ -263,7 +264,7 @@ static READ32_HANDLER( lockload_gun_mirror_r )
+ /*logerror("%08x:Read gun %d\n",activecpu_get_pc(),offset);*/
+ /*return ((rand()%0xffff)<<16) | rand()%0xffff;*/
+ 	if (offset) /* Mirror of player 1 and player 2 fire buttons */
+-		return readinputport(5) | ((rand()%0xff)<<16);
++		return readinputport(5) | ((state_rand()%0xff)<<16);
+ 	return readinputport(4) | readinputport(6) | (readinputport(6)<<16) | (readinputport(6)<<24); /*((rand()%0xff)<<16);*/
+ }
+ 
+@@ -731,7 +732,7 @@ MEMORY_END
+ 
+ READ32_HANDLER( dragngun_unk_video_r)
+ {
+-	return rand();
++	return state_rand();
+ }
+ 
+ READ32_HANDLER( dragngun_gfxrom_r ) /* trampoline */
+diff --git a/src/drivers/deco_mlc.c b/src/drivers/deco_mlc.c
+index bf7645b..6124caf 100644
+--- a/src/drivers/deco_mlc.c
++++ b/src/drivers/deco_mlc.c
+@@ -90,6 +90,7 @@
+ ***************************************************************************/
+ 
+ #include "driver.h"
++#include "state.h"
+ #include "vidhrdw/generic.h"
+ #include "machine/eeprom.h"
+ #include "decocrpt.h"
+@@ -121,7 +122,7 @@ static READ32_HANDLER( avengrs_control_r )
+ 
+ static READ32_HANDLER(test2_r)
+ {
+-	return rand();
++	return state_rand();
+ }
+ 
+ static READ32_HANDLER(test3_r)
+diff --git a/src/drivers/grchamp.c b/src/drivers/grchamp.c
+index 83c678e..8284758 100644
+--- a/src/drivers/grchamp.c
++++ b/src/drivers/grchamp.c
+@@ -42,6 +42,7 @@ Notes:
+ ***************************************************************************/
+ 
+ #include "driver.h"
++#include "state.h"
+ #include "cpu/z80/z80.h"
+ #include "vidhrdw/generic.h"
+ 
+@@ -137,7 +138,7 @@ READ_HANDLER( PC3259_2_r )
+ 	}
+ 	if( grchamp_collision&2 )
+ 	{
+-		result = rand()&0xff; /* OBJECT crash*/
++		result = state_rand()&0xff; /* OBJECT crash*/
+ 	}
+ 	return result;
+ }
+diff --git a/src/drivers/hal21.c b/src/drivers/hal21.c
+index 07c3194..e1ae6af 100644
+--- a/src/drivers/hal21.c
++++ b/src/drivers/hal21.c
+@@ -750,7 +750,7 @@ MEMORY_END
+ 
+ DRIVER_INIT( aso )
+ {
+-	hal21_vreg = auto_malloc(16);
++	hal21_vreg = auto_malloc(24);
+ 	snk_gamegroup = 0;
+ }
+ 
+@@ -971,5 +971,6 @@ void state_extra_drivers_hal21(void)
+ 	STATE_EXTRA(hal21_sound_scheduler_ffhead_hold);
+ 	STATE_EXTRA(hal21_sound_scheduler_fftail_hold);
+ 	STATE_EXTRA(hal21_draw_background_color_hold);
++	state_extra_data("x:+drivers/hal21", "snk_sound_busy_bit", &snk_sound_busy_bit, sizeof(snk_sound_busy_bit));
+ }
+ /* --- end of generated save state block --- */
+diff --git a/src/drivers/hitme.c b/src/drivers/hitme.c
+index 6460770..f66d821 100644
+--- a/src/drivers/hitme.c
++++ b/src/drivers/hitme.c
+@@ -19,6 +19,7 @@
+ */
+ 
+ #include "driver.h"
++#include "state.h"
+ 
+ static float timeout_time;
+ static int timeout_counter;
+@@ -190,10 +191,10 @@ static READ_HANDLER ( hitme_port_0_r )
+ {
+ 	if ((timer_get_time() - timeout_time) > (timeout_counter * tock))
+ 	{
+-		return input_port_0_r (offset) - ((rand()%2) << 2) - 0x80;
++		return input_port_0_r (offset) - ((state_rand()%2) << 2) - 0x80;
+ 	}
+ 	else
+-		return input_port_0_r (offset) - ((rand()%2) << 2);
++		return input_port_0_r (offset) - ((state_rand()%2) << 2);
+ }
+ 
+ static READ_HANDLER ( hitme_port_1_r )
+@@ -210,10 +211,10 @@ static READ_HANDLER ( hitme_port_2_r )
+ {
+ 	if ((timer_get_time() - timeout_time) > (timeout_counter * tock))
+ 	{
+-		return input_port_2_r (offset) - ((rand()%2) << 2) - 0x80;
++		return input_port_2_r (offset) - ((state_rand()%2) << 2) - 0x80;
+ 	}
+ 	else
+-		return input_port_2_r (offset) - ((rand()%2) << 2);
++		return input_port_2_r (offset) - ((state_rand()%2) << 2);
+ }
+ 
+ static READ_HANDLER ( hitme_port_3_r )
+diff --git a/src/drivers/itech32.c b/src/drivers/itech32.c
+index 026e9d1..e981fd6 100644
+--- a/src/drivers/itech32.c
++++ b/src/drivers/itech32.c
+@@ -33,6 +33,7 @@
+ 
+ 
+ #include "driver.h"
++#include "state.h"
+ #include "cpu/m6809/m6809.h"
+ #include "cpu/m68000/m68000.h"
+ #include "machine/ticket.h"
+@@ -571,7 +572,7 @@ static NVRAM_HANDLER( itech32 )
+ 		mame_fread(file, main_ram, main_ram_size);
+ 	else
+ 		for (i = 0x80; i < main_ram_size; i++)
+-			((UINT8 *)main_ram)[i] = rand();
++			((UINT8 *)main_ram)[i] = state_rand();
+ }
+ 
+ 
+@@ -585,7 +586,7 @@ static NVRAM_HANDLER( itech020 )
+ 		mame_fread(file, nvram, nvram_size);
+ 	else
+ 		for (i = 0; i < nvram_size; i++)
+-			((UINT8 *)nvram)[i] = rand();
++			((UINT8 *)nvram)[i] = state_rand();
+ }
+ 
+ 
+diff --git a/src/drivers/itech8.c b/src/drivers/itech8.c
+index dcad052..dbac952 100644
+--- a/src/drivers/itech8.c
++++ b/src/drivers/itech8.c
+@@ -146,6 +146,7 @@
+ 
+ 
+ #include "driver.h"
++#include "state.h"
+ #include "cpu/m6809/m6809.h"
+ #include "machine/6821pia.h"
+ #include "machine/ticket.h"
+@@ -616,7 +617,7 @@ static NVRAM_HANDLER( itech8 )
+ 		mame_fread(file, main_ram, main_ram_size);
+ 	else
+ 		for (i = 0; i < main_ram_size; i++)
+-			main_ram[i] = rand();
++			main_ram[i] = state_rand();
+ }
+ 
+ 
+diff --git a/src/drivers/jcross.c b/src/drivers/jcross.c
+index c14848a..ebcf9f5 100644
+--- a/src/drivers/jcross.c
++++ b/src/drivers/jcross.c
+@@ -364,3 +364,11 @@ ROM_START( jcross )
+ ROM_END
+ 
+ GAMEX(1984, jcross, 0, jcross, jcross, 0, ROT270,   "SNK", "Jumping Cross",GAME_NO_COCKTAIL|GAME_IMPERFECT_GRAPHICS)
++
++#include "state_extra.h"
++
++void state_extra_drivers_jcross(void)
++{
++	state_extra_data("x:+drivers/jcross", "sound_cpu_busy", &sound_cpu_busy, sizeof(sound_cpu_busy));
++	state_extra_data("x:+drivers/jcross", "jcross_vregs", jcross_vregs, sizeof(jcross_vregs));
++}
+diff --git a/src/drivers/kopunch.c b/src/drivers/kopunch.c
+index 2a0a8ef..086cc2a 100644
+--- a/src/drivers/kopunch.c
++++ b/src/drivers/kopunch.c
+@@ -1,4 +1,5 @@
+ #include "driver.h"
++#include "state.h"
+ #include "vidhrdw/generic.h"
+ 
+ extern UINT8 *kopunch_videoram2;
+@@ -37,9 +38,9 @@ static READ_HANDLER( kopunch_in_r )
+ {
+ 	/* port 31 + low 3 bits of port 32 contain the punch strength */
+ 	if (offset == 0)
+-		return rand();
++		return state_rand();
+ 	else
+-		return (rand() & 0x07) | input_port_1_r(0);
++		return (state_rand() & 0x07) | input_port_1_r(0);
+ }
+ 
+ static WRITE_HANDLER( kopunch_lamp_w )
+@@ -76,7 +77,7 @@ MEMORY_END
+ 
+ static READ_HANDLER( pip_r )
+ {
+-	return rand();
++	return state_rand();
+ }
+ 
+ static PORT_READ_START( readport )
+diff --git a/src/drivers/ladybug.c b/src/drivers/ladybug.c
+index 97a7899..5ea5675 100644
+--- a/src/drivers/ladybug.c
++++ b/src/drivers/ladybug.c
+@@ -48,6 +48,7 @@ TODO:
+  */
+ 
+ #include "driver.h"
++#include "state.h"
+ #include "vidhrdw/generic.h"
+ 
+ 
+@@ -86,7 +87,7 @@ extern WRITE_HANDLER( mrsdyna_io_w );
+ 
+ READ_HANDLER( mrsdyna_rnd_r )
+ {
+-	return rand() % 4;
++	return state_rand() % 4;
+ }
+ 
+ static MEMORY_READ_START( readmem )
+diff --git a/src/drivers/legionna.c b/src/drivers/legionna.c
+index 91023e9..cf912f6 100644
+--- a/src/drivers/legionna.c
++++ b/src/drivers/legionna.c
+@@ -61,6 +61,7 @@ Preliminary COP MCU memory map
+ ***************************************************************************/
+ 
+ #include "driver.h"
++#include "state.h"
+ #include "vidhrdw/generic.h"
+ #include "cpu/z80/z80.h"
+ #include "sndhrdw/seibu.h"
+@@ -191,25 +192,25 @@ static READ16_HANDLER( mcu_r )
+ 
+ 		case (0x470/2):	/* read PC $110a, could be some sort of control word:
+ 				sometimes a bit is changed then it's poked back in... */
+-			return (rand() &0xffff);
++			return (state_rand() &0xffff);
+ 
+ 		case (0x582/2):	/* read PC $3594 */
+-			return (rand() &0xffff);
++			return (state_rand() &0xffff);
+ 
+ 		case (0x584/2):	/* read PC $3588 */
+-			return (rand() &0xffff);
++			return (state_rand() &0xffff);
+ 
+ 		case (0x586/2):	/* read PC $35a0 */
+-			return (rand() &0xffff);
++			return (state_rand() &0xffff);
+ 
+ 		case (0x588/2):	/* read PC $3580 */
+-			return (rand() &0xffff);
++			return (state_rand() &0xffff);
+ 
+ 		case (0x5b0/2):	/* bit 15 is branched on a few times in the $3300 area */
+-			return (rand() &0xffff);
++			return (state_rand() &0xffff);
+ 
+ 		case (0x5b4/2):	/* read and stored in ram before +0x5b0 bit 15 tested */
+-			return (rand() &0xffff);
++			return (state_rand() &0xffff);
+ 
+ 		/* Non-protection reads */
+ 
+@@ -314,28 +315,28 @@ static READ16_HANDLER( cop2_mcu_r )
+ 		/* Protection is not understood */
+ 
+ 		case (0x580/2):	/* read PC $1a9e */
+-			return (rand() &0xffff);
++			return (state_rand() &0xffff);
+ 
+ 		case (0x582/2):	/* read PC $1ab2 */
+-			return (rand() &0xffff);
++			return (state_rand() &0xffff);
+ 
+ 		case (0x584/2):	/* read PC $1aa6 */
+-			return (rand() &0xffff);
++			return (state_rand() &0xffff);
+ 
+ 		case (0x590/2):	/* read PC $8622 */
+-			return (rand() &0xffff);
++			return (state_rand() &0xffff);
+ 
+ 		case (0x592/2):	/* read PC $85ee */
+-			return (rand() &0xffff);
++			return (state_rand() &0xffff);
+ 
+ 		case (0x594/2):	/* read PC $85be */
+-			return (rand() &0xffff);
++			return (state_rand() &0xffff);
+ 
+ 		case (0x5b0/2):	/* bit 15 is branched on a few times in the $1938 area */
+-			return (rand() &0xffff);
++			return (state_rand() &0xffff);
+ 
+ 		case (0x5b4/2):	/* read at $1932 and stored in ram before +0x5b0 bit 15 tested */
+-			return (rand() &0xffff);
++			return (state_rand() &0xffff);
+ 
+ 		/* Non-protection reads */
+ 
+diff --git a/src/drivers/macrossp.c b/src/drivers/macrossp.c
+index 8efd041..22853e3 100644
+--- a/src/drivers/macrossp.c
++++ b/src/drivers/macrossp.c
+@@ -38,6 +38,7 @@ TODO:
+ ******************************************************************************/
+ 
+ #include "driver.h"
++#include "state.h"
+ #include "vidhrdw/generic.h"
+ 
+ /*** README INFO **************************************************************
+@@ -270,7 +271,7 @@ static READ32_HANDLER ( macrossp_soundstatus_r )
+ 
+ 	toggle ^= 1;
+ 
+-	if (Machine->sample_rate == 0) return (rand()&2) | toggle;
++	if (Machine->sample_rate == 0) return (state_rand()&2) | toggle;
+ 
+ 	return (sndpending << 1) | toggle;
+ }
+diff --git a/src/drivers/marvins.c b/src/drivers/marvins.c
+index 00d6b35..e5a1ee1 100644
+--- a/src/drivers/marvins.c
++++ b/src/drivers/marvins.c
+@@ -804,3 +804,10 @@ static DRIVER_INIT( vangrd2 )
+ GAMEX(1983, marvins,  0, marvins,  marvins,  marvins,  ROT270, "SNK", "Marvin's Maze", GAME_NO_COCKTAIL )
+ GAMEX(1984, madcrash, 0, madcrash, madcrash, madcrash, ROT0,   "SNK", "Mad Crasher", GAME_IMPERFECT_GRAPHICS )
+ GAMEX(1984, vangrd2,  0, vangrd2,  vangrd2,  vangrd2,  ROT270, "SNK", "Vanguard II", GAME_NO_COCKTAIL )
++
++#include "state_extra.h"
++
++void state_extra_drivers_marvins(void)
++{
++	state_extra_data("x:+drivers/marvins", "sound_cpu_busy", &sound_cpu_busy, sizeof(sound_cpu_busy));
++}
+diff --git a/src/drivers/metro.c b/src/drivers/metro.c
+index 506ecb0..f4b48d5 100644
+--- a/src/drivers/metro.c
++++ b/src/drivers/metro.c
+@@ -77,6 +77,7 @@ driver modified by Eisuke Watanabe
+ ***************************************************************************/
+ 
+ #include "driver.h"
++#include "state.h"
+ #include "vidhrdw/generic.h"
+ #include "vidhrdw/konamiic.h"
+ #include "cpu/upd7810/upd7810.h"
+@@ -4614,7 +4615,7 @@ int i;
+ 	metro_vram_1 = RAM + (0x20000/2) * 1;
+ 	metro_vram_2 = RAM + (0x20000/2) * 2;
+ for (i = 0;i < memory_region_length(REGION_USER1)/2;i++)
+-	RAM[i] = rand();
++	RAM[i] = state_rand();
+ 
+ 	init_metro();
+ }
+diff --git a/src/drivers/ninjakd2.c b/src/drivers/ninjakd2.c
+index 13b3df0..47af14e 100644
+--- a/src/drivers/ninjakd2.c
++++ b/src/drivers/ninjakd2.c
+@@ -232,6 +232,7 @@ extern WRITE_HANDLER( ninjakd2_sprite_overdraw_w );
+ extern WRITE_HANDLER( ninjakd2_background_enable_w );
+ extern VIDEO_START( ninjakd2 );
+ extern VIDEO_UPDATE( ninjakd2 );
++extern VIDEO_EOF( ninjakd2 );
+ extern UINT8 *ninjakd2_bg_videoram, *ninjakd2_fg_videoram;
+ 
+ static int ninjakd2_bank_latch = 255;
+@@ -542,6 +543,7 @@ static MACHINE_DRIVER_START( ninjakd2 )
+ 
+ 	MDRV_VIDEO_START(ninjakd2)
+ 	MDRV_VIDEO_UPDATE(ninjakd2)
++	MDRV_VIDEO_EOF(ninjakd2)
+ 
+ 	/* sound hardware */
+ 	MDRV_SOUND_ADD(YM2203, ym2203_interface)
+diff --git a/src/drivers/nycaptor.c b/src/drivers/nycaptor.c
+index 7b94e41..c7333b0 100644
+--- a/src/drivers/nycaptor.c
++++ b/src/drivers/nycaptor.c
+@@ -147,6 +147,7 @@ Stephh's additional notes (based on the game Z80 code and some tests) :
+ 
+ #include <math.h>
+ #include "driver.h"
++#include "state.h"
+ #include "vidhrdw/generic.h"
+ #include "cpu/z80/z80.h"
+ 
+@@ -455,7 +456,7 @@ static WRITE_HANDLER(cyclshtg_mcu_w)
+ 
+ static READ_HANDLER(cyclshtg_mcu_status_r1)
+ {
+-  return rand();
++  return state_rand();
+ }
+ 
+ static WRITE_HANDLER( cyclshtg_generic_control_w )
+@@ -538,7 +539,7 @@ MEMORY_END
+ 
+ static READ_HANDLER(unk_r)
+ {
+-  return rand();
++  return state_rand();
+ }
+ 
+ static MEMORY_READ_START( bronx_readmem )
+diff --git a/src/drivers/othldrby.c b/src/drivers/othldrby.c
+index a96e7a5..6d1304f 100644
+--- a/src/drivers/othldrby.c
++++ b/src/drivers/othldrby.c
+@@ -15,6 +15,7 @@ Notes:
+ ***************************************************************************/
+ 
+ #include "driver.h"
++#include "state.h"
+ #include <time.h>
+ 
+ 
+@@ -38,7 +39,7 @@ static READ16_HANDLER( pip )
+ 
+ static READ16_HANDLER( pap )
+ {
+-	return rand();
++	return state_rand();
+ }
+ 
+ 
+diff --git a/src/drivers/pacman.c b/src/drivers/pacman.c
+index 2f0d8e5..1a9b199 100644
+--- a/src/drivers/pacman.c
++++ b/src/drivers/pacman.c
+@@ -178,6 +178,7 @@ Dave Widel
+ ****************************************************************************/
+ 
+ #include "driver.h"
++#include "state.h"
+ #include "vidhrdw/generic.h"
+ #include "pacman.h"
+ #include "cpu/s2650/s2650.h"
+@@ -487,7 +488,7 @@ static READ_HANDLER( alibaba_mystery_1_r )
+ 	/* The return value determines what the mystery item is.  Each bit corresponds*/
+ 	/* to a question mark*/
+ 
+-	return rand() & 0x0f;
++	return state_rand() & 0x0f;
+ }
+ 
+ 
+diff --git a/src/drivers/pbillian.c b/src/drivers/pbillian.c
+index 1ba5b92..4e2815f 100644
+--- a/src/drivers/pbillian.c
++++ b/src/drivers/pbillian.c
+@@ -100,6 +100,7 @@ DSW2 stored @ $f237
+ 
+ ******************************************************************************/
+ #include "driver.h"
++#include "state.h"
+ #include "vidhrdw/generic.h"
+ WRITE_HANDLER( pb_videoram_w );
+ WRITE_HANDLER(data_41a_w);
+@@ -170,7 +171,7 @@ static READ_HANDLER(data_408_r)
+ static READ_HANDLER(ay_port_a_r)
+ {
+ 	 /* bits 76------  latches ?  0x40 should be ok for prebillian but not for hot smash*/
+-	 return (rand()&0xc0)|input_port_5_r(0);
++	 return (state_rand()&0xc0)|input_port_5_r(0);
+ }
+ 
+ 
+diff --git a/src/drivers/polyplay.c b/src/drivers/polyplay.c
+index 0c7a02c..cc1fdd0 100644
+--- a/src/drivers/polyplay.c
++++ b/src/drivers/polyplay.c
+@@ -79,6 +79,7 @@ emulated now. ;)
+ ***************************************************************************/
+ 
+ #include "driver.h"
++#include "state.h"
+ #include "vidhrdw/generic.h"
+ #include "cpu/z80/z80.h"
+ 
+@@ -268,7 +269,7 @@ static WRITE_HANDLER( polyplay_start_timer2 )
+ 
+ static READ_HANDLER( polyplay_random_read )
+ {
+-	return rand() & 0xff;
++	return state_rand() & 0xff;
+ }
+ 
+ /* graphic structures */
+diff --git a/src/drivers/seta2.c b/src/drivers/seta2.c
+index a608bb1..7d28034 100644
+--- a/src/drivers/seta2.c
++++ b/src/drivers/seta2.c
+@@ -236,6 +236,7 @@ U38 - U40 Mask roms (Graphics 23c64020 64Mbit) - 23C64020 read as 27C322 with pi
+ ***************************************************************************/
+ 
+ #include "driver.h"
++#include "state.h"
+ #include "vidhrdw/generic.h"
+ #include "machine/tmp68301.h"
+ #include "machine/eeprom.h"
+@@ -516,7 +517,7 @@ READ16_HANDLER( pzlbowl_protection_r )
+ 
+ READ16_HANDLER( pzlbowl_coins_r )
+ {
+-	return readinputport(4) | (rand() & 0x80 );
++	return readinputport(4) | (state_rand() & 0x80 );
+ }
+ 
+ WRITE16_HANDLER( pzlbowl_coin_counter_w )
+diff --git a/src/drivers/sgladiat.c b/src/drivers/sgladiat.c
+index c99ec0b..8e30b38 100644
+--- a/src/drivers/sgladiat.c
++++ b/src/drivers/sgladiat.c
+@@ -345,3 +345,10 @@ static DRIVER_INIT( sgladiat )
+ }
+ 
+ GAMEX( 1984, sgladiat, 0, sgladiat, sgladiat, sgladiat, 0, "SNK", "Gladiator 1984", GAME_NO_COCKTAIL )
++
++#include "state_extra.h"
++
++void state_extra_drivers_sgladiat(void)
++{
++	state_extra_data("x:+drivers/sgladiat", "snk_sound_busy_bit", &snk_sound_busy_bit, sizeof(snk_sound_busy_bit));
++}
+diff --git a/src/drivers/spcforce.c b/src/drivers/spcforce.c
+index 07e9a4c..b160658 100644
+--- a/src/drivers/spcforce.c
++++ b/src/drivers/spcforce.c
+@@ -32,6 +32,7 @@ a000-a3ff	R/W X/Y scroll position of each character (can be scrolled up
+ ***************************************************************************/
+ 
+ #include "driver.h"
++#include "state.h"
+ #include "vidhrdw/generic.h"
+ #include "cpu/i8085/i8085.h"
+ #include "cpu/i8039/i8039.h"
+@@ -68,7 +69,7 @@ static WRITE_HANDLER( spcforce_SN76496_select_w )
+ static READ_HANDLER( spcforce_t0_r )
+ {
+ 	/* SN76496 status according to Al - not supported by MAME?? */
+-	return rand() & 1;
++	return state_rand() & 1;
+ }
+ 
+ 
+diff --git a/src/drivers/strnskil.c b/src/drivers/strnskil.c
+index aa4bfb0..e738049 100644
+--- a/src/drivers/strnskil.c
++++ b/src/drivers/strnskil.c
+@@ -9,6 +9,7 @@ Strength & Skill (c) 1984 Sun Electronics
+ *****************************************************************************/
+ 
+ #include "driver.h"
++#include "state.h"
+ #include "vidhrdw/generic.h"
+ 
+ static UINT8 *strnskil_sharedram;
+@@ -53,7 +54,7 @@ static READ_HANDLER( protection_r )
+ 		case 0x6066:	res = 0xa5;	break;
+ 		case 0x60dc:	res = 0x20;	break;	/* bits 0-3 unknown */
+ 		case 0x615d:	res = 0x30;	break;	/* bits 0-3 unknown */
+-		case 0x61b9:	res = 0x60|(rand()&0x0f);	break;	/* bits 0-3 unknown */
++		case 0x61b9:	res = 0x60|(state_rand()&0x0f);	break;	/* bits 0-3 unknown */
+ 		case 0x6219:	res = 0x77;	break;
+ 		case 0x626c:	res = 0xb4;	break;
+ 		default:		res = 0xff; break;
+diff --git a/src/drivers/taito_z.c b/src/drivers/taito_z.c
+index c6cb987..85ab761 100644
+--- a/src/drivers/taito_z.c
++++ b/src/drivers/taito_z.c
+@@ -1212,7 +1212,7 @@ static READ16_HANDLER( chasehq_motor_r )
+ 	switch (offset)
+ 	{
+ 		case 0x0:
+-			return (rand() &0xff);	/* motor status ?? */
++			return (state_rand() &0xff);	/* motor status ?? */
+ 
+ 		case 0x101:
+ 			return 0x55;	/* motor cpu status ? */
+diff --git a/src/drivers/tetrisp2.c b/src/drivers/tetrisp2.c
+index b2a4314..c6b546d 100644
+--- a/src/drivers/tetrisp2.c
++++ b/src/drivers/tetrisp2.c
+@@ -33,6 +33,7 @@ Notes:
+ ***************************************************************************/
+ 
+ #include "driver.h"
++#include "state.h"
+ #include "vidhrdw/generic.h"
+ 
+ 
+@@ -199,8 +200,8 @@ static WRITE16_HANDLER( rockn_soundvolume_w )
+ static READ16_HANDLER( tetrisp2_ip_1_word_r )
+ {
+ 	return	( readinputport(1) &  0xfcff ) |
+-			(           rand() & ~0xfcff ) |
+-			(      1 << (8 + (rand()&1)) );
++			(           state_rand() & ~0xfcff ) |
++			(      1 << (8 + (state_rand()&1)) );
+ }
+ 
+ 
+diff --git a/src/drivers/tmnt.c b/src/drivers/tmnt.c
+index 30f9cdc..45708c9 100644
+--- a/src/drivers/tmnt.c
++++ b/src/drivers/tmnt.c
+@@ -64,6 +64,7 @@ Updates:
+ ***************************************************************************/
+ 
+ #include "driver.h"
++#include "state.h"
+ #include "vidhrdw/generic.h"
+ #include "vidhrdw/konamiic.h"
+ #include "machine/eeprom.h"
+@@ -397,7 +398,7 @@ static READ16_HANDLER( punkshot_kludge_r )
+ 	/* 0xffffff, and returning 0 causes the game to mess up - locking up in a */
+ 	/* loop where the ball is continuously bouncing from the basket. Returning */
+ 	/* a random number seems to prevent that. */
+-	return rand();
++	return state_rand();
+ }
+ 
+ 
+diff --git a/src/drivers/topspeed.c b/src/drivers/topspeed.c
+index 79aefd8..3469f83 100644
+--- a/src/drivers/topspeed.c
++++ b/src/drivers/topspeed.c
+@@ -327,7 +327,7 @@ static READ16_HANDLER( topspeed_motor_r )
+ 	switch (offset)
+ 	{
+ 		case 0x0:
+-			return (rand() &0xff);	/* motor status ?? */
++			return (state_rand() &0xff);	/* motor status ?? */
+ 
+ 		case 0x101:
+ 			return 0x55;	/* motor cpu status ? */
+diff --git a/src/drivers/xorworld.c b/src/drivers/xorworld.c
+index d6ab0ea..76f9571 100644
+--- a/src/drivers/xorworld.c
++++ b/src/drivers/xorworld.c
+@@ -31,6 +31,7 @@ EEPROM chip: 93C46
+ ***************************************************************************/
+ 
+ #include "driver.h"
++#include "state.h"
+ #include "machine/eeprom.h"
+ #include "vidhrdw/generic.h"
+ #include "cpu/m68000/m68000.h"
+@@ -94,7 +95,7 @@ static DRIVER_INIT( xorworld )
+ static READ16_HANDLER( xorworld_input_r )
+ {
+ 	return readinputport(0) | ((EEPROM_read_bit() & 0x01) << 4);
+-	return rand() & 0x10;
++	return state_rand() & 0x10;
+ }
+ 
+ static WRITE16_HANDLER( eeprom_cs_w )
+diff --git a/src/drivers/zaxxon.c b/src/drivers/zaxxon.c
+index 6af8331..1d62bd0 100644
+--- a/src/drivers/zaxxon.c
++++ b/src/drivers/zaxxon.c
+@@ -155,6 +155,7 @@ NMI causes a ROM/RAM test.
+ 
+ 
+ #include "driver.h"
++#include "state.h"
+ #include "vidhrdw/generic.h"
+ #include "machine/segacrpt.h"
+ 
+@@ -205,7 +206,7 @@ static WRITE_HANDLER( razmataz_flipscreen_w )
+ 
+ static READ_HANDLER( razmataz_unknown1_r )
+ {
+-	return rand() & 0xff;
++	return state_rand() & 0xff;
+ }
+ 
+ static READ_HANDLER( razmataz_unknown2_r )
+diff --git a/src/inptport.c b/src/inptport.c
+index 5ce6a7a..ad52fba 100644
+--- a/src/inptport.c
++++ b/src/inptport.c
+@@ -1279,7 +1279,7 @@ ScanJoysticks( struct InputPort *in )
+ 				   *
+ 				   * For now, just resolve randomly.
+ 				   */
+-				  if( rand()&1 )
++				  if( state_rand()&1 )
+ 				  {
+ 				  	  mJoy4Way[i] &= 0x3; /* eliminate horizontal component */
+ 				  }
+diff --git a/src/machine/6821pia.c b/src/machine/6821pia.c
+index 9572540..009f07d 100644
+--- a/src/machine/6821pia.c
++++ b/src/machine/6821pia.c
+@@ -12,6 +12,7 @@
+ #include "driver.h"
+ #include "6821pia.h"
+ #include "state.h"
++#include "state_extra.h"
+ 
+ 
+ /******************* internal PIA data structure *******************/
+@@ -92,6 +93,15 @@ static void update_6821_interrupts(struct pia6821 *p);
+ static void pia_postload(int which)
+ {
+ 	struct pia6821 *p = pia + which;
++
++	if (state_save_has_late())
++	{
++		/* What the outputs and the interrupts drive was in the state too: sending them again starts sounds and timers.
++		 * Only these two are not in it. Left as they were here, the next change of an interrupt would not reach the CPU. */
++		p->irq_a_state = (p->irq_a1 && IRQ1_ENABLED(p->ctl_a)) || (p->irq_a2 && IRQ2_ENABLED(p->ctl_a));
++		p->irq_b_state = (p->irq_b1 && IRQ1_ENABLED(p->ctl_b)) || (p->irq_b2 && IRQ2_ENABLED(p->ctl_b));
++		return;
++	}
+ 	update_6821_interrupts(p);
+ 	if (p->intf->out_a_func && p->ddr_a) p->intf->out_a_func(0, p->out_a & p->ddr_a);
+ 	if (p->intf->out_b_func && p->ddr_b) p->intf->out_b_func(0, p->out_b & p->ddr_b);
+@@ -179,6 +189,20 @@ void pia_init(int count)
+ 	}
+ }
+ 
++/* the chips of the games that never call pia_init, and only one does */
++void pia_state_register(void)
++{
++	char name[16];
++	int i;
++
++	for (i = 0; i < MAX_PIA; i++)
++		if (pia[i].intf)
++		{
++			sprintf(name, "pia %d", i);
++			state_extra_ram("x:+machine/6821pia", name, &pia[i].in_a, &pia[i].in_set + 1 - &pia[i].in_a);
++		}
++}
++
+ /******************* un-configuration *******************/
+ 
+ void pia_unconfig(void)
+diff --git a/src/machine/ajax_machine.c b/src/machine/ajax_machine.c
+index 2ba6da5..06dd00c 100644
+--- a/src/machine/ajax_machine.c
++++ b/src/machine/ajax_machine.c
+@@ -8,6 +8,7 @@
+ ***************************************************************************/
+ 
+ #include "driver.h"
++#include "state.h"
+ #include "cpu/m6809/m6809.h"
+ #include "cpu/z80/z80.h"
+ #include "cpu/konami/konami.h"
+@@ -113,7 +114,7 @@ READ_HANDLER( ajax_ls138_f10_r )
+ 
+ 	switch ((offset & 0x01c0) >> 6){
+ 		case 0x00:	/* ??? */
+-			data = rand();
++			data = state_rand();
+ 			break;
+ 		case 0x04:	/* 2P inputs */
+ 			data = readinputport(5);
+diff --git a/src/machine/bublbobl_machine.c b/src/machine/bublbobl_machine.c
+index fcf7518..df081cf 100644
+--- a/src/machine/bublbobl_machine.c
++++ b/src/machine/bublbobl_machine.c
+@@ -8,6 +8,7 @@
+ ***************************************************************************/
+ 
+ #include "driver.h"
++#include "state.h"
+ #include "cpu/z80/z80.h"
+ #include "vidhrdw/generic.h"
+ 
+@@ -236,7 +237,7 @@ log_cb(RETRO_LOG_DEBUG, LOGPRE "%04x: 68705 unknown write to address %04x\n",act
+ 	if ((ddrB & 0x20) && (~data & 0x20) && (portB_out & 0x20))
+ 	{
+ 		/* hack to get random EXTEND letters (who is supposed to do this? 68705? PAL?) */
+-		bublbobl_sharedram2[0x7c] = rand()%6;
++		bublbobl_sharedram2[0x7c] = state_rand()%6;
+ 
+ 		cpu_irq_line_vector_w(0,0,bublbobl_sharedram2[0]);
+ 		cpu_set_irq_line(0,0,HOLD_LINE);
+diff --git a/src/machine/midwayic.c b/src/machine/midwayic.c
+index 02311a8..83abd1c 100644
+--- a/src/machine/midwayic.c
++++ b/src/machine/midwayic.c
+@@ -5,6 +5,7 @@
+ ***************************************************************************/
+ 
+ #include "driver.h"
++#include "state.h"
+ #include "midwayic.h"
+ #include "machine/idectrl.h"
+ #include "sndhrdw/cage.h"
+@@ -120,8 +121,8 @@ static void generate_serial_data(int upper)
+ 	serial_digit[7] = (serial_number / 10) % 10;
+ 	serial_digit[8] = (serial_number / 1) % 10;
+ 
+-	serial.data[12] = rand() & 0xff;
+-	serial.data[13] = rand() & 0xff;
++	serial.data[12] = state_rand() & 0xff;
++	serial.data[13] = state_rand() & 0xff;
+ 
+ 	serial.data[14] = 0; /* ??? */
+ 	serial.data[15] = 0; /* ??? */
+diff --git a/src/machine/rainbow_machine.c b/src/machine/rainbow_machine.c
+index e824e74..083ebb0 100644
+--- a/src/machine/rainbow_machine.c
++++ b/src/machine/rainbow_machine.c
+@@ -715,7 +715,7 @@ static void request_world_data(void)
+ 
+ static void request_goalin_data(void)
+ {
+-	int n = rand() % 15;
++	int n = state_rand() % 15;
+ 
+ 	CRAM[1][0x14B] = 0x00; /* x coordinates */
+ 	CRAM[1][0x14D] = 0x10;
+diff --git a/src/machine/scramble_machine.c b/src/machine/scramble_machine.c
+index 3f41d63..e483cd2 100644
+--- a/src/machine/scramble_machine.c
++++ b/src/machine/scramble_machine.c
+@@ -8,6 +8,7 @@
+ ***************************************************************************/
+ 
+ #include "driver.h"
++#include "state.h"
+ #include "machine/7474.h"
+ #include "machine/8255ppi.h"
+ #include "galaxian.h"
+@@ -397,7 +398,7 @@ static READ_HANDLER( kingball_IN1_r )
+ 	   that it's working, doesn't actually use return value, so we can just use
+ 	   rand() */
+ 
+-	return (readinputport(1) & ~0x20) | (rand() & 0x20);
++	return (readinputport(1) & ~0x20) | (state_rand() & 0x20);
+ }
+ 
+ WRITE_HANDLER( kingball_speech_dip_w )
+diff --git a/src/machine/stactics_machine.c b/src/machine/stactics_machine.c
+index 1463772..0cd8d69 100644
+--- a/src/machine/stactics_machine.c
++++ b/src/machine/stactics_machine.c
+@@ -1,5 +1,6 @@
+ 
+ #include "driver.h"
++#include "state.h"
+ 
+ /* needed in vidhrdw/stactics.c */
+ int stactics_vert_pos;
+@@ -29,7 +30,7 @@ READ_HANDLER( stactics_port_0_r )
+ 
+ READ_HANDLER( stactics_port_2_r )
+ {
+-    return (input_port_2_r(0)&0xf0)+(stactics_vblank_count&0x08)+(rand()%8);
++    return (input_port_2_r(0)&0xf0)+(stactics_vblank_count&0x08)+(state_rand()%8);
+ }
+ 
+ READ_HANDLER( stactics_port_3_r )
+diff --git a/src/mame.c b/src/mame.c
+index 7ef3490..da48752 100644
+--- a/src/mame.c
++++ b/src/mame.c
+@@ -113,6 +113,7 @@
+ #include "palette.h"
+ #include "harddisk.h"
+ #include "driver.h"
++#include "machine/6821pia.h"
+ #include "mame.h"
+ #include "bootstrap.h"
+ 
+@@ -563,6 +564,9 @@ static void shutdown_machine(void)
+ 
+ 	/* reset the saved states */
+ 	state_save_reset();
++
++	/* the next game may not have these chips, and those that are set up go into its state */
++	pia_unconfig();
+ }
+ 
+ /*-------------------------------------------------
+diff --git a/src/mame2003/mame2003.c b/src/mame2003/mame2003.c
+index 9683b3d..ff12be7 100644
+--- a/src/mame2003/mame2003.c
++++ b/src/mame2003/mame2003.c
+@@ -175,7 +175,7 @@ void retro_get_system_info(struct retro_system_info *info)
+ #ifndef GIT_VERSION
+ #define GIT_VERSION ""
+ #endif
+-  info->library_version = GIT_VERSION "-blankfix1-bf15";
++  info->library_version = GIT_VERSION "-blankfix1-bf16";
+   info->valid_extensions = "zip";
+   info->need_fullpath = true;
+   info->block_extract = true;
+diff --git a/src/sndhrdw/snes_sndhrdw.c b/src/sndhrdw/snes_sndhrdw.c
+index 0a12764..a1caef4 100644
+--- a/src/sndhrdw/snes_sndhrdw.c
++++ b/src/sndhrdw/snes_sndhrdw.c
+@@ -11,6 +11,7 @@
+ 
+ ***************************************************************************/
+ #include "driver.h"
++#include "state.h"
+ #include "includes/snes.h"
+ 
+ #define IPLROM_SIZE 64
+@@ -537,7 +538,7 @@ READ_HANDLER( fakespc_port_r )
+ 					break;
+ 				case 9:
+ 				case 10:
+-					retVal = rand() & 0xFF;
++					retVal = state_rand() & 0xFF;
+ 					break;
+ 			}
+ 			portcount[0]++;
+@@ -573,7 +574,7 @@ READ_HANDLER( fakespc_port_r )
+ 					break;
+ 				case 7:
+ 				case 8:
+-					retVal = rand() & 0xFF;
++					retVal = state_rand() & 0xFF;
+ 					break;
+ 			}
+ 			portcount[1]++;
+diff --git a/src/sound/mixer.c b/src/sound/mixer.c
+index 8704ccd..8700c6f 100644
+--- a/src/sound/mixer.c
++++ b/src/sound/mixer.c
+@@ -1274,6 +1274,10 @@ void mixer_sound_enable_global_w(int enable)
+ /* a playing sample is kept as: 0 = none, 1 = sample from disk, 2 = memory region, then its number and the offsets */
+ static INT32 mixer_state[MIXER_MAX_CHANNELS][12];
+ 
++/* what a channel carries over to the next frame: the samples that are mixed already and the position of the resampler.
++ * It decides how many samples the sound chip makes in the next frame, and some games wait for a sound chip. */
++static INT32 mixer_carry[MIXER_MAX_CHANNELS][3];
++
+ extern void readsample(struct GameSample *SampleInfo, int channel, struct GameSamples *SamplesData, int load);
+ 
+ static void mixer_state_presave(void)
+@@ -1286,6 +1290,9 @@ static void mixer_state_presave(void)
+ 		INT32 *state = mixer_state[ch];
+ 		UINT8 *start = channel->data_start, *base = NULL;
+ 
++		mixer_carry[ch][0] = channel->samples_available;
++		mixer_carry[ch][1] = channel->frac;
++		mixer_carry[ch][2] = channel->pivot;
+ 		memset(state, 0, sizeof(mixer_state[ch]));
+ 		state[0] = channel->left_volume;
+ 		state[1] = channel->right_volume;
+@@ -1367,6 +1374,15 @@ static void mixer_state_postload(void)
+ 		channel->is_16bit = state[9];
+ 		channel->is_playing = 1;
+ 	}
++
++	if (!state_save_has_newest())
++		return;
++	for (ch = 0; ch < first_free_channel; ch++)
++	{
++		mixer_channel[ch].samples_available = mixer_carry[ch][0];
++		mixer_channel[ch].frac = mixer_carry[ch][1];
++		mixer_channel[ch].pivot = mixer_carry[ch][2];
++	}
+ }
+ 
+ extern int samples_per_frame; /* mame2003.c */
+@@ -1383,6 +1399,7 @@ void mixer_state_register(void)
+ 
+ 	STATE_EXTRA(mixer_state);
+ 	STATE_EXTRA(mixer_sound_enabled);
++	state_extra_data("x:+mixer", "carry", mixer_carry, sizeof(mixer_carry));
+ 	state_save_register_func_presave(mixer_state_presave);
+ 	osd_audio_state_register();
+ 	state_save_register_func_postload(mixer_length_postload);
+diff --git a/src/sound/streams.c b/src/sound/streams.c
+index 049f6c1..f5d5ee2 100644
+--- a/src/sound/streams.c
++++ b/src/sound/streams.c
+@@ -70,7 +70,7 @@ void apply_RC_filter(int channel,int len)
+ 	int i;
+ 	INT16 *buf = stream_buffer[channel];
+ 
+-	if (len == 0 || k[channel] == 0) return;
++	if (len <= 0 || k[channel] == 0) return;
+ 
+ 	/* Next Value = PREV + (INPUT_VALUE - PREV) * k    */
+ 	buf[0] = memory[channel] + ((int)(buf[0] - memory[channel]) * k[channel] / 0x10000);
+diff --git a/src/sound/vlm5030.c b/src/sound/vlm5030.c
+index cc490a8..b299531 100644
+--- a/src/sound/vlm5030.c
++++ b/src/sound/vlm5030.c
+@@ -671,6 +671,9 @@ int VLM5030_sh_start(const struct MachineSound *msound)
+ 	state_save_register_UINT8  (VLM_NAME,0,"tartget pitch" , &target_pitch , 1);
+ 	state_save_register_INT16  (VLM_NAME,0,"tartget K"     , target_k      ,10);
+ 	state_save_register_INT32  (VLM_NAME,0,"x"             , x             ,10);
++	state_save_register_UINT16 ("x:+vlm5030",0,"new energy", &new_energy, 1);
++	state_save_register_UINT8  ("x:+vlm5030",0,"new pitch" , &new_pitch , 1);
++	state_save_register_INT16  ("x:+vlm5030",0,"new K"     , new_k      ,10);
+ 	state_save_register_func_postload(VLM5030_resotore_state);
+ #endif
+ 	return 0;
+diff --git a/src/state.c b/src/state.c
+index d2012ae..bf8ec2f 100644
+--- a/src/state.c
++++ b/src/state.c
+@@ -8,6 +8,8 @@
+ #include "state_extra.h"
+ #include <compat/zlib.h>
+ 
++extern unsigned int coinlockedout[COIN_COUNTERS];
++
+ /* Save state file format:
+  *
+  *	0.. 7  'MAMESAVE"
+@@ -92,15 +94,28 @@ static unsigned char *ss_dump_array;
+ static unsigned int ss_dump_size;
+ 
+ 
+-/* Items that were added to every game after states had already been in use.
+- * A state without them still loads; they just keep their current values. */
+-static int ss_is_late(const ss_module *m, const ss_entry *e)
++/* Items that were added after states had already been in use: a state without them still loads,
++ * they just keep their current values. SS_LATE is what 0009 added to every game, SS_NEWEST
++ * (the modules "x:+...") came after that. A state lacks nothing, the newest items or all of them. */
++#define SS_NEWEST 1
++#define SS_LATE   2
++
++static int ss_module_late(const ss_module *m)
++{
++	if (m->name[0] != 'x' || m->name[1] != ':')
++		return 0;
++	return m->name[2] == '+' ? SS_NEWEST : SS_LATE;
++}
++
++static int ss_is_late(const ss_module *m, const ss_entry *e, int skip)
+ {
+ 	static const char *const late[] = { "analog last", "analog now", "coin frames", "toggled" };
+ 	unsigned i;
+ 
+-	if (m->name[0] == 'x' && m->name[1] == ':')
+-		return 1;
++	if (ss_module_late(m))
++		return ss_module_late(m) <= skip;
++	if (skip < SS_LATE)
++		return 0;
+ 	if (strcmp(m->name, "input"))
+ 		return 0;
+ 	for (i = 0; i < sizeof(late) / sizeof(late[0]); i++)
+@@ -111,6 +126,16 @@ static int ss_is_late(const ss_module *m, const ss_entry *e)
+ 
+ static int ss_skip_late;
+ 
++int state_save_has_late(void)
++{
++	return ss_skip_late < SS_LATE;
++}
++
++int state_save_has_newest(void)
++{
++	return ss_skip_late < SS_NEWEST;
++}
++
+ static UINT32 ss_get_signature(int skip_late)
+ {
+ 	ss_module *m;
+@@ -122,14 +147,14 @@ static UINT32 ss_get_signature(int skip_late)
+ 
+ 	for(m = ss_registry; m; m=m->next) {
+ 		int i;
+-		if(skip_late && m->name[0] == 'x' && m->name[1] == ':')
++		if(ss_module_late(m) && ss_module_late(m) <= skip_late)
+ 			continue;	/* the whole module is new */
+ 		size += strlen(m->name) + 1;
+ 		for(i=0; i<MAX_INSTANCES; i++) {
+ 			ss_entry *e;
+ 			size++;
+ 			for(e = m->instances[i]; e; e=e->next)
+-				if(!skip_late || !ss_is_late(m, e))
++				if(!ss_is_late(m, e, skip_late))
+ 					size += strlen(e->name) + 1 + 1 + 4;
+ 		}
+ 	}
+@@ -140,7 +165,7 @@ static UINT32 ss_get_signature(int skip_late)
+ 
+ 	for(m = ss_registry; m; m=m->next) {
+ 		int i;
+-		if(skip_late && m->name[0] == 'x' && m->name[1] == ':')
++		if(ss_module_late(m) && ss_module_late(m) <= skip_late)
+ 			continue;	/* the whole module is new */
+ 		strcpy(info+pos, m->name);
+ 		pos += strlen(m->name) + 1;
+@@ -148,7 +173,7 @@ static UINT32 ss_get_signature(int skip_late)
+ 			ss_entry *e;
+ 			info[pos++] = i;
+ 			for(e = m->instances[i]; e; e=e->next) {
+-				if(skip_late && ss_is_late(m, e))
++				if(ss_is_late(m, e, skip_late))
+ 					continue;
+ 				strcpy(info+pos, e->name);
+ 				pos += strlen(e->name) + 1;
+@@ -372,19 +397,25 @@ static ss_entry *extra_find_block(const UINT8 *p, UINT32 *number, int want)
+ {
+ 	ss_module *m;
+ 	ss_entry *e;
+-	int i;
++	int i, newest;
+ 	UINT32 n = 0;
+ 
+-	for (m = ss_registry; m; m = m->next)
+-		for (i = 0; i < MAX_INSTANCES; i++)
+-			for (e = m->instances[i]; e; e = e->next, n++)
+-			{
+-				if (want ? (n == *number) : (e->data && p >= (UINT8 *)e->data && p < (UINT8 *)e->data + ss_size[e->type] * e->size))
++	/* the newest modules are counted last, or the numbers in a state without them would mean other blocks */
++	for (newest = 0; newest < 2; newest++)
++		for (m = ss_registry; m; m = m->next)
++		{
++			if ((ss_module_late(m) == SS_NEWEST) != newest)
++				continue;
++			for (i = 0; i < MAX_INSTANCES; i++)
++				for (e = m->instances[i]; e; e = e->next, n++)
+ 				{
+-					*number = n;
+-					return e;
++					if (want ? (n == *number) : (e->data && p >= (UINT8 *)e->data && p < (UINT8 *)e->data + ss_size[e->type] * e->size))
++					{
++						*number = n;
++						return e;
++					}
+ 				}
+-			}
++		}
+ 	return NULL;
+ }
+ 
+@@ -478,11 +509,22 @@ static void bank_copy_postload(void)
+ 	}
+ }
+ 
+-static void extra_postload(void)
++/* rand() for everything a game can read. The one of the C library is not in the state, so after
++ * joining a netplay game, or running frames again, both sides would read different numbers.
++ * Sound and drawing keep using rand(): how often they run is not the same on both sides. */
++static UINT32 rand_state = 1;
++
++int state_rand(void)
+ {
+-	int i;
++	rand_state ^= rand_state << 13;
++	rand_state ^= rand_state >> 17;
++	rand_state ^= rand_state << 5;
++	return rand_state >> 1;
++}
+ 
+-	memory_ramrom_postload();
++static void extra_pointers_postload(void)
++{
++	int i;
+ 
+ 	for (i = 0; i < extra_pointers; i++)
+ 	{
+@@ -504,6 +546,14 @@ static void extra_postload(void)
+ 				*extra_pointer[i].pointer = Machine->memory_region[n].base + code[1];
+ 		}
+ 	}
++}
++
++static void extra_postload(void)
++{
++	int i;
++
++	memory_ramrom_postload();
++	extra_pointers_postload();
+ 	for (i = 0; i < extra_dirties; i++)
+ 		memset(extra_dirty[i].data, 1, extra_dirty[i].size);
+ 	hb_fetch_size = 0;
+@@ -526,6 +576,7 @@ void state_extra_ram(const char *module, const char *name, void *data, size_t si
+ {
+ 	UINT32 n;
+ 	int r;
++	size_t left;
+ 
+ 	if (!data || extra_find_block(data, &n, 0))
+ 		return;
+@@ -543,6 +594,10 @@ void state_extra_ram(const char *module, const char *name, void *data, size_t si
+ 			return;
+ 		}
+ 	}
++	/* no more than the driver allocated */
++	left = auto_malloc_left(data);
++	if (left && size > left)
++		size = left;
+ 	state_save_register_UINT8(module, 0, name, data, size);
+ }
+ 
+@@ -606,11 +661,15 @@ void state_extra_register(void)
+ 	soundlatch_state_register();
+ 	sound_state_register();
+ 	mixer_state_register();
++	pia_state_register();
+ 	for (i = STATIC_BANK1; i <= STATIC_BANKMAX; i++)
+ 	{
+ 		sprintf(name, "bank %02d", i);
+ 		state_extra_pointer("x:bank", name, (void **)&cpu_bankbase[i]);
+ 	}
++	rand_state = 1;
++	state_extra_data("x:+random", "rand", &rand_state, sizeof(rand_state));
++	state_extra_data("x:+common", "coinlockedout", coinlockedout, sizeof(coinlockedout));
+ 	state_save_register_func_presave(extra_presave);
+ 	state_save_register_func_postload(extra_postload);
+ }
+@@ -813,7 +872,7 @@ int state_save_load_begin(void *array, size_t size)
+ 	ss_dump_size = size;
+ 	ss_dump_array = array;
+ 
+-	if(memcmp(ss_dump_array, "MAMESAVE", 8)) {
++	if(size < 0x18 || memcmp(ss_dump_array, "MAMESAVE", 8)) {
+ 		usrintf_showmessage("Error: This is not a mame save file");
+ 		goto bad;
+ 	}
+@@ -829,8 +888,10 @@ int state_save_load_begin(void *array, size_t size)
+ 		| (ss_dump_array[0x16] << 16)
+ 		| (ss_dump_array[0x17] << 24);
+ 
+-	if(file_sig != signature && file_sig == ss_get_signature(1))
+-		ss_skip_late = 1;
++	if(file_sig != signature && file_sig == ss_get_signature(SS_NEWEST))
++		ss_skip_late = SS_NEWEST;
++	else if(file_sig != signature && file_sig == ss_get_signature(SS_LATE))
++		ss_skip_late = SS_LATE;
+ 	else if(file_sig != signature) {
+ 		usrintf_showmessage("Error: Incompatible save file (signature %08x, expected %08x)",
+ 							file_sig, signature);
+@@ -854,16 +915,23 @@ int state_save_load_begin(void *array, size_t size)
+ 		for(i=0; i<MAX_INSTANCES; i++) {
+ 			ss_entry *e;
+ 			for(e = m->instances[i]; e; e=e->next) {
+-				if(ss_skip_late && ss_is_late(m, e))
++				if(ss_is_late(m, e, ss_skip_late))
+ 					continue;
+ 				e->offset = offset;
+ 				offset += ss_size[e->type]*e->size;
+ 			}
+ 		}
+ 	}
++	if(offset > size) {
++		usrintf_showmessage("Error: This save file is cut short");
++		goto bad;
++	}
+ 	return 0;
+ 
+  bad:
++	ss_skip_late = 0;
++	ss_dump_array = 0;
++	ss_dump_size = 0;
+ 	return 1;
+ }
+ 
+@@ -893,7 +961,7 @@ int state_save_load_continue(void)
+ 		for(i=0; i<MAX_INSTANCES; i++) {
+ 			ss_entry *e;
+ 			for(e = m->instances[i]; e; e=e->next)
+-				if(e->tag == ss_current_tag && !(ss_skip_late && ss_is_late(m, e))) {
++				if(e->tag == ss_current_tag && !ss_is_late(m, e, ss_skip_late)) {
+ 					if(!e->data) {
+ 				    	ss_dump_array = 0;
+                     	ss_dump_size = 0;
+@@ -926,6 +994,9 @@ int state_save_load_continue(void)
+ 		}
+ 		f = f->next;
+ 	}
++	/* a driver may have pointed its banks somewhere again: what the state says goes last */
++	if(ss_current_tag == 0 && state_save_has_late())
++		extra_pointers_postload();
+ 	log_cb(RETRO_LOG_DEBUG, LOGPRE "    %d functions called\n", count);
+ 	
+ 	return 0;
+@@ -934,6 +1005,7 @@ int state_save_load_continue(void)
+ void state_save_load_finish(void)
+ {
+ 	log_cb(RETRO_LOG_DEBUG, LOGPRE "Finishing load\n");
++	ss_skip_late = 0;	/* it only means something while a state is loading */
+ 	ss_dump_array = 0;
+ 	ss_dump_size = 0;
+ }
+@@ -952,4 +1024,3 @@ void state_save_dump_registry(void)
+ 	}
+ #endif
+ }
+-
+diff --git a/src/state.h b/src/state.h
+index 9333ed5..202f06e 100644
+--- a/src/state.h
++++ b/src/state.h
+@@ -31,6 +31,15 @@ void state_save_register_int   (const char *module, int instance,
+ void state_save_register_func_presave(void (*func)(void));
+ void state_save_register_func_postload(void (*func)(void));
+ 
++/* 0 while a state without the items that were added later is loaded */
++int state_save_has_late(void);
++
++/* the same for the newest items only (the modules "x:+...") */
++int state_save_has_newest(void);
++
++/* rand() for what a game can read, its seed is in the state */
++int state_rand(void);
++
+ /* Save and load functions */
+ /* The tags are a hack around the current cpu structures */
+ void state_save_save_begin(void *array);
+diff --git a/src/state_extra.h b/src/state_extra.h
+index 15f8161..99371d3 100644
+--- a/src/state_extra.h
++++ b/src/state_extra.h
+@@ -41,6 +41,7 @@ void state_bank_copy(void *dest, const void *source, size_t size);
+ void state_extra_dirty(void *data, size_t size);
+ 
+ void state_extra_register(void);
++void pia_state_register(void);	/* machine/6821pia.c */
+ void state_extra_register_driver(void);
+ void tilemap_state_register(void);
+ void timer_state_register(void);
+diff --git a/src/state_extra_table.c b/src/state_extra_table.c
+index 123d1ff..b7f07b0 100644
+--- a/src/state_extra_table.c
++++ b/src/state_extra_table.c
+@@ -3,6 +3,12 @@
+ #include "state_extra.h"
+ 
+ extern void state_extra_drivers_40love(void);
++extern void state_extra_drivers_marvins(void);
++extern void state_extra_drivers_jcross(void);
++extern void state_extra_drivers_sgladiat(void);
++extern void state_extra_vidhrdw_marvins_vidhrdw(void);
++extern void state_extra_vidhrdw_jcross_vidhrdw(void);
++extern void state_extra_vidhrdw_asterix_vidhrdw(void);
+ extern void state_extra_drivers_8080bw_drivers(void);
+ extern void state_extra_drivers_aburner(void);
+ extern void state_extra_drivers_actfancr(void);
+@@ -328,6 +334,10 @@ static const struct
+ 	void (*func[11])(void);
+ } extra_table[] =
+ {
++	{ "drivers/asterix.c", { state_extra_vidhrdw_asterix_vidhrdw } },
++	{ "drivers/marvins.c", { state_extra_drivers_marvins, state_extra_vidhrdw_marvins_vidhrdw } },
++	{ "drivers/jcross.c", { state_extra_drivers_jcross, state_extra_vidhrdw_jcross_vidhrdw } },
++	{ "drivers/sgladiat.c", { state_extra_drivers_sgladiat } },
+ 	{ "drivers/40love.c", { state_extra_drivers_40love, state_extra_machine_buggychl_machine, state_extra_vidhrdw_40love_vidhrdw } },
+ 	{ "drivers/8080bw_drivers.c", { state_extra_drivers_8080bw_drivers, state_extra_machine_8080bw, state_extra_sndhrdw_8080bw_sndhrdw, state_extra_vidhrdw_8080bw_vidhrdw, state_extra_vidhrdw_circus_vidhrdw } },
+ 	{ "drivers/aburner.c", { state_extra_drivers_aburner, state_extra_machine_system16_machine, state_extra_vidhrdw_segac2_vidhrdw, state_extra_vidhrdw_segasyse_vidhrdw, state_extra_vidhrdw_system16_vidhrdw } },
+diff --git a/src/timer.c b/src/timer.c
+index 38a7972..afced13 100644
+--- a/src/timer.c
++++ b/src/timer.c
+@@ -475,6 +475,13 @@ static void timer_presave_oneshots(void)
+ 
+ 	oneshot_build = timer_build_id();
+ 	oneshot_count = 0;
++	memset(oneshot_callback, 0, sizeof(oneshot_callback));
++	memset(oneshot_code,     0, sizeof(oneshot_code));
++	memset(oneshot_param,    0, sizeof(oneshot_param));
++	memset(oneshot_order,    0, sizeof(oneshot_order));
++	memset(oneshot_enabled,  0, sizeof(oneshot_enabled));
++	memset(oneshot_start,    0, sizeof(oneshot_start));
++	memset(oneshot_expire,   0, sizeof(oneshot_expire));
+ 	for (timer = timer_head; timer && oneshot_count < MAX_SAVED_ONESHOTS; timer = timer->next)
+ 		if (timer->temporary)
+ 		{
+diff --git a/src/vidhrdw/asterix_vidhrdw.c b/src/vidhrdw/asterix_vidhrdw.c
+index 40fc3ee..b1f1120 100644
+--- a/src/vidhrdw/asterix_vidhrdw.c
++++ b/src/vidhrdw/asterix_vidhrdw.c
+@@ -112,3 +112,14 @@ VIDEO_UPDATE( asterix )
+ 
+ 	K054157_tilemap_draw(bitmap, cliprect, 2, 0, 0);
+ }
++
++#include "state_extra.h"
++
++extern void state_extra_konamiic_asterix(void);
++
++void state_extra_vidhrdw_asterix_vidhrdw(void)
++{
++	state_extra_konamiic_asterix();
++	state_extra_data("x:+vidhrdw/asterix_vidhrdw", "spritebank", &spritebank, sizeof(spritebank));
++	state_save_register_func_postload(reset_spritebank);
++}
+diff --git a/src/vidhrdw/balsente_vidhrdw.c b/src/vidhrdw/balsente_vidhrdw.c
+index 3d69d52..ed2031f 100644
+--- a/src/vidhrdw/balsente_vidhrdw.c
++++ b/src/vidhrdw/balsente_vidhrdw.c
+@@ -39,6 +39,7 @@ static UINT8 palettebank_vis;
+ static void balsente_video_postload(void)
+ {
+ 	int i;
++	if (!state_save_has_late())	/* else it was in the state */
+ 	for (i = 0; i < 0x8000; i++)
+ 	{
+ 		local_videoram[i * 2] = videoram[i] >> 4;
+diff --git a/src/vidhrdw/cave_vidhrdw.c b/src/vidhrdw/cave_vidhrdw.c
+index 24514c2..c9305f9 100644
+--- a/src/vidhrdw/cave_vidhrdw.c
++++ b/src/vidhrdw/cave_vidhrdw.c
+@@ -1564,6 +1564,12 @@ void cave_get_sprite_info(void)
+ /* --- save state: values that the driver did not register (generated) --- */
+ #include "state_extra.h"
+ 
++/* what the z buffer holds is only valid with the base value it was drawn with */
++static void cave_zbuf_postload(void)
++{
++	fillbitmap(sprite_zbuf, 0, NULL);
++}
++
+ void state_extra_vidhrdw_cave_vidhrdw(void)
+ {
+ 	STATE_EXTRA_MODULE("x:vidhrdw/cave_vidhrdw");
+@@ -1592,5 +1598,6 @@ void state_extra_vidhrdw_cave_vidhrdw(void)
+ 	STATE_EXTRA(background_color);
+ 	STATE_EXTRA(cave_rasflag_hold);
+ 	STATE_EXTRA(cave_old_rasflag_hold);
++	state_save_register_func_postload(cave_zbuf_postload);
+ }
+ /* --- end of generated save state block --- */
+diff --git a/src/vidhrdw/finalizr_vidhrdw.c b/src/vidhrdw/finalizr_vidhrdw.c
+index a15de23..97ec495 100644
+--- a/src/vidhrdw/finalizr_vidhrdw.c
++++ b/src/vidhrdw/finalizr_vidhrdw.c
+@@ -155,6 +155,8 @@ VIDEO_UPDATE( finalizr )
+ 		scroll = -*finalizr_scroll + 16;
+ 
+ 		copyscrollbitmap(bitmap,tmpbitmap,1,&scroll,0,0,&Machine->visible_area,TRANSPARENCY_NONE,0);
++		/* the screen is wider than the bitmap: go around once more, or the last columns keep what an earlier frame left there */
++		copybitmap(bitmap,tmpbitmap,0,0,((scroll % 256) + 256) % 256 + 256,0,&Machine->visible_area,TRANSPARENCY_NONE,0);
+ 	}
+ 
+ 
+diff --git a/src/vidhrdw/galpani2_vidhrdw.c b/src/vidhrdw/galpani2_vidhrdw.c
+index 06a8730..ac3ffe9 100644
+--- a/src/vidhrdw/galpani2_vidhrdw.c
++++ b/src/vidhrdw/galpani2_vidhrdw.c
+@@ -8,6 +8,7 @@
+ ***************************************************************************/
+ 
+ #include "driver.h"
++#include "state.h"
+ #include "vidhrdw/generic.h"
+ #include "kaneko16.h"
+ 
+@@ -37,7 +38,7 @@ READ16_HANDLER( galpani2_bg8_regs_##_n_##_r ) \
+ { \
+ 	switch (offset * 2) \
+ 	{ \
+-		case 0x16:	return rand() & 1; \
++		case 0x16:	return state_rand() & 1; \
+ 		default: \
+ 			log_cb(RETRO_LOG_DEBUG, LOGPRE "CPU #0 PC %06X : Warning, bg8 #%d screen reg %04X read\n",activecpu_get_pc(),_n_,offset*2); \
+ 	} \
+diff --git a/src/vidhrdw/generic.c b/src/vidhrdw/generic.c
+index bfc68fd..da5ea77 100644
+--- a/src/vidhrdw/generic.c
++++ b/src/vidhrdw/generic.c
+@@ -378,7 +378,9 @@ static void video_state_postload(void)
+ 
+ 	/* bitmaps that are only drawn when something changes */
+ 	global_attribute_changed = 1;
+-	schedule_full_refresh();
++
++	/* now, not at the next update: some drivers draw from an interrupt, before the update */
++	fillbitmap(Machine->scrbitmap, get_black_pen(), NULL);
+ }
+ 
+ void video_generic_state_register(void)
+diff --git a/src/vidhrdw/jcross_vidhrdw.c b/src/vidhrdw/jcross_vidhrdw.c
+index 13c3cdc..f286e9d 100644
+--- a/src/vidhrdw/jcross_vidhrdw.c
++++ b/src/vidhrdw/jcross_vidhrdw.c
+@@ -217,3 +217,16 @@ VIDEO_UPDATE( jcross )
+ 	tilemap_draw( bitmap,cliprect,tx_tilemap,0 ,0);
+ 	draw_status( bitmap,cliprect );
+ }
++
++#include "state_extra.h"
++
++static void jcross_palette_postload(void)
++{
++	old_fg_color = 0xff;	/* no bank has this number */
++}
++
++void state_extra_vidhrdw_jcross_vidhrdw(void)
++{
++	state_extra_data("x:+vidhrdw/jcross_vidhrdw", "fg_color", &fg_color, sizeof(fg_color));
++	state_save_register_func_postload(jcross_palette_postload);
++}
+diff --git a/src/vidhrdw/konamiic.c b/src/vidhrdw/konamiic.c
+index 09ba4b5..61bfa5b 100644
+--- a/src/vidhrdw/konamiic.c
++++ b/src/vidhrdw/konamiic.c
+@@ -5487,6 +5487,17 @@ static void K054157_change_splayer(void)
+ 	K054157_cur_spbase = K054157_rambasel[bank];
+ }
+ 
++static void K054157_change_rombank(void);
++
++static void K054157_postload(void)
++{
++	/* in this order: the bank of the ram takes the tilemap that the first one chose */
++	K054157_reset_tilemaps();
++	K054157_change_rambank();
++	K054157_change_rombank();
++	K054157_change_splayer();
++}
++
+ static void K054157_change_rombank(void)
+ {
+ 	int bank;
+@@ -5633,9 +5644,7 @@ int K054157_vh_start(int gfx_memory_region, int big, int (*scrolld)[4][2], int p
+ 	state_save_register_UINT16("K054157", 0, "registers",   K054157_regs,    0x20);
+ 	state_save_register_UINT16("K054157", 0, "registers b", K054157_regsb,   0x4);
+ 
+-	state_save_register_func_postload(K054157_reset_tilemaps);
+-	state_save_register_func_postload(K054157_change_rambank);
+-	state_save_register_func_postload(K054157_change_rombank);
++	state_save_register_func_postload(K054157_postload);
+ 
+ 	return 0;
+ }
+@@ -9068,3 +9077,19 @@ void state_extra_vidhrdw_konamiic(void)
+ 	}
+ }
+ /* --- end of generated save state block --- */
++
++/* the chips of Asterix, which has no entry of its own above */
++void state_extra_konamiic_asterix(void)
++{
++	const char *const m = "x:+vidhrdw/konamiic asterix";
++
++	state_extra_data(m, "K054157_uses_tile_banks", &K054157_uses_tile_banks, sizeof(K054157_uses_tile_banks));
++	state_extra_data(m, "K054157_cur_tile_bank", &K054157_cur_tile_bank, sizeof(K054157_cur_tile_bank));
++	state_extra_data(m, "K053244_rombank", K053244_rombank, sizeof(K053244_rombank));
++	state_extra_data(m, "K053244_regs", K053244_regs, sizeof(K053244_regs));
++	if (K053245_ram[0])
++	{
++		state_extra_ram(m, "K053245 ram", K053245_ram[0], K053245_ramsize[0]);
++		state_extra_ram(m, "K053245 buffer", K053245_buffer[0], K053245_ramsize[0]);
++	}
++}
+diff --git a/src/vidhrdw/marvins_vidhrdw.c b/src/vidhrdw/marvins_vidhrdw.c
+index 1450c84..79f8308 100644
+--- a/src/vidhrdw/marvins_vidhrdw.c
++++ b/src/vidhrdw/marvins_vidhrdw.c
+@@ -447,3 +447,17 @@ VIDEO_UPDATE( madcrash )
+ 	tilemap_draw( bitmap,&finalclip,tx_tilemap,0 ,0);
+ 	draw_status( bitmap,cliprect );
+ }
++
++#include "state_extra.h"
++
++static void marvins_palette_postload(void)
++{
++	old_bg_color = old_fg_color = 0xff;	/* no bank has this number */
++}
++
++void state_extra_vidhrdw_marvins_vidhrdw(void)
++{
++	state_extra_data("x:+vidhrdw/marvins_vidhrdw", "bg_color", &bg_color, sizeof(bg_color));
++	state_extra_data("x:+vidhrdw/marvins_vidhrdw", "fg_color", &fg_color, sizeof(fg_color));
++	state_save_register_func_postload(marvins_palette_postload);
++}
+diff --git a/src/vidhrdw/ninjakd2_vidhrdw.c b/src/vidhrdw/ninjakd2_vidhrdw.c
+index bf50c24..3e28c1f 100644
+--- a/src/vidhrdw/ninjakd2_vidhrdw.c
++++ b/src/vidhrdw/ninjakd2_vidhrdw.c
+@@ -8,6 +8,7 @@ static UINT8  ninjakd2_bg_enable = 1, sprite_overdraw_enabled = 0;
+ static UINT16 ninjakd2_scrollx, ninjakd2_scrolly;
+ static struct tilemap *fg_tilemap, *bg_tilemap;
+ static struct mame_bitmap *bitmap_sp;	/* for sprite overdraw */
++static int overdraw_done;	/* bitmap_sp has the sprites of this frame */
+ 
+ static void get_bg_tile_info(int tile_index)
+ {
+@@ -77,6 +78,7 @@ WRITE_HANDLER( ninjakd2_sprite_overdraw_w )
+ 		fillbitmap(bitmap_sp,15,&Machine->visible_area);
+ }
+ 
++/* bitmap is NULL in a frame that is not drawn: the "static" sprites still go on from it */
+ void ninjakd2_draw_sprites(struct mame_bitmap *bitmap, const struct rectangle *cliprect)
+ {
+ 	int offs;
+@@ -110,7 +112,7 @@ void ninjakd2_draw_sprites(struct mame_bitmap *bitmap, const struct rectangle *c
+ 			}
+ 			else
+ 			{
+-				drawgfx(bitmap,Machine->gfx[1],
++				if(bitmap) drawgfx(bitmap,Machine->gfx[1],
+ 						tile,
+ 						color,
+ 						flipx,flipy,
+@@ -142,7 +144,9 @@ void ninjakd2_draw_sprites(struct mame_bitmap *bitmap, const struct rectangle *c
+ 		}
+ 	}
+ 
+-	if(sprite_overdraw_enabled)
++	overdraw_done = 1;
++
++	if(sprite_overdraw_enabled && bitmap)
+ 		copybitmap(bitmap, bitmap_sp, 0, 0, 0, 0, cliprect, TRANSPARENCY_PEN, 15);
+ }
+ 
+@@ -161,6 +165,13 @@ VIDEO_UPDATE( ninjakd2 )
+ 
+ }
+ 
++VIDEO_EOF( ninjakd2 )
++{
++	if(sprite_overdraw_enabled && !overdraw_done)
++		ninjakd2_draw_sprites(NULL, &Machine->visible_area);
++	overdraw_done = 0;
++}
++
+ /* --- save state: values that the driver did not register (generated) --- */
+ #include "state_extra.h"
+ 
+@@ -174,5 +185,6 @@ void state_extra_vidhrdw_ninjakd2_vidhrdw(void)
+ 	STATE_EXTRA(sprite_overdraw_enabled);
+ 	STATE_EXTRA(ninjakd2_scrollx);
+ 	STATE_EXTRA(ninjakd2_scrolly);
++	state_extra_data("x:+vidhrdw/ninjakd2_vidhrdw", "bitmap_sp", bitmap_sp->base, bitmap_sp->rowbytes * bitmap_sp->height);
+ }
+ /* --- end of generated save state block --- */
+diff --git a/src/vidhrdw/ppu2c03b.c b/src/vidhrdw/ppu2c03b.c
+index e027dde..418bf32 100644
+--- a/src/vidhrdw/ppu2c03b.c
++++ b/src/vidhrdw/ppu2c03b.c
+@@ -663,7 +663,8 @@ static void draw_sprites( const int num, UINT8 *line_priority )
+  *************************************/
+ static void render_scanline( int num )
+ {
+-	UINT8	line_priority[VISIBLE_SCREEN_WIDTH];
++	/* a sprite at the right edge looks up to 7 pixels further, and that decides which sprites are among the 8 of the line */
++	UINT8	line_priority[VISIBLE_SCREEN_WIDTH + 8];
+ 	int		*ppu_regs = &chips[num].regs[0];
+ 	int 	i;
+ 	int		refresh_data = chips[num].refresh_data;
+@@ -672,7 +673,7 @@ static void render_scanline( int num )
+ 	profiler_mark(PROFILER_USER1+num);
+ 
+ 	/* clear the line priority for this scanline */
+-	memset( line_priority, 0, VISIBLE_SCREEN_WIDTH );
++	memset( line_priority, 0, sizeof( line_priority ) );
+ 
+ 	/* clear the sprite count for this line */
+ 	ppu_regs[PPU_STATUS] &= ~PPU_STATUS_8SPRITES;
+diff --git a/src/vidhrdw/punchout_vidhrdw.c b/src/vidhrdw/punchout_vidhrdw.c
+index 07b7b38..ec2c5fc 100644
+--- a/src/vidhrdw/punchout_vidhrdw.c
++++ b/src/vidhrdw/punchout_vidhrdw.c
+@@ -342,6 +342,11 @@ WRITE_HANDLER( punchout_bigsprite2ram_w )
+ 
+ 
+ 
++static void punchout_dirty_screen2(void)
++{
++	memset(dirtybuffer2,1,punchout_videoram2_size);
++}
++
+ WRITE_HANDLER( punchout_palettebank_w )
+ {
+ 	*punchout_palettebank = data;
+@@ -350,6 +355,7 @@ WRITE_HANDLER( punchout_palettebank_w )
+ 	{
+ 		top_palette_bank = (data >> 1) & 0x01;
+ 		memset(dirtybuffer,1,videoram_size);
++		punchout_dirty_screen2();	/* Arm Wrestling draws its top screen from this one */
+ 	}
+ 	if (bottom_palette_bank != ((data >> 0) & 0x01))
+ 	{
+diff --git a/src/vidhrdw/segaic24.c b/src/vidhrdw/segaic24.c
+index a4e52fc..2199aa5 100644
+--- a/src/vidhrdw/segaic24.c
++++ b/src/vidhrdw/segaic24.c
+@@ -80,6 +80,7 @@ static UINT16 *sys24_char_ram, *sys24_tile_ram;
+ static UINT16 sys24_tile_mask;
+ static unsigned char *sys24_char_dirtymap;
+ static int sys24_char_dirty, sys24_char_gfx_index;
++static UINT16 *sys24_char_decoded;	/* what the decoded tiles were made from: a loaded state only decodes the ones that differ */
+ static struct tilemap *sys24_tile_layer[4];
+ 
+ #ifdef MSB_FIRST
+@@ -135,7 +136,10 @@ static void sys24_tile_info_1w(int tile_index)
+ 
+ static void sys24_tile_dirtyall(void)
+ {
+-	memset(sys24_char_dirtymap, 1, SYS24_TILES);
++	int i;
++
++	for(i=0; i<SYS24_TILES; i++)
++		sys24_char_dirtymap[i] = memcmp(sys24_char_ram + 16*i, sys24_char_decoded + 16*i, 32) != 0;
+ 	sys24_char_dirty = 1;
+ }
+ 
+@@ -153,6 +157,11 @@ int sys24_tile_vh_start(UINT16 tile_mask)
+ 	if(!sys24_char_ram)
+ 		return 1;
+ 
++	sys24_char_decoded = auto_malloc(0x80000);
++	if(!sys24_char_decoded)
++		return 1;
++	memset(sys24_char_decoded, 0, 0x80000);
++
+ 	sys24_tile_ram = auto_malloc(0x10000);
+ 	if(!sys24_tile_ram) {
+ 		free(sys24_char_ram);
+@@ -222,6 +231,7 @@ void sys24_tile_update(void)
+ 			if(sys24_char_dirtymap[i]) {
+ 				sys24_char_dirtymap[i] = 0;
+ 				decodechar(Machine->gfx[sys24_char_gfx_index], i, (unsigned char *)sys24_char_ram, &sys24_char_layout);
++				memcpy(sys24_char_decoded + 16*i, sys24_char_ram + 16*i, 32);
+ 			}
+ 		}
+ 		tilemap_mark_all_tiles_dirty(sys24_tile_layer[0]);
+@@ -932,7 +942,6 @@ void state_extra_vidhrdw_segaic24(void)
+ 	STATE_EXTRA_MODULE("x:vidhrdw/segaic24");
+ 
+ 	STATE_EXTRA(sys24_tile_mask);
+-	STATE_DIRTY_RAM(sys24_char_dirtymap, SYS24_TILES);
+ 	STATE_DIRTY(sys24_char_dirty);
+ 	STATE_EXTRA(sys24_char_gfx_index);
+ 	STATE_EXTRA(sys24_mixer_reg);
+diff --git a/src/vidhrdw/stvvdp2_vidhrdw.c b/src/vidhrdw/stvvdp2_vidhrdw.c
+index 7df12ea..3fe4199 100644
+--- a/src/vidhrdw/stvvdp2_vidhrdw.c
++++ b/src/vidhrdw/stvvdp2_vidhrdw.c
+@@ -54,6 +54,7 @@ for this...
+ */
+ 
+ #include "driver.h"
++#include "state.h"
+ 
+ data32_t* stv_vdp2_regs;
+ data32_t* stv_vdp2_vram;
+@@ -2561,7 +2562,7 @@ READ32_HANDLER ( stv_vdp2_regs_r )
+ 		case 0x4/4:
+ 		/*Screen Status Register*/
+ 								   /*VBLANK              HBLANK            ODD         PAL    */
+-			stv_vdp2_regs[offset] = (stv_vblank<<19) | ((rand()&1)<<18) | (1 << 17) | (0 << 16);
++			stv_vdp2_regs[offset] = (stv_vblank<<19) | ((state_rand()&1)<<18) | (1 << 17) | (0 << 16);
+ 		break;
+ 		case 0x8/4:
+ 		/*H/V Counter Register*/
+diff --git a/src/vidhrdw/system16_vidhrdw.c b/src/vidhrdw/system16_vidhrdw.c
+index 4932486..4934f86 100644
+--- a/src/vidhrdw/system16_vidhrdw.c
++++ b/src/vidhrdw/system16_vidhrdw.c
+@@ -735,6 +735,13 @@ static void update_page( void ){
+ 			tilemap_mark_all_tiles_dirty( background2 );
+ 			tilemap_mark_all_tiles_dirty( foreground2 );
+ 		}
++		/* the tiles are fetched from these pages now: going back to the ones before is a change too */
++		for(i=0;i<4;i++){
++			old_bg_page[i] = sys16_bg_page[i];
++			old_fg_page[i] = sys16_fg_page[i];
++			old_bg2_page[i] = sys16_bg2_page[i];
++			old_fg2_page[i] = sys16_fg2_page[i];
++		}
+ 	}
+ 	else {
+ 		for(i=0;i<4;i++){
+@@ -1226,7 +1233,8 @@ static void sys16_vh_refresh_helper( void ){
+ 			tilemap_set_scroll_cols( background , 128 );
+ 			offset = 127-((sys16_bg_scrollx&0x3f8) >> 3)-40+2;
+ 
+-			for( i=0;i<41;i++ ){
++			/* also the ones at both edges: a column there kept what an earlier frame had set */
++			for( i=-2; i<43; i++ ){
+ 				scroll = sys18_splittab_bg_y[(i+24)>>1];
+ 				tilemap_set_scrolly( background , (i+offset)&0x7f, -256+(scroll&0x3ff) );
+ 			}
+@@ -1268,7 +1276,7 @@ static void sys16_vh_refresh_helper( void ){
+ 			tilemap_set_scroll_cols( foreground , 128 );
+ 			offset = 127-((sys16_fg_scrollx&0x3f8) >> 3)-40+2;
+ 
+-			for( i=0; i<41; i++ ){
++			for( i=-2; i<43; i++ ){
+ 				scroll = sys18_splittab_fg_y[(i+24)>>1];
+ 				tilemap_set_scrolly( foreground , (i+offset)&0x7f, -256+(scroll&0x3ff) );
+ 			}
+diff --git a/src/vidhrdw/taito_f3_vidhrdw.c b/src/vidhrdw/taito_f3_vidhrdw.c
+index cb9aeb7..f04be6c 100644
+--- a/src/vidhrdw/taito_f3_vidhrdw.c
++++ b/src/vidhrdw/taito_f3_vidhrdw.c
+@@ -3529,10 +3529,38 @@ if (!deb_enable || !keyboard_pressed(KEYCODE_M))
+ /* --- save state: values that the driver did not register (generated) --- */
+ #include "state_extra.h"
+ 
++static int f3_sprite_count;	/* sprite_end as a number: the end of a full list is not inside the list */
++
++static void f3_sprite_presave(void)
++{
++	f3_sprite_count = sprite_end - spritelist;
++}
++
++/* the sprite list is made at the end of a frame and drawn in the next one */
++static void f3_sprite_postload(void)
++{
++	if (sprite_lag==2)
++	{
++		/* the buffer already holds the sprites of the frame after that, so the list itself is in the state */
++		if (!state_save_has_newest()) get_sprite_info(spriteram32_buffered);
++		else if (f3_sprite_count >= 0 && f3_sprite_count <= 0x400) sprite_end = spritelist + f3_sprite_count;
++	}
++	else if (sprite_lag==1) get_sprite_info(spriteram32);
++	vram_changed=1;
++	pivot_changed=1;
++}
++
+ void state_extra_vidhrdw_taito_f3_vidhrdw(void)
+ {
+ 	STATE_EXTRA_MODULE("x:vidhrdw/taito_f3_vidhrdw");
+ 
++	if (sprite_lag==2)
++	{
++		state_extra_data("x:+vidhrdw/taito_f3_vidhrdw", "spritelist", spritelist, 0x400 * sizeof(*spritelist));
++		state_extra_data("x:+vidhrdw/taito_f3_vidhrdw", "sprite count", &f3_sprite_count, sizeof(f3_sprite_count));
++		state_save_register_func_presave(f3_sprite_presave);
++	}
++
+ 	STATE_EXTRA_RAM(spriteram32_buffered, 0x10000);
+ 	STATE_DIRTY(vram_dirty);
+ 	STATE_EXTRA(pivot_changed);
+@@ -3575,7 +3603,6 @@ void state_extra_vidhrdw_taito_f3_vidhrdw(void)
+ 	STATE_EXTRA(f3_cz_pos_hold);
+ 	STATE_EXTRA(f3_cz_line_hold);
+ 	STATE_EXTRA(pixel_layer_clip);
+-	STATE_DIRTY(vram_changed);
+-	STATE_DIRTY(pivot_changed);
++	state_save_register_func_postload(f3_sprite_postload);
+ }
+ /* --- end of generated save state block --- */

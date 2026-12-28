@@ -1,0 +1,516 @@
+diff --git a/src/burn/drv/cps3/cps3run.cpp b/src/burn/drv/cps3/cps3run.cpp
+index c6d9a22..90be4b0 100644
+--- a/src/burn/drv/cps3/cps3run.cpp
++++ b/src/burn/drv/cps3/cps3run.cpp
+@@ -41,6 +41,7 @@ static UINT32 *SprList;
+ static UINT16 *RamPal;
+ 
+ static UINT32 *RamCRam;
++static UINT8 *CharDmaTemp;
+ 
+ static UINT32 *RamSS;
+ 
+@@ -277,6 +278,34 @@ static void cps3_decrypt_game(void)
+ 
+ static INT32 last_normal_byte = 0;
+ 
++// Character RAM is 8MB, too big to be part of the states used by netplay and runahead. Everything the game draws from it is
++// unpacked from the graphics ROMs by the character DMA though, so those states hold the list of transfers that made its
++// current contents. After loading a state, the parts that don't match the list are unpacked again: all of it for somebody
++// joining a running game, and only what the undone frames have changed when rolling back a few frames.
++struct CharDma {
++	UINT32 nSource;
++	UINT32 nDest;		// the type of transfer is in the top bits
++	UINT32 nLength;		// the top bits hold how much more than asked was written, runs aren't cut at the end
++	UINT32 nTable;
++};
++
++#define CHARDMA_LIST	0x4000		// transfers in a state
++#define CHARDMA_PAST	0x4000		// transfers that can be undone, must be a power of 2
++#define CHARDMA_UNITS	(0x800000 / 8)	// transfers start at a multiple of 8 bytes
++
++static CharDma CharDmaList[CHARDMA_LIST];
++static UINT32 nCharDmaList = 0;
++static UINT32 nCharDmaCount = 0;	// transfers since reset
++static UINT32 nCharDmaHash = 0;		// tells apart two histories of the same length
++
++static UINT32 nCharDmaTable = 0;	// where the game writes what it wants to transfer
++static UINT8 CharDmaTable[0x4000];
++
++static CharDma CharDmaPast[CHARDMA_PAST];
++static UINT32 CharDmaPastHash[CHARDMA_PAST];		// nCharDmaHash after each of them
++static UINT32 nCharDmaNow = 0, nCharDmaNowHash = 0;	// what RamCRam holds right now, not changed by loading a state
++static UINT32 nCharDmaFirst = 0;			// oldest one known in CharDmaPast
++
+ static UINT32 process_byte( UINT8 real_byte, UINT32 destination, INT32 max_length )
+ {
+ 	UINT8 * dest = (UINT8 *) RamCRam;
+@@ -319,10 +348,11 @@ static UINT32 process_byte( UINT8 real_byte, UINT32 destination, INT32 max_lengt
+ 	}
+ }
+ 
+-static void cps3_do_char_dma( UINT32 real_source, UINT32 real_destination, UINT32 real_length )
++static UINT32 cps3_do_char_dma( UINT32 real_source, UINT32 real_destination, UINT32 real_length )
+ {
+ 	UINT8 * sourcedata = RomUser;
+ 	INT32 length_remaining = real_length;
++	UINT32 start = real_destination;
+ 	last_normal_byte = 0;
+ 	while (length_remaining) {
+ 		UINT8 current_byte = sourcedata[ real_source ];
+@@ -338,25 +368,26 @@ static void cps3_do_char_dma( UINT32 real_source, UINT32 real_destination, UINT3
+ 			length_processed = process_byte( real_byte, real_destination, length_remaining );
+ 			length_remaining -= length_processed; // subtract the number of bytes the operation has taken
+ 			real_destination += length_processed; // add it onto the destination
+-			if (real_destination>0x7fffff) return;
+-			if (length_remaining<=0) return; // if we've expired, exit
++			if (real_destination>0x7fffff) return real_destination - start;
++			if (length_remaining<=0) return real_destination - start; // if we've expired, exit
+ 
+ 			real_byte = sourcedata[ (chardma_table_address+current_byte*2+1) ];
+ 			//if (real_byte&0x80) return;
+ 			length_processed = process_byte( real_byte, real_destination, length_remaining );
+ 			length_remaining -= length_processed; // subtract the number of bytes the operation has taken
+ 			real_destination += length_processed; // add it onto the destination
+-			if (real_destination>0x7fffff) return;
+-			if (length_remaining<=0) return;  // if we've expired, exit
++			if (real_destination>0x7fffff) return real_destination - start;
++			if (length_remaining<=0) return real_destination - start;  // if we've expired, exit
+ 		} else {
+ 			UINT32 length_processed;
+ 			length_processed = process_byte( current_byte, real_destination, length_remaining );
+ 			length_remaining -= length_processed; // subtract the number of bytes the operation has taken
+ 			real_destination += length_processed; // add it onto the destination
+-			if (real_destination>0x7fffff) return;
+-			if (length_remaining<=0) return;  // if we've expired, exit
++			if (real_destination>0x7fffff) return real_destination - start;
++			if (length_remaining<=0) return real_destination - start;  // if we've expired, exit
+ 		}
+ 	}
++	return real_destination - start;
+ }
+ 
+ static UINT16 lastb;
+@@ -398,7 +429,7 @@ static UINT32 ProcessByte8(UINT8 b, UINT32 dst_offset)
+  	}
+ }
+ 
+-static void cps3_do_alt_char_dma(UINT32 src, UINT32 real_dest, UINT32 real_length )
++static UINT32 cps3_do_alt_char_dma(UINT32 src, UINT32 real_dest, UINT32 real_length )
+ {
+ 	UINT8 * px = RomUser;
+ 	UINT32 start = real_dest;
+@@ -428,13 +459,219 @@ static void cps3_do_alt_char_dma(UINT32 src, UINT32 real_dest, UINT32 real_lengt
+  			ctrl<<=1;
+ 
+ 			if((ds-start)>=real_length)
+-				return;
++				return ds - start;
+  		}
+ 	}
+ }
+ 
++static UINT32 cps3_do_raw_char_dma(UINT32 real_source, UINT32 real_destination, UINT32 real_length)
++{
++	for (UINT32 j = 0; j < real_length; j++)
++		((UINT8 *)RamCRam)[(real_destination + j) & 0x7fffff] = RomUser[(real_source + j) ^ 3];
++	return real_length;
++}
++
++static UINT32 CharDmaUnpack(UINT32 nType, UINT32 nSource, UINT32 nDest, UINT32 nLength)
++{
++	switch (nType) {
++		case 2:  return cps3_do_char_dma(nSource, nDest, nLength);
++		case 3:  return cps3_do_alt_char_dma(nSource, nDest, nLength);
++		default: return cps3_do_raw_char_dma(nSource, nDest, nLength);
++	}
++}
++
++static void CharDmaRun(const CharDma *d)
++{
++	const UINT32 nTable = chardma_table_address;
++	const INT32 nLastNormal = last_normal_byte;
++	const UINT16 nLastB = lastb, nLastB2 = lastb2;
++
++	chardma_table_address = d->nTable;
++	CharDmaUnpack(d->nDest >> 30, d->nSource, d->nDest & 0x7fffff, d->nLength & 0x00ffffff);
++
++	// these are part of the state too
++	chardma_table_address = nTable;
++	last_normal_byte = nLastNormal;
++	lastb = nLastB;
++	lastb2 = nLastB2;
++}
++
++// What a transfer has written: [nStart, nEnd)
++static void CharDmaRange(const CharDma *d, UINT32 &nStart, UINT32 &nEnd)
++{
++	nStart = d->nDest & 0x7fffff;
++	nEnd = nStart + (d->nLength & 0x00ffffff) + (d->nLength >> 24);
++	if (nEnd > 0x800000) nEnd = 0x800000;
++}
++
++// Drop the transfers that later ones have fully replaced
++static void CharDmaTidy()
++{
++	static UINT8 Done[CHARDMA_UNITS / 8];
++	UINT32 n = CHARDMA_LIST;
++
++	memset(Done, 0, sizeof(Done));
++	for (INT32 i = nCharDmaList - 1; i >= 0; i--) {
++		UINT32 nStart, nEnd;
++		bool bNeeded = false;
++		CharDmaRange(&CharDmaList[i], nStart, nEnd);
++		nStart >>= 3;
++		if (nEnd & 7) bNeeded = true;	// this one shares its last unit
++		nEnd >>= 3;
++		for (UINT32 j = nStart; j < nEnd; j++) {
++			if ((j & 7) == 0 && j + 8 <= nEnd) {
++				if (Done[j >> 3] != 0xff) { Done[j >> 3] = 0xff; bNeeded = true; }
++				j += 7;
++			} else if (~Done[j >> 3] & (1 << (j & 7))) {
++				Done[j >> 3] |= 1 << (j & 7);
++				bNeeded = true;
++			}
++		}
++		if (bNeeded) CharDmaList[--n] = CharDmaList[i];
++	}
++	nCharDmaList = CHARDMA_LIST - n;
++	memmove(CharDmaList, CharDmaList + n, nCharDmaList * sizeof(CharDma));
++
++	// Still nearly full: forget the oldest ones
++	if (nCharDmaList > CHARDMA_LIST * 7 / 8) {
++		n = nCharDmaList - CHARDMA_LIST * 7 / 8;
++		nCharDmaList -= n;
++		memmove(CharDmaList, CharDmaList + n, nCharDmaList * sizeof(CharDma));
++	}
++	memset(CharDmaList + nCharDmaList, 0, (CHARDMA_LIST - nCharDmaList) * sizeof(CharDma));
++}
++
++static void CharDmaTransfer(UINT32 nType, UINT32 nSource, UINT32 nDest, UINT32 nLength)
++{
++	UINT32 nWritten = CharDmaUnpack(nType, nSource, nDest, nLength);
++	UINT32 nMore = (nWritten > nLength) ? nWritten - nLength : 0;
++	UINT32 h = nCharDmaHash;
++	CharDma d;
++
++	if (nMore > 0xff) nMore = 0xff;
++	d.nSource = nSource;
++	d.nDest = (nDest & 0x7fffff) | (nType << 30);
++	d.nLength = (nLength & 0x00ffffff) | (nMore << 24);
++	d.nTable = chardma_table_address;
++
++	h = (h ^ d.nSource) * 0x01000193; h ^= h >> 15;
++	h = (h ^ d.nDest)   * 0x01000193; h ^= h >> 15;
++	h = (h ^ d.nLength) * 0x01000193; h ^= h >> 15;
++	h = (h ^ d.nTable)  * 0x01000193; h ^= h >> 15;
++
++	if (nCharDmaList >= CHARDMA_LIST) CharDmaTidy();
++	CharDmaList[nCharDmaList++] = d;
++	CharDmaPast[nCharDmaCount & (CHARDMA_PAST - 1)] = d;
++	CharDmaPastHash[nCharDmaCount & (CHARDMA_PAST - 1)] = h;
++	nCharDmaNow = ++nCharDmaCount;
++	nCharDmaNowHash = nCharDmaHash = h;
++	if (nCharDmaNow - nCharDmaFirst > CHARDMA_PAST) nCharDmaFirst = nCharDmaNow - CHARDMA_PAST;
++}
++
++// The contents of RamCRam have been replaced or cleared
++static void CharDmaReset()
++{
++	memset(CharDmaList, 0, sizeof(CharDmaList));
++	nCharDmaList = nCharDmaCount = nCharDmaHash = 0;
++	nCharDmaNow = nCharDmaNowHash = nCharDmaFirst = 0;
++	nCharDmaTable = 0;
++}
++
++static UINT32 CharDmaTableStart()
++{
++	UINT32 nStart = (nCharDmaTable & 0x1fffff) * 4;
++	return nStart > 0x800000 - sizeof(CharDmaTable) ? 0x800000 - sizeof(CharDmaTable) : nStart;
++}
++
++// Put back what the transfers after the loaded state have overwritten
++static void CharDmaUndo()
++{
++	static UINT32 Changed[CHARDMA_UNITS / 32], Missing[CHARDMA_UNITS / 32];	// one bit for each unit, always left cleared
++	static UINT8 Again[CHARDMA_LIST];
++	UINT32 nStart, nEnd, nMissing = 0;
++	INT32 i, nFrom;
++
++	for (UINT32 n = nCharDmaCount; n < nCharDmaNow; n++) {
++		CharDmaRange(&CharDmaPast[n & (CHARDMA_PAST - 1)], nStart, nEnd);
++		for (UINT32 j = nStart >> 3; j < (nEnd + 7) >> 3; j++) {
++			if (Changed[j >> 5] & (1 << (j & 31))) continue;
++			Changed[j >> 5] |= 1 << (j & 31);
++			Missing[j >> 5] |= 1 << (j & 31);
++			nMissing++;
++		}
++	}
++
++	// Look for the last transfers that have written there...
++	for (i = nCharDmaList - 1; i >= 0 && nMissing; i--) {
++		Again[i] = 0;
++		CharDmaRange(&CharDmaList[i], nStart, nEnd);
++		for (UINT32 j = nStart >> 3; j < (nEnd + 7) >> 3; j++) {
++			if ((j & 31) == 0 && Missing[j >> 5] == 0) { j += 31; continue; }
++			if (~Missing[j >> 5] & (1 << (j & 31))) continue;
++			Again[i] = 1;
++			if ((j + 1) * 8 > nEnd) continue;	// only a part of this one
++			Missing[j >> 5] &= ~(1 << (j & 31));
++			nMissing--;
++		}
++	}
++	nFrom = i + 1;
++
++	// ...and unpack them somewhere else, to copy only what has to change
++	UINT8 *pReal = (UINT8 *)RamCRam;
++	for (i = nFrom; i < (INT32)nCharDmaList; i++) {
++		if (!Again[i]) continue;
++		RamCRam = (UINT32 *)CharDmaTemp;
++		CharDmaRun(&CharDmaList[i]);
++		RamCRam = (UINT32 *)pReal;
++		CharDmaRange(&CharDmaList[i], nStart, nEnd);
++		for (UINT32 j = nStart >> 3; j < (nEnd + 7) >> 3; j++) {
++			if ((j & 31) == 0 && Changed[j >> 5] == 0) { j += 31; continue; }
++			if (~Changed[j >> 5] & (1 << (j & 31))) continue;
++			if ((j + 1) * 8 <= nEnd) {
++				memcpy(pReal + j * 8, CharDmaTemp + j * 8, 8);
++			} else {
++				for (UINT32 k = j * 8; k < nEnd; k++) pReal[k ^ 3] = CharDmaTemp[k ^ 3];
++			}
++		}
++	}
++
++	for (UINT32 n = nCharDmaCount; n < nCharDmaNow; n++) {
++		CharDmaRange(&CharDmaPast[n & (CHARDMA_PAST - 1)], nStart, nEnd);
++		for (UINT32 j = nStart >> 8; j < (nEnd + 0xff) >> 8; j++) Changed[j] = Missing[j] = 0;
++	}
++}
++
++// A state was loaded: make RamCRam match its list
++static void CharDmaRestore()
++{
++	if (nCharDmaList > CHARDMA_LIST) nCharDmaList = 0;
++
++	bool bSame = nCharDmaCount == nCharDmaNow && nCharDmaHash == nCharDmaNowHash;
++	bool bUndo = false;
++	if (nCharDmaCount < nCharDmaNow) {
++		if (nCharDmaCount > nCharDmaFirst)
++			bUndo = CharDmaPastHash[(nCharDmaCount - 1) & (CHARDMA_PAST - 1)] == nCharDmaHash;
++		else
++			bUndo = nCharDmaCount == 0 && nCharDmaFirst == 0;
++	}
++
++	if (bUndo) {
++		CharDmaUndo();
++	} else if (!bSame) {
++		for (UINT32 i = 0; i < nCharDmaList; i++) CharDmaRun(&CharDmaList[i]);
++		nCharDmaFirst = nCharDmaCount;
++	}
++
++	nCharDmaNow = nCharDmaCount;
++	nCharDmaNowHash = nCharDmaHash;
++
++	memcpy((UINT8 *)RamCRam + CharDmaTableStart(), CharDmaTable, sizeof(CharDmaTable));
++}
++
+ static void cps3_process_character_dma(UINT32 address)
+ {
++	nCharDmaTable = address;
++
+ 	for (INT32 i=0; i<0x1000; i+=3) {
+ 		UINT32 dat1 = RamCRam[i+0+(address)];
+ 		UINT32 dat2 = RamCRam[i+1+(address)];
+@@ -451,14 +688,14 @@ static void cps3_process_character_dma(UINT32 address)
+ 			Sh2SetIRQLine(10, CPU_IRQSTATUS_ACK);
+ 			break;
+ 		case 0x00400000:
+-			cps3_do_char_dma( real_source, real_destination, real_length );
++			CharDmaTransfer(2, real_source, real_destination, real_length);
+ 			Sh2SetIRQLine(10, CPU_IRQSTATUS_ACK);
+ 			break;
+ 		case 0x00600000:
+ 			//bprintf(PRINT_NORMAL, _T("Character DMA (alt) start %08x to %08x with %d\n"), real_source, real_destination, real_length);
+ 			/* 8bpp DMA decompression
+ 			   - this is used on SFIII NG Sean's Stage ONLY */
+-			cps3_do_alt_char_dma( real_source, real_destination, real_length );
++			CharDmaTransfer(3, real_source, real_destination, real_length);
+ 			Sh2SetIRQLine(10, CPU_IRQSTATUS_ACK);
+ 			break;
+ 		case 0x00000000:
+@@ -467,8 +704,7 @@ static void cps3_process_character_dma(UINT32 address)
+ 			//bprintf(PRINT_NORMAL, _T("Character DMA (redearth) start %08x to %08x with %d\n"), real_source, real_destination, real_length);
+ 
+ 			//memcpy( (UINT8 *)RamCRam + real_destination, RomUser + real_source, real_length );
+-			for (INT32 j = 0; j < real_length; j++)
+-				((UINT8 *)RamCRam)[real_destination + j] = RomUser[(real_source + j) ^ 3];
++			CharDmaTransfer(0, real_source, real_destination, real_length);
+ 			Sh2SetIRQLine(10, CPU_IRQSTATUS_ACK);
+ 			break;
+ 		default:
+@@ -508,6 +744,8 @@ static INT32 MemIndex()
+ 	
+ 	EEPROM		= (UINT16 *) Next; Next += 0x0000100 * sizeof(UINT16);
+ 	
++	CharDmaTemp	= Next; Next += 0x0200000 * sizeof(UINT32);
++
+ 	Cps3CurPal  = (UINT16 *) Next; Next += 0x020002 * sizeof(UINT16); // iq_132 - layer disable, +1 to keep things aligned
+ 	RamScreen	= (UINT32 *) Next; Next += (512 * 2) * (224 * 2 + 32) * sizeof(UINT32);
+ 
+@@ -991,10 +1229,6 @@ void __fastcall cps3VidWriteWord(UINT32 addr, UINT16 data)
+ 		INT32 g = (data & 0x03E0) >> 2;	// Green
+ 		INT32 b = (data & 0x7C00) >> 7;	// Blue
+ 		
+-		r |= r >> 5;
+-		g |= g >> 5;
+-		b |= b >> 5;
+-			
+ 		Cps3CurPal[palindex] = BurnHighCol(r, g, b, 0);
+ 	
+ 	} else
+@@ -1079,6 +1313,7 @@ static void Cps3PatchRegion()
+ static INT32 Cps3Reset()
+ {
+ 	memset(RamStart, 0, RamEnd - RamStart);
++	CharDmaReset();
+ 
+ 	// re-map cram_bank
+ 	cram_bank = 0;
+@@ -2084,9 +2319,6 @@ INT32 cps3Frame()
+ 			INT32 r = (data & 0x001F) << 3;	// Red
+ 			INT32 g = (data & 0x03E0) >> 2;	// Green
+ 			INT32 b = (data & 0x7C00) >> 7;	// Blue
+-			r |= r >> 5;
+-			g |= g >> 5;
+-			b |= b >> 5;
+ 			Cps3CurPal[i] = BurnHighCol(r, g, b, 0);
+ 		}
+ 		cps3_palette_change = 0;
+@@ -2237,6 +2469,31 @@ INT32 cps3Scan(INT32 nAction, INT32 *pnMin)
+ 			ba.nAddress = 0;
+ 			ba.szName	= "Sprite ROM";
+ 			BurnAcb(&ba);
++
++			// and the list, for those who join after a state like this one was loaded
++			if (nAction & ACB_OLD_LAYOUT) {
++				if (nAction & ACB_WRITE) CharDmaReset();
++			} else {
++				SCAN_VAR(nCharDmaTable);
++				SCAN_VAR(CharDmaList);
++				SCAN_VAR(nCharDmaList);
++				SCAN_VAR(nCharDmaCount);
++				SCAN_VAR(nCharDmaHash);
++
++				if (nAction & ACB_WRITE) {
++					if (nCharDmaList > CHARDMA_LIST) nCharDmaList = 0;
++					nCharDmaNow = nCharDmaFirst = nCharDmaCount;
++					nCharDmaNowHash = nCharDmaHash;
++				}
++			}
++		} else {
++			if (nAction & ACB_READ) memcpy(CharDmaTable, (UINT8 *)RamCRam + CharDmaTableStart(), sizeof(CharDmaTable));
++			SCAN_VAR(CharDmaTable);
++			SCAN_VAR(nCharDmaTable);
++			SCAN_VAR(CharDmaList);
++			SCAN_VAR(nCharDmaList);
++			SCAN_VAR(nCharDmaCount);
++			SCAN_VAR(nCharDmaHash);
+ 		}
+ 
+ /*		// so huge. need not backup it while NOCD
+@@ -2293,6 +2550,8 @@ INT32 cps3Scan(INT32 nAction, INT32 *pnMin)
+ 			
+ 			// remap RamCRam
+ 			bankswitch_cram();
++
++			if ((nAction & ACB_MEMORY_RAM) && (nAction & (ACB_NET_OPT | ACB_RUNAHEAD))) CharDmaRestore();
+ 		}
+ 	}
+ 	
+diff --git a/src/burn/drv/pst90s/d_raiden2.cpp b/src/burn/drv/pst90s/d_raiden2.cpp
+index 676fe91..3f22f57 100644
+--- a/src/burn/drv/pst90s/d_raiden2.cpp
++++ b/src/burn/drv/pst90s/d_raiden2.cpp
+@@ -1781,9 +1781,11 @@ static void tilemap_dma()
+ 
+ static void palettedma()
+ {
++	memcpy (DrvPalRAM, DrvMainRAM + 0x1f000, 0x1000); // keep what was sent, so the palette can be rebuilt after a state load
++
+ 	for (INT32 i = 0; i < 0x1000 / 2; i++)
+ 	{
+-		UINT16 palval = BURN_ENDIAN_SWAP_INT16(*((UINT16*)(DrvMainRAM + 0x1f000 + i * 2)));
++		UINT16 palval = BURN_ENDIAN_SWAP_INT16(*((UINT16*)(DrvPalRAM + i * 2)));
+ 
+ 		UINT8 r = palval & 0x1f;
+ 		UINT8 g = (palval >> 5) & 0x1f;
+@@ -3533,12 +3535,8 @@ static INT32 DrvDraw()
+ static INT32 ZeroteamDraw() // sprite priorities different
+ {
+ 	if (DrvRecalc) {
+-		if (game_select == 2 || game_select == 3) {
+-			for (INT32 i = 0; i < 0x1000; i+=2) {
+-				palette_update_entry(i);
+-			}
+-		} else {
+-			palettedma();
++		for (INT32 i = 0; i < 0x1000; i+=2) {
++			palette_update_entry(i);
+ 		}
+ 		DrvRecalc = 0;
+ 	}
+diff --git a/src/burn/state.h b/src/burn/state.h
+index 5a88e39..788d305 100644
+--- a/src/burn/state.h
++++ b/src/burn/state.h
+@@ -43,6 +43,8 @@ void StateRunAheadLoad();
+ #define ACB_RUNAHEAD			(1<<7) // for single instance runahead
+ #define ACB_2RUNAHEAD			(1<<8) // for second instance runahead
+ #define ACB_NET_OPT				(1<<9) // for netplay
++#define ACB_OLD_LAYOUT			(1<<11) // reading a state from before the driver started to save more
++#define ACB_OLD_LAYOUT_2		(1<<12) // the same, for drivers whose old states came in two sizes
+ #define ACB_FRAME_REPLAY		(ACB_RUNAHEAD | ACB_2RUNAHEAD | ACB_NET_OPT) // frames may be run again from this state
+ 
+ #define ACB_FULLSCAN	(ACB_NVRAM | ACB_MEMCARD | ACB_MEMORY_RAM | ACB_DRIVER_DATA)
+diff --git a/src/burner/libretro/retro_memory.cpp b/src/burner/libretro/retro_memory.cpp
+index 93b511a..e5f056c 100644
+--- a/src/burner/libretro/retro_memory.cpp
++++ b/src/burner/libretro/retro_memory.cpp
+@@ -240,7 +240,10 @@ static int StateWriteAcb(BurnArea *pba)
+ 		bScanOk = false;
+ 		return 1;
+ 	}
+-	memcpy(pStateBuffer, pba->Data, pba->nLen);
++	if (pba->Data)
++		memcpy(pStateBuffer, pba->Data, pba->nLen);
++	else // nothing worth keeping, but a state always has the same size
++		memset(pStateBuffer, 0, pba->nLen);
+ 	pStateBuffer += pba->nLen;
+ 
+ 	return 0;
+@@ -255,7 +258,8 @@ static int StateReadAcb(BurnArea *pba)
+ 		bScanOk = false;
+ 		return 1;
+ 	}
+-	memcpy(pba->Data, pStateBuffer, pba->nLen);
++	if (pba->Data)
++		memcpy(pba->Data, pStateBuffer, pba->nLen);
+ 	pStateBuffer += pba->nLen;
+ 
+ 	return 0;
+@@ -342,13 +346,13 @@ static void TweakScanFlags(INT32 &nAction)
+ static bool FindStateLayout(INT32 &nAction, size_t size)
+ {
+ 	const INT32 nContextFlags = ACB_RUNAHEAD | ACB_2RUNAHEAD | ACB_NET_OPT;
+-	const INT32 nLayouts[3] = { nAction & nContextFlags, 0, ACB_NET_OPT };
++	const INT32 nLayouts[5] = { nAction & nContextFlags, 0, ACB_NET_OPT, ACB_OLD_LAYOUT, ACB_OLD_LAYOUT_2 };
+ 
+ 	// Almost always true, and it costs nothing (the frontend has just asked for the size)
+ 	if (size == nStateLen[nSavestateContext])
+ 		return true;
+ 
+-	for (INT32 i = 0; i < 3; i++)
++	for (INT32 i = 0; i < 5; i++)
+ 	{
+ 		nStateLen[nSavestateContext] = 0;
+ 		BurnAcb = StateLenAcb;

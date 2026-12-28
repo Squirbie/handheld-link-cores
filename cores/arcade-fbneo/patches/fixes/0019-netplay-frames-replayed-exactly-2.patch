@@ -1,0 +1,1439 @@
+diff --git a/src/burn/burn.cpp b/src/burn/burn.cpp
+index be14c2a..06e24db 100644
+--- a/src/burn/burn.cpp
++++ b/src/burn/burn.cpp
+@@ -1349,6 +1349,7 @@ INT32 BurnAreaScan(INT32 nAction, INT32* pnMin)
+ 	BurnArtworkScan(nAction);
+ 	ProcessJoystickScan(nAction);
+ 	BurnGunReplayScan(nAction);
++	if (nAction & ACB_FRAME_REPLAY) BurnRandomScan(ACB_DRIVER_DATA); // not every driver does it, and the seed is different on each machine
+ 
+ #ifdef __LIBRETRO__
+ 	// standalone method to handle hiscores with runahead
+diff --git a/src/burn/burn_bitmap.cpp b/src/burn/burn_bitmap.cpp
+index 982ecc2..0f7efc5 100644
+--- a/src/burn/burn_bitmap.cpp
++++ b/src/burn/burn_bitmap.cpp
+@@ -64,6 +64,14 @@ void BurnBitmapAllocate(INT32 nBitmapNumber, INT32 nWidth, INT32 nHeight, bool u
+ 	ptr->clipdims.nMaxy = nHeight;
+ }
+ 
++// exchange the contents of two bitmaps of the same size
++void BurnBitmapSwap(INT32 nBitmapNumber0, INT32 nBitmapNumber1)
++{
++	UINT16 *pBitmap = bitmaps[nBitmapNumber0].pBitmap;
++	bitmaps[nBitmapNumber0].pBitmap = bitmaps[nBitmapNumber1].pBitmap;
++	bitmaps[nBitmapNumber1].pBitmap = pBitmap;
++}
++
+ // get pointer to clip dimensions
+ clip_struct *BurnBitmapClipDims(INT32 nBitmapNumber)
+ {
+diff --git a/src/burn/burn_bitmap.h b/src/burn/burn_bitmap.h
+index 68d59a6..d7fd063 100644
+--- a/src/burn/burn_bitmap.h
++++ b/src/burn/burn_bitmap.h
+@@ -41,6 +41,9 @@ UINT16 *BurnBitmapGetPosition(INT32 nBitmapNumber, INT32 nStartX, INT32 nStartY)
+ // Get pointer to this priority map at nStartX and nStartY
+ UINT8 *BurnBitmapGetPrimapPosition(INT32 nBitmapNumber, INT32 nStartX, INT32 nStartY);
+ 
++// Exchange the contents of two bitmaps of the same size (not their priority maps), pointers to them are no longer valid
++void BurnBitmapSwap(INT32 nBitmapNumber0, INT32 nBitmapNumber1);
++
+ // Fill this bitmap with nFillValue (clear)
+ void BurnBitmapFill(INT32 nBitmapNumber, INT32 nFillValue);
+ 
+diff --git a/src/burn/burn_gun.cpp b/src/burn/burn_gun.cpp
+index 9f3374f..c1b9dc8 100644
+--- a/src/burn/burn_gun.cpp
++++ b/src/burn/burn_gun.cpp
+@@ -396,6 +396,8 @@ void BurnGunReplayScan(INT32 nAction)
+ 		SCAN_VAR(GunTargetTimer);
+ 		SCAN_VAR(GunTargetLastX);
+ 		SCAN_VAR(GunTargetLastY);
++
++		if (Using_Trackball) BurnGunScan(); // the same goes for trackballs and dials
+ 	}
+ }
+ 
+diff --git a/src/burn/burn_shift.cpp b/src/burn/burn_shift.cpp
+index c3a2965..53f1b38 100644
+--- a/src/burn/burn_shift.cpp
++++ b/src/burn/burn_shift.cpp
+@@ -596,9 +596,13 @@ INT32 BurnShiftScan(INT32 nAction)
+ 		SCAN_VAR(bBurnShiftStatus);
+ 	}
+ 
++	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the button must not count as pressed twice
++		SCAN_VAR(prev_shift);
++	}
++
+ 	if (nAction & ACB_WRITE) {
+ 		BurnShiftSetStatus(bBurnShiftStatus);
+-		lhtimer = 0;
++		if (!(nAction & ACB_FRAME_REPLAY)) lhtimer = 0;
+ 	}
+ 
+ 	return 0;
+diff --git a/src/burn/drv/atari/d_toobin.cpp b/src/burn/drv/atari/d_toobin.cpp
+index 88725a2..837e755 100644
+--- a/src/burn/drv/atari/d_toobin.cpp
++++ b/src/burn/drv/atari/d_toobin.cpp
+@@ -519,9 +519,11 @@ static void copy_sprites()
+ static void partial_update()
+ {
+ 	if (scanline > 384 || scanline == lastline) return;
+-	GenericTilesSetClip(0, nScreenWidth, lastline, scanline);
+-	AtariMoRender(0);
+-	GenericTilesClearClip();
++	if (pBurnDraw) { // the sprite bitmap is only copied and cleared when the frame is drawn
++		GenericTilesSetClip(0, nScreenWidth, lastline, scanline);
++		AtariMoRender(0);
++		GenericTilesClearClip();
++	}
+ 	lastline = scanline;
+ }
+ 
+diff --git a/src/burn/drv/atari/d_vindictr.cpp b/src/burn/drv/atari/d_vindictr.cpp
+index 15b4497..618c0c1 100644
+--- a/src/burn/drv/atari/d_vindictr.cpp
++++ b/src/burn/drv/atari/d_vindictr.cpp
+@@ -613,7 +613,7 @@ static void DrvDrawBegin()
+ 
+ static void partial_update_sprite(INT32 line)
+ {
+-	if (line >= 240 || !pBurnDraw) return;
++	if (line >= 240) return; // also in a frame that is not drawn: most of these sprites are only seen in the next one
+ 	//bprintf(0, _T("%08X: (tmap) partial %d - %d\n"), nCurrentFrame, lastline, line);
+ 	GenericTilesSetClip(0, nScreenWidth, lastline_sprite, line+1);
+ 	if (nSpriteEnable & 4) AtariMoRender(0);
+@@ -624,10 +624,17 @@ static void partial_update_sprite(INT32 line)
+ 
+ static void partial_update(INT32 line)
+ {
+-	if (line >= 240 || !pBurnDraw) return;
++	if (line >= 240) return;
+ 	//bprintf(0, _T("%08X: (spr) partial %d - %d\n"), nCurrentFrame, lastline, line);
+ 	GenericTilesSetClip(0, nScreenWidth, lastline, line+1);
+ 
++	if (!pBurnDraw) {
++		for (INT32 y = lastline; y <= line; y++) memset(BurnBitmapGetPosition(31, 0, y), 0xff, nScreenWidth * sizeof(UINT16));
++		GenericTilesClearClip();
++		lastline = line+1;
++		return;
++	}
++
+ 	if (nBurnLayer & 1) GenericTilemapDraw(0, pTransDraw, 0);
+ 	if (nSpriteEnable & 1) copy_sprites_step1();
+ 	if (nBurnLayer & 2) GenericTilemapDraw(1, pTransDraw, 1);
+@@ -748,6 +755,9 @@ static INT32 DrvFrame()
+ 
+ 			if (pBurnDraw) {
+ 				BurnDrvRedraw();
++			} else {
++				partial_update_sprite(239);
++				partial_update(239);
+ 			}
+ 		}
+ 
+@@ -803,6 +813,11 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		SCAN_VAR(bg_scroll_x);
+ 		SCAN_VAR(bg_scroll_y);
+ 		SCAN_VAR(scanline_int_state);
++
++		if (nAction & ACB_WRITE) {
++			GenericTilemapSetScrollX(0, bg_scroll_x);
++			GenericTilemapSetScrollY(0, bg_scroll_y);
++		}
+ 	}
+ 
+ 	AtariEEPROMScan(nAction, pnMin);
+diff --git a/src/burn/drv/cave/cave.cpp b/src/burn/drv/cave/cave.cpp
+index 5419c26..14da2ad 100644
+--- a/src/burn/drv/cave/cave.cpp
++++ b/src/burn/drv/cave/cave.cpp
+@@ -5,7 +5,7 @@ INT32 nCaveXOffset = 0, nCaveYOffset = 0;
+ INT32 nCaveExtraXOffset = 0, nCaveExtraYOffset = 0;
+ INT32 nCaveRowModeOffset = 0;
+ 
+-INT32 CaveScanGraphics()
++INT32 CaveScanGraphics(INT32 nAction)
+ {
+ 	SCAN_VAR(nCaveXOffset);
+ 	SCAN_VAR(nCaveYOffset);
+@@ -21,6 +21,8 @@ INT32 CaveScanGraphics()
+ 		SCAN_VAR(CaveTileReg[i][2]);
+ 	}
+ 
++	if (nAction & ACB_FRAME_REPLAY) CaveSpriteScan();
++
+ 	return 0;
+ }
+ 
+diff --git a/src/burn/drv/cave/cave.h b/src/burn/drv/cave/cave.h
+index 31c7ae7..2fcaf65 100644
+--- a/src/burn/drv/cave/cave.h
++++ b/src/burn/drv/cave/cave.h
+@@ -21,7 +21,7 @@ extern INT32 nCaveXOffset, nCaveYOffset;
+ extern INT32 nCaveExtraXOffset, nCaveExtraYOffset;
+ extern INT32 nCaveRowModeOffset;
+ 
+-INT32 CaveScanGraphics();
++INT32 CaveScanGraphics(INT32 nAction);
+ void CaveClearScreen(UINT32 nColour);
+ 
+ // cave_palette.cpp
+@@ -63,4 +63,5 @@ extern INT32 nCaveSpriteBankDelay;
+ extern INT32 (*CaveSpriteBuffer)();
+ extern INT32 CaveSpriteRender(INT32 nLowPriority, INT32 nHighPriority);
+ void CaveSpriteExit();
++void CaveSpriteScan();
+ INT32 CaveSpriteInit(INT32 nType, INT32 nROMSize);
+diff --git a/src/burn/drv/cave/cave_sprite.cpp b/src/burn/drv/cave/cave_sprite.cpp
+index 3669cab..28e0dbd 100644
+--- a/src/burn/drv/cave/cave_sprite.cpp
++++ b/src/burn/drv/cave/cave_sprite.cpp
+@@ -675,6 +675,14 @@ void CaveSpriteExit()
+ 	return;
+ }
+ 
++// The sprite list is made when the game switches the sprite bank and drawn in a later frame
++void CaveSpriteScan()
++{
++	ScanVar(pSpriteList, 0x0401 * sizeof(CaveSprite), "Sprite List");
++	SCAN_VAR(nFirstSprite);
++	SCAN_VAR(nLastSprite);
++}
++
+ INT32 CaveSpriteInit(INT32 nType, INT32 nROMSize)
+ {
+ 	if (pSpriteList) {
+diff --git a/src/burn/drv/cave/d_dodonpachi.cpp b/src/burn/drv/cave/d_dodonpachi.cpp
+index db547e6..a0b9bb0 100644
+--- a/src/burn/drv/cave/d_dodonpachi.cpp
++++ b/src/burn/drv/cave/d_dodonpachi.cpp
+@@ -489,7 +489,7 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		SCAN_VAR(bVBlank);
+ 		SCAN_VAR(nCyclesExtra);
+ 
+-		CaveScanGraphics();
++		CaveScanGraphics(nAction);
+ 
+ 		hold_coin.scan();
+ 	}
+diff --git a/src/burn/drv/cave/d_donpachi.cpp b/src/burn/drv/cave/d_donpachi.cpp
+index b7646d7..24d65c9 100644
+--- a/src/burn/drv/cave/d_donpachi.cpp
++++ b/src/burn/drv/cave/d_donpachi.cpp
+@@ -627,7 +627,7 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		SCAN_VAR(previous_sound_write);
+ 		SCAN_VAR(nCyclesExtra);
+ 
+-		CaveScanGraphics();
++		CaveScanGraphics(nAction);
+ 
+ #ifdef USE_SAMPLE_HACK
+ 		BurnSampleScan(nAction, pnMin); // Must be at the end to maintain compatibility between sample and non-sample mode.
+diff --git a/src/burn/drv/cave/d_esprade.cpp b/src/burn/drv/cave/d_esprade.cpp
+index ed64b87..231de4c 100644
+--- a/src/burn/drv/cave/d_esprade.cpp
++++ b/src/burn/drv/cave/d_esprade.cpp
+@@ -499,7 +499,7 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		SCAN_VAR(bVBlank);
+ 		SCAN_VAR(nCyclesExtra);
+ 
+-		CaveScanGraphics();
++		CaveScanGraphics(nAction);
+ 	}
+ 
+ 	if (nAction & ACB_WRITE) {
+diff --git a/src/burn/drv/cave/d_feversos.cpp b/src/burn/drv/cave/d_feversos.cpp
+index ea6d64d..1e9872d 100644
+--- a/src/burn/drv/cave/d_feversos.cpp
++++ b/src/burn/drv/cave/d_feversos.cpp
+@@ -468,7 +468,7 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		SCAN_VAR(nUnknownIRQ);
+ 		SCAN_VAR(nCyclesExtra);
+ 
+-		CaveScanGraphics();
++		CaveScanGraphics(nAction);
+ 	}
+ 
+ 	return 0;
+diff --git a/src/burn/drv/cave/d_gaia.cpp b/src/burn/drv/cave/d_gaia.cpp
+index 4705f25..c0a05e0 100644
+--- a/src/burn/drv/cave/d_gaia.cpp
++++ b/src/burn/drv/cave/d_gaia.cpp
+@@ -731,7 +731,7 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		SCAN_VAR(nUnknownIRQ);
+ 		SCAN_VAR(nCyclesExtra);
+ 
+-		CaveScanGraphics();
++		CaveScanGraphics(nAction);
+ 	}
+ 
+ 	return 0;
+diff --git a/src/burn/drv/cave/d_guwange.cpp b/src/burn/drv/cave/d_guwange.cpp
+index 959e48e..8c12844 100644
+--- a/src/burn/drv/cave/d_guwange.cpp
++++ b/src/burn/drv/cave/d_guwange.cpp
+@@ -510,7 +510,7 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		SCAN_VAR(nUnknownIRQ);
+ 		SCAN_VAR(nCyclesExtra);
+ 
+-		CaveScanGraphics();
++		CaveScanGraphics(nAction);
+ 	}
+ 
+ 	return 0;
+diff --git a/src/burn/drv/cave/d_hotdogst.cpp b/src/burn/drv/cave/d_hotdogst.cpp
+index c494a96..8d10f3c 100644
+--- a/src/burn/drv/cave/d_hotdogst.cpp
++++ b/src/burn/drv/cave/d_hotdogst.cpp
+@@ -565,7 +565,7 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		SCAN_VAR(nSoundIRQ);
+ 		SCAN_VAR(nUnknownIRQ);
+ 
+-		CaveScanGraphics();
++		CaveScanGraphics(nAction);
+ 
+ 		SCAN_VAR(DrvSoundLatch);
+ 		SCAN_VAR(DrvZ80Bank);
+diff --git a/src/burn/drv/cave/d_korokoro.cpp b/src/burn/drv/cave/d_korokoro.cpp
+index 3f43323..4e87573 100644
+--- a/src/burn/drv/cave/d_korokoro.cpp
++++ b/src/burn/drv/cave/d_korokoro.cpp
+@@ -451,7 +451,7 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 
+ 		SCAN_VAR(korokoro_hopper);
+ 
+-		CaveScanGraphics();
++		CaveScanGraphics(nAction);
+ 	}
+ 
+ 	return 0;
+diff --git a/src/burn/drv/cave/d_mazinger.cpp b/src/burn/drv/cave/d_mazinger.cpp
+index 90c89b8..bfd4bf5 100644
+--- a/src/burn/drv/cave/d_mazinger.cpp
++++ b/src/burn/drv/cave/d_mazinger.cpp
+@@ -595,7 +595,7 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		SCAN_VAR(nUnknownIRQ);
+ 		SCAN_VAR(bVBlank);
+ 
+-		CaveScanGraphics();
++		CaveScanGraphics(nAction);
+ 
+ 		SCAN_VAR(SoundLatch);
+ 		SCAN_VAR(SoundLatchReply);
+diff --git a/src/burn/drv/cave/d_metmqstr.cpp b/src/burn/drv/cave/d_metmqstr.cpp
+index 7354d74..ad22da1 100644
+--- a/src/burn/drv/cave/d_metmqstr.cpp
++++ b/src/burn/drv/cave/d_metmqstr.cpp
+@@ -615,7 +615,7 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		SCAN_VAR(nUnknownIRQ);
+ 		SCAN_VAR(nCyclesExtra);
+ 
+-		CaveScanGraphics();
++		CaveScanGraphics(nAction);
+ 
+ 		SCAN_VAR(SoundLatch);
+ 		SCAN_VAR(SoundLatchReply);
+diff --git a/src/burn/drv/cave/d_pwrinst2.cpp b/src/burn/drv/cave/d_pwrinst2.cpp
+index 90faa99..5e5807b 100644
+--- a/src/burn/drv/cave/d_pwrinst2.cpp
++++ b/src/burn/drv/cave/d_pwrinst2.cpp
+@@ -738,7 +738,7 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		SCAN_VAR(nSoundIRQ);
+ 		SCAN_VAR(nUnknownIRQ);
+ 
+-		CaveScanGraphics();
++		CaveScanGraphics(nAction);
+ 
+ 		SCAN_VAR(SoundLatch);
+ 		SCAN_VAR(SoundLatchStatus);
+diff --git a/src/burn/drv/cave/d_sailormn.cpp b/src/burn/drv/cave/d_sailormn.cpp
+index cf68534..e971ab9 100644
+--- a/src/burn/drv/cave/d_sailormn.cpp
++++ b/src/burn/drv/cave/d_sailormn.cpp
+@@ -901,7 +901,7 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 
+ 		SCAN_VAR(agalletamode);
+ 
+-		CaveScanGraphics();
++		CaveScanGraphics(nAction);
+ 
+ 		if (nAction & ACB_WRITE) {
+ 			INT32 nBank = nCurrentBank;
+diff --git a/src/burn/drv/cave/d_tjumpman.cpp b/src/burn/drv/cave/d_tjumpman.cpp
+index cde1e6b..5cd292a 100644
+--- a/src/burn/drv/cave/d_tjumpman.cpp
++++ b/src/burn/drv/cave/d_tjumpman.cpp
+@@ -472,7 +472,7 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		SCAN_VAR(tjumpman_hopper);
+ 		SCAN_VAR(watchdog);
+ 
+-		CaveScanGraphics();
++		CaveScanGraphics(nAction);
+ 	}
+ 
+ 	if (nAction & ACB_NVRAM) {
+diff --git a/src/burn/drv/cave/d_uopoko.cpp b/src/burn/drv/cave/d_uopoko.cpp
+index daf9351..bc05dc4 100644
+--- a/src/burn/drv/cave/d_uopoko.cpp
++++ b/src/burn/drv/cave/d_uopoko.cpp
+@@ -462,7 +462,7 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		SCAN_VAR(nUnknownIRQ);
+ 		SCAN_VAR(nCyclesExtra);
+ 
+-		CaveScanGraphics();
++		CaveScanGraphics(nAction);
+ 	}
+ 
+ 	return 0;
+diff --git a/src/burn/drv/galaxian/gal.h b/src/burn/drv/galaxian/gal.h
+index 085e7e6..4e95b69 100644
+--- a/src/burn/drv/galaxian/gal.h
++++ b/src/burn/drv/galaxian/gal.h
+@@ -384,6 +384,7 @@ extern INT32 GalStarsScrollPos;
+ extern INT32 GalStarsBlinkState;
+ extern INT32 GalBlinkTimerStartFrame;
+ extern INT32 GalStarsLastFrame;
++void GalStarsSkipFrame();
+ 
+ void GalInitStars();
+ void GalaxianRenderStarLayer();
+diff --git a/src/burn/drv/galaxian/gal_run.cpp b/src/burn/drv/galaxian/gal_run.cpp
+index d0a6eea..8255a3f 100644
+--- a/src/burn/drv/galaxian/gal_run.cpp
++++ b/src/burn/drv/galaxian/gal_run.cpp
+@@ -2056,6 +2056,7 @@ INT32 GalFrame()
+ 	if (GalSoundBoardRenderFunction && pBurnSoundOut) GalSoundBoardRenderFunction(pBurnSoundOut, nBurnSoundLen);
+ 
+ 	if (pBurnDraw) GalDraw();
++	else GalStarsSkipFrame();
+ 
+ 	return 0;
+ }
+diff --git a/src/burn/drv/galaxian/gal_stars.cpp b/src/burn/drv/galaxian/gal_stars.cpp
+index 6e42900..3a1751e 100644
+--- a/src/burn/drv/galaxian/gal_stars.cpp
++++ b/src/burn/drv/galaxian/gal_stars.cpp
+@@ -59,9 +59,11 @@ static INT32 GalCheckStarsBlinkState()
+ {
+ 	INT32 CurrentFrame = GetCurrentFrame();
+ 
++	// this is only called for frames that are drawn: keep the period when some were not
+ 	if ((CurrentFrame - GalBlinkTimerStartFrame) >= (INT32)GalBlinkEveryFrames) {
+-		GalBlinkTimerStartFrame = CurrentFrame;
+-		return 1;
++		INT32 nBlinks = (CurrentFrame - GalBlinkTimerStartFrame) / (INT32)GalBlinkEveryFrames;
++		GalBlinkTimerStartFrame += nBlinks * (INT32)GalBlinkEveryFrames;
++		return nBlinks;
+ 	}
+ 
+ 	return 0;
+@@ -84,6 +86,18 @@ static void GalaxianScrollStars()
+ 	GalStarsLastFrame = CurrentFrame;
+ }
+ 
++// a frame that is not drawn: the stars have to be at the same place afterwards
++void GalStarsSkipFrame()
++{
++	if (!GalStarsEnable) return;
++
++	if (GalRenderBackgroundFunction == GalaxianDrawBackground || GalRenderBackgroundFunction == JumpbugDrawBackground || GalRenderBackgroundFunction == MarinerDrawBackground || (GalRenderBackgroundFunction == DambustrDrawBackground && !DambustrBgPriority)) {
++		GalaxianScrollStars();
++	} else if (GalRenderBackgroundFunction == ScrambleDrawBackground || GalRenderBackgroundFunction == RescueDrawBackground || GalRenderBackgroundFunction == MinefldDrawBackground) {
++		GalStarsBlinkState += GalCheckStarsBlinkState();
++	}
++}
++
+ void GalaxianRenderStarLayer()
+ {
+ 	GalaxianScrollStars();
+@@ -124,7 +138,7 @@ void JumpbugRenderStarLayer()
+ 
+ void ScrambleRenderStarLayer()
+ {
+-	if (GalCheckStarsBlinkState()) GalStarsBlinkState++;
++	GalStarsBlinkState += GalCheckStarsBlinkState();
+ 	
+ 	for (INT32 Offs = 0; Offs < 252; Offs++) {
+ 		INT32 x, y;
+@@ -188,7 +202,7 @@ void MarinerRenderStarLayer()
+ 
+ void RescueRenderStarLayer()
+ {
+-	if (GalCheckStarsBlinkState()) GalStarsBlinkState++;
++	GalStarsBlinkState += GalCheckStarsBlinkState();
+ 	
+ 	for (INT32 Offs = 0; Offs < 252; Offs++) {
+ 		INT32 x, y;
+diff --git a/src/burn/drv/pre90s/d_aztarac.cpp b/src/burn/drv/pre90s/d_aztarac.cpp
+index dde3817..76e3490 100644
+--- a/src/burn/drv/pre90s/d_aztarac.cpp
++++ b/src/burn/drv/pre90s/d_aztarac.cpp
+@@ -561,6 +561,10 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 
+ 	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the watchdog must not count them twice
+ 		SCAN_VAR(watchdog);
++		SCAN_VAR(sound_initialized);
++		SCAN_VAR(xAxis);
++		SCAN_VAR(yAxis);
++		SCAN_VAR(Dial);
+ 	}
+ 	
+ 	if (pnMin != NULL) {
+diff --git a/src/burn/drv/pre90s/d_capbowl.cpp b/src/burn/drv/pre90s/d_capbowl.cpp
+index 0b7d936..79ce7dd 100644
+--- a/src/burn/drv/pre90s/d_capbowl.cpp
++++ b/src/burn/drv/pre90s/d_capbowl.cpp
+@@ -439,6 +439,8 @@ static INT32 DrvFrame()
+ 
+ 	M6809NewFrame();
+ 
++	previous_scanline = 0; // the last frame may not have been drawn to its end
++
+ 	INT32 nInterleave = 256; // scanlines
+ 	INT32 nCyclesTotal[2] =  { 4000000 / 57, 2000000 / 57 };
+ 	INT32 nCyclesDone[2] =  { 0, 0 };
+diff --git a/src/burn/drv/pre90s/d_epos.cpp b/src/burn/drv/pre90s/d_epos.cpp
+index cc1565c..5907a53 100644
+--- a/src/burn/drv/pre90s/d_epos.cpp
++++ b/src/burn/drv/pre90s/d_epos.cpp
+@@ -565,8 +565,12 @@ static void DrvColPromInit(INT32 num)
+ 	BurnLoadRom(DrvColPROM, num, 1);
+ }
+ 
++static UINT8 pal_data[0x20]; // the PROM, or what the game wrote over it (dealer)
++
+ static void set_pal(UINT8 offs, UINT8 value)
+ {
++	pal_data[offs & 0x0f] = value;
++
+ 	UINT32 p = BITSWAP24(value, 7,6,5,7,6,6,7,5,4,3,2,4,3,3,4,2,1,0,1,0,1,1,0,1);
+ 	DrvPalette[offs & 0x0f] = BurnHighCol((p >> 16) & 0xff, (p >> 8) & 0xff, p & 0xff, 0);
+ }
+@@ -574,7 +578,7 @@ static void set_pal(UINT8 offs, UINT8 value)
+ static void DrvPaletteInit()
+ {	
+ 	for (INT32 i = 0; i < 0x20; i++) {
+-		UINT32 p = BITSWAP24(DrvColPROM[i], 7,6,5,7,6,6,7,5,4,3,2,4,3,3,4,2,1,0,1,0,1,1,0,1);
++		UINT32 p = BITSWAP24(pal_data[i], 7,6,5,7,6,6,7,5,4,3,2,4,3,3,4,2,1,0,1,0,1,1,0,1);
+ 		DrvPalette[i] = BurnHighCol((p >> 16) & 0xff, (p >> 8) & 0xff, p & 0xff, 0);
+ 	}
+ }
+@@ -635,6 +639,7 @@ static INT32 DrvInit()
+ 		if (BurnLoadRom(DrvZ80ROM + 0x7000, 7, 1)) return 1;
+ 
+ 		DrvColPromInit(8);
++		memcpy(pal_data, DrvColPROM, sizeof(pal_data));
+ 		DrvPaletteInit();
+ 	}
+ 
+@@ -677,6 +682,7 @@ static INT32 DealerInit()
+ 		BurnLoadRom(DrvZ80RAM + 0x0000, 5, 1); // NVRAM? nofail.
+ 
+ 		DrvColPromInit(4);
++		memcpy(pal_data, DrvColPROM, sizeof(pal_data));
+ 		DrvPaletteInit();
+ 		DealerDecode();
+ 	}
+@@ -815,6 +821,11 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		if (dealer_hw) {
+ 			ppi8255_scan();
+ 
++			if (nAction & ACB_FRAME_REPLAY) { // run-ahead and netplay only, older states keep their size
++				SCAN_VAR(pal_data);
++				DrvRecalc = 1;
++			}
++
+ 			if (nAction & ACB_WRITE) {
+ 				ZetOpen(0);
+ 				dealer_set_bank();
+diff --git a/src/burn/drv/pre90s/d_galaga.cpp b/src/burn/drv/pre90s/d_galaga.cpp
+index baa4f6e..ac350ba 100644
+--- a/src/burn/drv/pre90s/d_galaga.cpp
++++ b/src/burn/drv/pre90s/d_galaga.cpp
+@@ -407,6 +407,8 @@ static void namcoRenderSprites(void);
+ 
+ static INT32 DrvExit(void);
+ static void DrvMakeInputs(void);
++static void galagaFrameEnd(void);
++
+ static INT32 DrvFrame(void);
+ 
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin);
+@@ -1376,6 +1378,8 @@ static INT32 DrvFrame(void)
+ 	if (pBurnDraw)
+ 		BurnDrvRedraw();
+ 
++	galagaFrameEnd();
++
+ 	return 0;
+ }
+ 
+@@ -2073,7 +2077,6 @@ static DrawFunc_t galagaDrawFuncs[] =
+ 	galagaRenderChars,
+ 	galagaRenderStars,
+ 	namcoRenderSprites,
+-	galagaStarScroll,
+ };
+ 
+ #define GALAGA_DRAW_TBL_SIZE  (sizeof(galagaDrawFuncs) / sizeof(galagaDrawFuncs[0]))
+@@ -2421,6 +2424,13 @@ static void galagaStarScroll(void)
+ 	stars.scrollX += speeds[stars.control[0] + (stars.control[1] * 2) + (stars.control[2] * 4)];
+ }
+ 
++// the stars move in every frame, also in one that is not drawn (netplay, frame skip)
++static void galagaFrameEnd(void)
++{
++	if (machine.config->drawLayerTable == galagaDrawFuncs)
++		galagaStarScroll();
++}
++
+ static void galagaRenderChars(void)
+ {
+ 	GenericTilemapSetScrollX(0, 0);
+diff --git a/src/burn/drv/psikyo/d_psikyo.cpp b/src/burn/drv/psikyo/d_psikyo.cpp
+index aac8e7a..6a907f2 100644
+--- a/src/burn/drv/psikyo/d_psikyo.cpp
++++ b/src/burn/drv/psikyo/d_psikyo.cpp
+@@ -1886,6 +1886,8 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 
+ 		SCAN_VAR(nPsikyoZ80Bank);
+ 
++		if (nAction & ACB_FRAME_REPLAY) PsikyoSpriteScan();
++
+ 		if (PsikyoHardwareVersion == PSIKYO_HW_TENGAI || PsikyoHardwareVersion == PSIKYO_HW_S1945) {
+ 			TengaiMCUScan(nAction, pnMin);
+ 		}
+diff --git a/src/burn/drv/psikyo/psikyo.h b/src/burn/drv/psikyo/psikyo.h
+index a093429..c71a453 100644
+--- a/src/burn/drv/psikyo/psikyo.h
++++ b/src/burn/drv/psikyo/psikyo.h
+@@ -38,6 +38,7 @@ extern UINT8* PsikyoTileRAM[3];
+ INT32 PsikyoSpriteInit(INT32 nROMSize);
+ void PsikyoSpriteExit();
+ INT32 PsikyoSpriteBuffer();
++void PsikyoSpriteScan();
+ INT32 PsikyoSpriteRender(INT32 nLowPriority, INT32 nHighPriority);
+ 
+ extern UINT8* PsikyoSpriteROM;
+diff --git a/src/burn/drv/psikyo/psikyo_sprite.cpp b/src/burn/drv/psikyo/psikyo_sprite.cpp
+index 9735263..c84d7c1 100644
+--- a/src/burn/drv/psikyo/psikyo_sprite.cpp
++++ b/src/burn/drv/psikyo/psikyo_sprite.cpp
+@@ -303,6 +303,15 @@ INT32 PsikyoSpriteRender(INT32 nLowPriority, INT32 nHighPriority)
+ 	return 0;
+ }
+ 
++// The hardware shows the sprites one frame late. When frames are run again the list for the next picture must come back too.
++void PsikyoSpriteScan()
++{
++	ScanVar(pSpriteLists, 0x0800 * sizeof(PsikyoSprite), "Sprite Lists");
++	SCAN_VAR(nFirstSprites);
++	SCAN_VAR(nLastSprites);
++	SCAN_VAR(nFrame);
++}
++
+ INT32 PsikyoSpriteBuffer()
+ {
+ 	UINT16* pSprite;
+diff --git a/src/burn/drv/pst90s/d_kaneko16.cpp b/src/burn/drv/pst90s/d_kaneko16.cpp
+index e019b36..5af44e8 100644
+--- a/src/burn/drv/pst90s/d_kaneko16.cpp
++++ b/src/burn/drv/pst90s/d_kaneko16.cpp
+@@ -7549,6 +7549,10 @@ static INT32 Kaneko16Scan(INT32 nAction, INT32 *pnMin)
+ 
+ 	if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the watchdog must not count them twice
+ 		SCAN_VAR(Kaneko16Watchdog);
++
++		// registers of the collision chips, written in one frame and maybe read in the next
++		SCAN_VAR(hit);
++		SCAN_VAR(m_hit3);
+ 	}
+ 
+ 	if (pnMin != NULL) {
+diff --git a/src/burn/drv/pst90s/d_namcos2.cpp b/src/burn/drv/pst90s/d_namcos2.cpp
+index 21cdf9d..4dc3dff 100644
+--- a/src/burn/drv/pst90s/d_namcos2.cpp
++++ b/src/burn/drv/pst90s/d_namcos2.cpp
+@@ -3967,6 +3967,10 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		SCAN_VAR(mcu_analog_complete);
+ 		SCAN_VAR(mcu_analog_data);
+ 
++		if (nAction & ACB_FRAME_REPLAY) { // frames can be run again: the stick of metlhawk centers itself a little every time it is read
++			SCAN_VAR(AnalogClipExDelay);
++		}
++
+ 		SCAN_VAR(finallap_prot_count);
+ 
+ 		SCAN_VAR(key_sendval);
+diff --git a/src/burn/drv/pst90s/d_tecmosys.cpp b/src/burn/drv/pst90s/d_tecmosys.cpp
+index debdbc8..15f6de9 100644
+--- a/src/burn/drv/pst90s/d_tecmosys.cpp
++++ b/src/burn/drv/pst90s/d_tecmosys.cpp
+@@ -879,6 +879,8 @@ static INT32 DrvFrame()
+ 
+ 			if (pBurnDraw) {
+ 				DrvDraw();
++			} else {
++				draw_sprites(); // the next frame shows them
+ 			}
+ 		}
+ 
+diff --git a/src/burn/drv/sega/d_segas32.cpp b/src/burn/drv/sega/d_segas32.cpp
+index aac9e5f..e64552c 100644
+--- a/src/burn/drv/sega/d_segas32.cpp
++++ b/src/burn/drv/sega/d_segas32.cpp
+@@ -3694,40 +3694,20 @@ static UINT8 update_tilemaps(clip_struct cliprect)
+ 	return (enablet << 0) | (enable0 << 1) | (enable1 << 2) | (enable2 << 3) | (enable3 << 4) | (enableb << 5);
+ }
+ 
++#define SPRITE_MAP_SIZE		(512 * 224 * sizeof(UINT16)) // sprites are clipped to these lines
++
+ static void sprite_erase_buffer()
+ {
+-	BurnBitmapFill(MIXER_LAYER_SPRITES+5, 0xffff);
++	memset(BurnBitmapGetPosition(MIXER_LAYER_SPRITES+5, 0, 0), 0xff, SPRITE_MAP_SIZE);
+ 
+-	if (is_multi32) BurnBitmapFill(MIXER_LAYER_MULTISPR+5, 0xffff);
++	if (is_multi32) memset(BurnBitmapGetPosition(MIXER_LAYER_MULTISPR+5, 0, 0), 0xff, SPRITE_MAP_SIZE);
+ }
+ 
+ static void sprite_swap_buffers()
+ {
+-	clip_struct *clip = BurnBitmapClipDims(MIXER_LAYER_SPRITES+5);
+-
+-	UINT16 *src = BurnBitmapGetPosition(MIXER_LAYER_SPRITES+5, 0, 0);
+-	UINT16 *dst = BurnBitmapGetPosition(MIXER_LAYER_SPRITES_2+5, 0, 0);
+-
+-	for (INT32 i = 0; i < clip->nMaxx * clip->nMaxy; i++)
+-	{
+-		INT32 t = dst[i];
+-		dst[i] = src[i];
+-		src[i] = t;
+-	}
++	BurnBitmapSwap(MIXER_LAYER_SPRITES+5, MIXER_LAYER_SPRITES_2+5);
+ 
+-	if (is_multi32)
+-	{
+-		clip = BurnBitmapClipDims(MIXER_LAYER_MULTISPR+5);
+-		src = BurnBitmapGetPosition(MIXER_LAYER_MULTISPR+5, 0, 0);
+-		dst = BurnBitmapGetPosition(MIXER_LAYER_MULTISPR_2+5, 0, 0);
+-
+-		for (INT32 i = 0; i < clip->nMaxx * clip->nMaxy; i++)
+-		{
+-			INT32 t = dst[i];
+-			dst[i] = src[i];
+-			src[i] = t;
+-		}
+-	}
++	if (is_multi32) BurnBitmapSwap(MIXER_LAYER_MULTISPR+5, MIXER_LAYER_MULTISPR_2+5);
+ 
+ 	memcpy(sprite_control_latched, sprite_control, sizeof(sprite_control_latched));
+ }
+@@ -3841,8 +3821,8 @@ static INT32 draw_one_sprite(UINT16 const *data, INT32 xoffs, INT32 yoffs, const
+ 	if (srcw == 0 || srch == 0 || dstw == 0 || dsth == 0)
+ 		goto bail;
+ 
+-	/* sprites of a multi32 monitor that is not shown */
+-	if (is_multi32 && !(multi_shown_screens() & ((select == MIXER_LAYER_MULTISPR_2) ? 2 : 1)))
++	/* sprites of a multi32 monitor that is not shown (in netplay the state has to be the same for everybody) */
++	if (is_multi32 && !is_netgame_or_recording() && !(multi_shown_screens() & ((select == MIXER_LAYER_MULTISPR_2) ? 2 : 1)))
+ 		goto bail;
+ 
+ 	// sprite group modes 0-3 take the top group bit from palette bit 15, the other modes use pixel bit 15 for shadows
+@@ -5124,6 +5104,16 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		BurnRandomScan(nAction);
+ 	}
+ 
++	if (nAction & ACB_FRAME_REPLAY) {
++		// Both sprite buffers were drawn from older sprite ram than the one in the state, some games
++		// only update them every other frame. When frames are run again they have to be the same.
++		static const INT32 nSpriteMaps[4] = { MIXER_LAYER_SPRITES, MIXER_LAYER_SPRITES_2, MIXER_LAYER_MULTISPR, MIXER_LAYER_MULTISPR_2 };
++
++		for (INT32 i = 0; i < (is_multi32 ? 4 : 2); i++) {
++			ScanVar(BurnBitmapGetPosition(nSpriteMaps[i] + 5, 0, 0), SPRITE_MAP_SIZE, "Sprite buffer");
++		}
++	}
++
+ 	if (nAction & ACB_WRITE) {
+ 		ZetOpen(0);
+ 		ZetMapMemory(DrvZ80ROM + sound_bank * 0x2000, 0xa000, 0xbfff, MAP_ROM);
+@@ -5136,10 +5126,15 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 			}
+ 		}
+ 
+-		// force sprite update
+-		sprite_erase_buffer();
+-		sprite_swap_buffers();
+-		sprite_render_list();
++		if (!(nAction & ACB_FRAME_REPLAY)) {
++			// force sprite update (with the registers from the state, the swap copies the current ones)
++			UINT8 latched[8];
++			memcpy(latched, sprite_control_latched, sizeof(latched));
++			sprite_erase_buffer();
++			sprite_swap_buffers();
++			memcpy(sprite_control_latched, latched, sizeof(latched));
++			sprite_render_list();
++		}
+ 
+ 		if (is_multi32) {
+ 			pcm_bankswitch(pcm_bankdata);
+diff --git a/src/burn/drv/sega/sys16_gfx.cpp b/src/burn/drv/sega/sys16_gfx.cpp
+index 975df32..8b9e7b4 100644
+--- a/src/burn/drv/sega/sys16_gfx.cpp
++++ b/src/burn/drv/sega/sys16_gfx.cpp
+@@ -788,19 +788,19 @@ static void System16BCreateTileMaps()
+ {
+ 	UINT16 *TextRam = (UINT16*)System16TextRam;
+ 	INT32 i;
++	bool bNeedFgAlt = false;
++	bool bNeedBgAlt = false;
+ 	
+-	// Check if we need the alt tilemaps
++	// Check if we need the alt tilemaps (if not now, they stay marked for later)
+ 	if (System16RecalcFgAltTileMap) {
+-		System16RecalcFgAltTileMap = 0;
+ 		for (i = 0xf80/2 + 0 * 0x40/2; i < 0xf80/2 + 0 * 0x40/2 + 224/8; i++) {
+-			if (BURN_ENDIAN_SWAP_INT16(TextRam[i]) & 0x8000) System16RecalcFgAltTileMap = 1;
++			if (BURN_ENDIAN_SWAP_INT16(TextRam[i]) & 0x8000) bNeedFgAlt = true;
+ 		}
+ 	}
+ 	
+ 	if (System16RecalcBgAltTileMap) {
+-		System16RecalcBgAltTileMap = 0;
+ 		for (i = 0xf80/2 + 1 * 0x40/2; i < 0xf80/2 + 1 * 0x40/2 + 224/8; i++) {
+-			if (BURN_ENDIAN_SWAP_INT16(TextRam[i]) & 0x8000) System16RecalcBgAltTileMap = 1;
++			if (BURN_ENDIAN_SWAP_INT16(TextRam[i]) & 0x8000) bNeedBgAlt = true;
+ 		}
+ 	}
+ 
+@@ -809,7 +809,7 @@ static void System16BCreateTileMaps()
+ 		System16RecalcBgTileMap = 0;
+ 	}
+ 	
+-	if (System16RecalcBgAltTileMap) {
++	if (bNeedBgAlt) {
+ 		System16BCreateBgAltTileMaps();
+ 		System16RecalcBgAltTileMap = 0;
+ 	}
+@@ -819,7 +819,7 @@ static void System16BCreateTileMaps()
+ 		System16RecalcFgTileMap = 0;
+ 	}
+ 	
+-	if (System16RecalcFgAltTileMap) {
++	if (bNeedFgAlt) {
+ 		System16BCreateFgAltTileMaps();
+ 		System16RecalcFgAltTileMap = 0;
+ 	}
+@@ -829,19 +829,19 @@ static void System16BAltCreateTileMaps()
+ {
+ 	UINT16 *TextRam = (UINT16*)System16TextRam;
+ 	INT32 i;
++	bool bNeedFgAlt = false;
++	bool bNeedBgAlt = false;
+ 	
+-	// Check if we need the alt tilemaps
++	// Check if we need the alt tilemaps (if not now, they stay marked for later)
+ 	if (System16RecalcFgAltTileMap) {
+-		System16RecalcFgAltTileMap = 0;
+ 		for (i = 0xf80/2 + 0 * 0x40/2; i < 0xf80/2 + 0 * 0x40/2 + 224/8; i++) {
+-			if (BURN_ENDIAN_SWAP_INT16(TextRam[i]) & 0x8000) System16RecalcFgAltTileMap = 1;
++			if (BURN_ENDIAN_SWAP_INT16(TextRam[i]) & 0x8000) bNeedFgAlt = true;
+ 		}
+ 	}
+ 	
+ 	if (System16RecalcBgAltTileMap) {
+-		System16RecalcBgAltTileMap = 0;
+ 		for (i = 0xf80/2 + 1 * 0x40/2; i < 0xf80/2 + 1 * 0x40/2 + 224/8; i++) {
+-			if (BURN_ENDIAN_SWAP_INT16(TextRam[i]) & 0x8000) System16RecalcBgAltTileMap = 1;
++			if (BURN_ENDIAN_SWAP_INT16(TextRam[i]) & 0x8000) bNeedBgAlt = true;
+ 		}
+ 	}
+ 
+@@ -850,7 +850,7 @@ static void System16BAltCreateTileMaps()
+ 		System16RecalcBgTileMap = 0;
+ 	}
+ 	
+-	if (System16RecalcBgAltTileMap) {
++	if (bNeedBgAlt) {
+ 		System16BAltCreateBgAltTileMaps();
+ 		System16RecalcBgAltTileMap = 0;
+ 	}
+@@ -860,7 +860,7 @@ static void System16BAltCreateTileMaps()
+ 		System16RecalcFgTileMap = 0;
+ 	}
+ 	
+-	if (System16RecalcFgAltTileMap) {
++	if (bNeedFgAlt) {
+ 		System16BAltCreateFgAltTileMaps();
+ 		System16RecalcFgAltTileMap = 0;
+ 	}
+diff --git a/src/burn/drv/sega/sys16_run.cpp b/src/burn/drv/sega/sys16_run.cpp
+index dc8da60..e3edb1c 100644
+--- a/src/burn/drv/sega/sys16_run.cpp
++++ b/src/burn/drv/sega/sys16_run.cpp
+@@ -3823,6 +3823,14 @@ INT32 System16Scan(INT32 nAction,INT32 *pnMin)
+ 		SCAN_VAR(System16SpriteBanks);
+ 		SCAN_VAR(System16TileBanks);
+ 		SCAN_VAR(System16Page);
++
++		if (nAction & ACB_WRITE) { // the tilemaps have to be made again from the loaded ram
++			System16RecalcBgTileMap = 1;
++			System16RecalcBgAltTileMap = 1;
++			System16RecalcFgTileMap = 1;
++			System16RecalcFgAltTileMap = 1;
++		}
++
+ 		SCAN_VAR(BootlegBgPage);
+ 		SCAN_VAR(BootlegFgPage);
+ 		SCAN_VAR(System16AnalogSelect);
+diff --git a/src/burn/drv/taito/d_taitof3.cpp b/src/burn/drv/taito/d_taitof3.cpp
+index fbae0df..6f0ed19 100644
+--- a/src/burn/drv/taito/d_taitof3.cpp
++++ b/src/burn/drv/taito/d_taitof3.cpp
+@@ -1354,23 +1354,28 @@ static void f3_24bit_palette_update(UINT16 offset)
+ 	TaitoPalette[offset/4] = BURN_ENDIAN_SWAP_INT32(r*0x10000+g*0x100+b); //BurnHighCol(r,g,b, 0);
+ }
+ 
++static INT32 screen_start = 24;
++
+ static INT32 DrvDraw224A()
+ {
+-	TaitoF3DrawCommon(31);
++	screen_start = 31;
++	TaitoF3DrawCommon(screen_start);
+ 
+ 	return 0;
+ }
+ 
+ static INT32 DrvDraw224B()
+ {
+-	TaitoF3DrawCommon(32);
++	screen_start = 32;
++	TaitoF3DrawCommon(screen_start);
+ 
+ 	return 0;
+ }
+ 
+ static INT32 DrvDraw()
+ {
+-	TaitoF3DrawCommon(24);
++	screen_start = 24;
++	TaitoF3DrawCommon(screen_start);
+ 
+ 	return 0;
+ }
+@@ -1471,6 +1476,8 @@ static INT32 DrvFrame()
+ 
+ 	if (pBurnDraw) {
+ 		BurnDrvRedraw();
++	} else {
++		TaitoF3SkipFrame(screen_start);
+ 	}
+ 
+ 	switch (sprite_lag) {
+diff --git a/src/burn/drv/taito/taitof3_video.cpp b/src/burn/drv/taito/taitof3_video.cpp
+index 8abcc56..9e3a450 100644
+--- a/src/burn/drv/taito/taitof3_video.cpp
++++ b/src/burn/drv/taito/taitof3_video.cpp
+@@ -74,6 +74,9 @@ struct f3_tempsprite
+ 
+ static f3_tempsprite *m_spritelist;
+ static const f3_tempsprite *m_sprite_end;
++static bool sprites_not_drawn = false;	// a state was loaded, the framebuffers do not hold the sprites of m_spritelist yet
++
++#define SPRITELIST_SIZE		0x400
+ 
+ struct clip_plane_inf
+ {
+@@ -162,6 +165,7 @@ void TaitoF3VideoReset()
+ 	memset(sprite_pri_row_usage, 0, sizeof(sprite_pri_row_usage));
+ 
+ 	m_sprite_end = m_spritelist;
++	sprites_not_drawn = false;
+ }
+ 
+ /*============================================================================*/
+@@ -562,20 +566,23 @@ static void get_sprite_info(UINT16 *spriteram16_ptr)
+ 	m_sprite_end = sprite_ptr;
+ }
+ 
+-static void draw_sprites()
++static void clear_sprites()
+ {
+-	if (!sprite_trails) {
+-		// only rows that were drawn to need clearing
+-		for (INT32 y = 0; y < FB_HEIGHT; y++) {
+-			if (sprite_pri_row_usage[y] == 0) continue;
+-			memset(sprite_pri_bitmap + y * FB_WIDTH, 0, FB_WIDTH);
+-			for (INT32 i = 0; i < NUM_SPRITEGROUPS; i++) {
+-				if (sprite_pri_row_usage[y] & (1 << i))
+-					memset(sprite_framebuffer[i] + y * FB_WIDTH, 0, FB_WIDTH * sizeof(UINT16));
+-			}
+-			sprite_pri_row_usage[y] = 0;
++	// only rows that were drawn to need clearing
++	for (INT32 y = 0; y < FB_HEIGHT; y++) {
++		if (sprite_pri_row_usage[y] == 0) continue;
++		memset(sprite_pri_bitmap + y * FB_WIDTH, 0, FB_WIDTH);
++		for (INT32 i = 0; i < NUM_SPRITEGROUPS; i++) {
++			if (sprite_pri_row_usage[y] & (1 << i))
++				memset(sprite_framebuffer[i] + y * FB_WIDTH, 0, FB_WIDTH * sizeof(UINT16));
+ 		}
++		sprite_pri_row_usage[y] = 0;
+ 	}
++}
++
++static void draw_sprites()
++{
++	if (!sprite_trails) clear_sprites();
+ 
+ 	for (const f3_tempsprite *spr = m_sprite_end; spr-- != m_spritelist; ) {
+ 		f3_drawgfx(spr);
+@@ -1294,13 +1301,33 @@ void TaitoF3VideoScan(INT32 nAction)
+ 		SCAN_VAR(sprite_trails);
+ 		SCAN_VAR(sprite_bank);
+ 
+-		// the sprite framebuffers are only carried over between frames when trails are on
+-		if (sprite_trails) {
++		// The sprite framebuffers are carried over to the next frame when trails are on. The game can turn them on at any
++		// time, but the size of a state has to stay the same. As long as they are off, the list of sprites that is in the
++		// framebuffers is enough. (Old states had no list, and the framebuffers only with trails on.)
++		if (nAction & ACB_WRITE) sprites_not_drawn = false;
++		if (~nAction & ACB_OLD_LAYOUT) {
++			bool bKeep = true;
++#ifdef __LIBRETRO__
++			if (!sprite_trails && (nAction & ACB_ACCESSMASK) && (~nAction & ACB_OLD_LAYOUT_2)) bKeep = false;
++#endif
+ 			for (INT32 i = 0; i < NUM_SPRITEGROUPS; i++) {
+-				ScanVar(sprite_framebuffer[i], FB_WIDTH * FB_HEIGHT * sizeof(UINT16), "F3 sprite framebuffer");
++				ScanVar(bKeep ? sprite_framebuffer[i] : NULL, FB_WIDTH * FB_HEIGHT * sizeof(UINT16), "F3 sprite framebuffer");
++			}
++			ScanVar(bKeep ? sprite_pri_bitmap : NULL, FB_WIDTH * FB_HEIGHT, "F3 sprite priority");
++			ScanVar(bKeep ? sprite_pri_row_usage : NULL, sizeof(sprite_pri_row_usage), "F3 sprite row usage");
++
++			if (~nAction & ACB_OLD_LAYOUT_2) {
++				INT32 nSprites = m_sprite_end - m_spritelist;
++
++				ScanVar(m_spritelist, SPRITELIST_SIZE * sizeof(f3_tempsprite), "F3 sprite list");
++				SCAN_VAR(nSprites);
++
++				if (nAction & ACB_WRITE) {
++					if (nSprites < 0 || nSprites > SPRITELIST_SIZE) nSprites = 0;
++					m_sprite_end = m_spritelist + nSprites;
++					sprites_not_drawn = !bKeep;
++				}
+ 			}
+-			ScanVar(sprite_pri_bitmap, FB_WIDTH * FB_HEIGHT, "F3 sprite priority");
+-			SCAN_VAR(sprite_pri_row_usage);
+ 		}
+ 
+ 		if (nAction & ACB_WRITE) {
+@@ -1310,30 +1337,62 @@ void TaitoF3VideoScan(INT32 nAction)
+ 	}
+ }
+ 
+-void TaitoF3DrawCommon(INT32 scanline_start)
++static void update_sprites(INT32 scanline_start)
+ {
+-	if (TaitoF3PalRecalc) {
+-		pal16_check_init();
+-
+-		for (INT32 i = 0; i < 0x8000; i+=4) {
+-			pPaletteUpdateCallback(i);
+-		}
+-		TaitoF3PalRecalc = 0;
+-	}
+-
+ 	clip_min_x = H_START;
+ 	clip_max_x = H_START + H_VIS - 1;
+ 	clip_min_y = scanline_start;
+ 	clip_max_y = scanline_start + nScreenHeight - 1;
+ 	if (clip_max_y > 255) clip_max_y = 255;
+ 
++	static f3_tempsprite old_list[SPRITELIST_SIZE];
++	const INT32 old_sprites = sprites_not_drawn ? m_sprite_end - m_spritelist : 0;
++	const INT32 old_flipscreen = flipscreen;
++	const UINT8 old_pen_mask = sprite_pen_mask;
++
++	if (old_sprites) memcpy(old_list, m_spritelist, old_sprites * sizeof(f3_tempsprite));
++
+ 	switch (sprite_lag) {
+ 		case 2: get_sprite_info((UINT16*)TaitoSpriteRamDelayed2); break;
+ 		case 1: get_sprite_info((UINT16*)TaitoSpriteRamDelayed); break;
+ 		default: get_sprite_info((UINT16*)TaitoSpriteRam); break;
+ 	}
+ 
++	if (sprites_not_drawn && sprite_trails) {
++		// trails start right after a state was loaded, with the sprites of the frame before
++		const INT32 new_flipscreen = flipscreen;
++		const UINT8 new_pen_mask = sprite_pen_mask;
++
++		flipscreen = old_flipscreen;
++		sprite_pen_mask = old_pen_mask;
++		clear_sprites();
++		for (INT32 i = old_sprites - 1; i >= 0; i--) f3_drawgfx(&old_list[i]);
++		flipscreen = new_flipscreen;
++		sprite_pen_mask = new_pen_mask;
++	}
++	sprites_not_drawn = false;
++
+ 	draw_sprites();
++}
++
++// a frame that is not drawn: the sprite control words and the sprites (the next frame can start a trail with them) still carry over
++void TaitoF3SkipFrame(INT32 scanline_start)
++{
++	update_sprites(scanline_start);
++}
++
++void TaitoF3DrawCommon(INT32 scanline_start)
++{
++	if (TaitoF3PalRecalc) {
++		pal16_check_init();
++
++		for (INT32 i = 0; i < 0x8000; i+=4) {
++			pPaletteUpdateCallback(i);
++		}
++		TaitoF3PalRecalc = 0;
++	}
++
++	update_sprites(scanline_start);
+ 
+ 	// flipscreen is baked into the tilemap bitmaps
+ 	if (flipscreen != last_flipscreen) {
+diff --git a/src/burn/drv/taito/taitof3_video.h b/src/burn/drv/taito/taitof3_video.h
+index 961f180..98bd63d 100644
+--- a/src/burn/drv/taito/taitof3_video.h
++++ b/src/burn/drv/taito/taitof3_video.h
+@@ -1,4 +1,5 @@
+ extern void TaitoF3DrawCommon(INT32 scanline_start);
++extern void TaitoF3SkipFrame(INT32 scanline_start);
+ extern void TaitoF3VideoInit();
+ extern void TaitoF3VideoExit();
+ extern void TaitoF3VideoReset();
+diff --git a/src/burn/drv/toaplan/d_batrider.cpp b/src/burn/drv/toaplan/d_batrider.cpp
+index 8e53638..773fb82 100644
+--- a/src/burn/drv/toaplan/d_batrider.cpp
++++ b/src/burn/drv/toaplan/d_batrider.cpp
+@@ -1034,6 +1034,8 @@ static INT32 drvFrame()
+ 			ToaBufferGP9001Sprites();
+ 			if (pBurnDraw) {											// Draw screen if needed
+ 				drvDraw();
++			} else {
++				ToaPalUpdate();						// the next frame is drawn with the palette of this one
+ 			}
+ 
+ 			nIRQPending = 1;
+diff --git a/src/burn/drv/toaplan/d_batsugun.cpp b/src/burn/drv/toaplan/d_batsugun.cpp
+index 7cdce00..2ab310f 100644
+--- a/src/burn/drv/toaplan/d_batsugun.cpp
++++ b/src/burn/drv/toaplan/d_batsugun.cpp
+@@ -810,6 +810,8 @@ static INT32 DrvFrame()
+ 
+ 	if (pBurnDraw) {
+ 		DrvDraw();												// Draw screen if needed
++	} else {
++		ToaPalUpdate();						// the next frame is drawn with the palette of this one
+ 	}
+ 
+ 	nCyclesExtra[0] = nCyclesDone[0] - nCyclesTotal[0];
+diff --git a/src/burn/drv/toaplan/d_battleg.cpp b/src/burn/drv/toaplan/d_battleg.cpp
+index f2fb600..a21c144 100644
+--- a/src/burn/drv/toaplan/d_battleg.cpp
++++ b/src/burn/drv/toaplan/d_battleg.cpp
+@@ -1068,6 +1068,8 @@ static INT32 DrvFrame()
+ 
+ 			if (pBurnDraw) {
+ 				DrvDraw();												// Draw screen if needed
++			} else {
++				ToaPalUpdate();						// the next frame is drawn with the palette of this one
+ 			}
+ 
+ 			bVBlank = true;
+diff --git a/src/burn/drv/toaplan/d_bbakraid.cpp b/src/burn/drv/toaplan/d_bbakraid.cpp
+index e68df4f..7170d60 100644
+--- a/src/burn/drv/toaplan/d_bbakraid.cpp
++++ b/src/burn/drv/toaplan/d_bbakraid.cpp
+@@ -986,6 +986,8 @@ static INT32 DrvFrame()
+ 
+ 			if (pBurnDraw) {											// Draw screen if needed
+ 				DrvDraw();
++			} else {
++				ToaPalUpdate();						// the next frame is drawn with the palette of this one
+ 			}
+ 
+ 			bVBlank = true;
+diff --git a/src/burn/drv/toaplan/d_dogyuun.cpp b/src/burn/drv/toaplan/d_dogyuun.cpp
+index eb7921a..d21cbf4 100644
+--- a/src/burn/drv/toaplan/d_dogyuun.cpp
++++ b/src/burn/drv/toaplan/d_dogyuun.cpp
+@@ -770,6 +770,8 @@ static INT32 DrvFrame()
+ 
+ 	if (pBurnDraw) {
+ 		DrvDraw();														// Draw screen if needed
++	} else {
++		ToaPalUpdate();						// the next frame is drawn with the palette of this one
+ 	}
+ 
+ 	return 0;
+diff --git a/src/burn/drv/toaplan/d_enmadaio.cpp b/src/burn/drv/toaplan/d_enmadaio.cpp
+index 8f3f821..a2638b2 100644
+--- a/src/burn/drv/toaplan/d_enmadaio.cpp
++++ b/src/burn/drv/toaplan/d_enmadaio.cpp
+@@ -348,6 +348,8 @@ static INT32 DrvFrame()
+ 
+ 	if (pBurnDraw != NULL) {
+ 		DrvDraw();												// Draw screen if needed
++	} else {
++		ToaPalUpdate();						// the next frame is drawn with the palette of this one
+ 	}
+ 
+ 	return 0;
+diff --git a/src/burn/drv/toaplan/d_fixeight.cpp b/src/burn/drv/toaplan/d_fixeight.cpp
+index a8277af..17d87bb 100644
+--- a/src/burn/drv/toaplan/d_fixeight.cpp
++++ b/src/burn/drv/toaplan/d_fixeight.cpp
+@@ -406,6 +406,8 @@ static INT32 DrvFrame()
+ 
+ 	if (pBurnDraw) {
+ 		DrvDraw();												// Draw screen if needed
++	} else {
++		ToaPalUpdate();						// the next frame is drawn with the palette of this one
+ 	}
+ 
+ 	return 0;
+diff --git a/src/burn/drv/toaplan/d_ghox.cpp b/src/burn/drv/toaplan/d_ghox.cpp
+index a68b7bb..5bbb232 100644
+--- a/src/burn/drv/toaplan/d_ghox.cpp
++++ b/src/burn/drv/toaplan/d_ghox.cpp
+@@ -681,6 +681,8 @@ static INT32 DrvFrame()
+ 
+ 			if (pBurnDraw) {
+ 				DrvDraw();
++			} else {
++				ToaPalUpdate();						// the next frame is drawn with the palette of this one
+ 			}
+ 
+ 			ToaBufferGP9001Sprites();
+diff --git a/src/burn/drv/toaplan/d_kbash.cpp b/src/burn/drv/toaplan/d_kbash.cpp
+index 0bcb883..2434693 100644
+--- a/src/burn/drv/toaplan/d_kbash.cpp
++++ b/src/burn/drv/toaplan/d_kbash.cpp
+@@ -714,6 +714,8 @@ static INT32 DrvFrame()
+ 
+ 	if (pBurnDraw) {
+ 		DrvDraw();												// Draw screen if needed
++	} else {
++		ToaPalUpdate();						// the next frame is drawn with the palette of this one
+ 	}
+ 
+ 	return 0;
+diff --git a/src/burn/drv/toaplan/d_kbash2.cpp b/src/burn/drv/toaplan/d_kbash2.cpp
+index 8d5e281..35c04ab 100644
+--- a/src/burn/drv/toaplan/d_kbash2.cpp
++++ b/src/burn/drv/toaplan/d_kbash2.cpp
+@@ -521,6 +521,8 @@ static INT32 DrvFrame()
+ 
+ 	if (pBurnDraw) {
+ 		DrvDraw();												// Draw screen if needed
++	} else {
++		ToaPalUpdate();						// the next frame is drawn with the palette of this one
+ 	}
+ 	
+ 	return 0;
+diff --git a/src/burn/drv/toaplan/d_mahoudai.cpp b/src/burn/drv/toaplan/d_mahoudai.cpp
+index 78b1e23..6d4435d 100644
+--- a/src/burn/drv/toaplan/d_mahoudai.cpp
++++ b/src/burn/drv/toaplan/d_mahoudai.cpp
+@@ -664,6 +664,8 @@ static INT32 DrvFrame()
+ 
+ 	if (pBurnDraw) {
+ 		DrvDraw();														// Draw screen if needed
++	} else {
++		ToaPalUpdate();						// the next frame is drawn with the palette of this one
+ 	}
+ 
+ 	return 0;
+diff --git a/src/burn/drv/toaplan/d_pipibibs.cpp b/src/burn/drv/toaplan/d_pipibibs.cpp
+index 6d2a742..ac3e3a6 100644
+--- a/src/burn/drv/toaplan/d_pipibibs.cpp
++++ b/src/burn/drv/toaplan/d_pipibibs.cpp
+@@ -491,6 +491,8 @@ static INT32 DrvFrame()
+ 
+ 			if (pBurnDraw) {
+ 				DrvDraw();
++			} else {
++				ToaPalUpdate();						// the next frame is drawn with the palette of this one
+ 			}
+ 
+ 			ToaBufferGP9001Sprites();
+diff --git a/src/burn/drv/toaplan/d_shippumd.cpp b/src/burn/drv/toaplan/d_shippumd.cpp
+index 7a469df..0fc3250 100644
+--- a/src/burn/drv/toaplan/d_shippumd.cpp
++++ b/src/burn/drv/toaplan/d_shippumd.cpp
+@@ -660,6 +660,8 @@ static INT32 DrvFrame()
+ 
+ 	if (pBurnDraw) {
+ 		DrvDraw();														// Draw screen if needed
++	} else {
++		ToaPalUpdate();						// the next frame is drawn with the palette of this one
+ 	}
+ 
+ 	return 0;
+diff --git a/src/burn/drv/toaplan/d_snowbro2.cpp b/src/burn/drv/toaplan/d_snowbro2.cpp
+index f42ece4..221e127 100644
+--- a/src/burn/drv/toaplan/d_snowbro2.cpp
++++ b/src/burn/drv/toaplan/d_snowbro2.cpp
+@@ -471,6 +471,8 @@ static INT32 DrvFrame()
+ 
+ 	if (pBurnDraw != NULL) {
+ 		DrvDraw();												// Draw screen if needed
++	} else {
++		ToaPalUpdate();						// the next frame is drawn with the palette of this one
+ 	}
+ 
+ 	return 0;
+diff --git a/src/burn/drv/toaplan/d_tekipaki.cpp b/src/burn/drv/toaplan/d_tekipaki.cpp
+index 5ac89d4..27cee10 100644
+--- a/src/burn/drv/toaplan/d_tekipaki.cpp
++++ b/src/burn/drv/toaplan/d_tekipaki.cpp
+@@ -681,6 +681,8 @@ static INT32 DrvFrame()
+ 
+ 	if (pBurnDraw) {
+ 		DrvDraw();												// Draw screen if needed
++	} else {
++		ToaPalUpdate();						// the next frame is drawn with the palette of this one
+ 	}
+ 
+ 	return 0;
+diff --git a/src/burn/drv/toaplan/d_truxton2.cpp b/src/burn/drv/toaplan/d_truxton2.cpp
+index c4f230d..8211416 100644
+--- a/src/burn/drv/toaplan/d_truxton2.cpp
++++ b/src/burn/drv/toaplan/d_truxton2.cpp
+@@ -431,6 +431,8 @@ static INT32 DrvFrame()
+ 
+ 	if (pBurnDraw != NULL) {
+ 		DrvDraw();												// Draw screen if needed
++	} else {
++		ToaPalUpdate();						// the next frame is drawn with the palette of this one
+ 	}
+ 
+ 	return 0;
+diff --git a/src/burn/drv/toaplan/d_vfive.cpp b/src/burn/drv/toaplan/d_vfive.cpp
+index 0d797e8..f9bfc74 100644
+--- a/src/burn/drv/toaplan/d_vfive.cpp
++++ b/src/burn/drv/toaplan/d_vfive.cpp
+@@ -639,6 +639,8 @@ static INT32 DrvFrame()
+ 
+ 	if (pBurnDraw) {
+ 		DrvDraw();												// Draw screen if needed
++	} else {
++		ToaPalUpdate();						// the next frame is drawn with the palette of this one
+ 	}
+ 
+ 	return 0;
+diff --git a/src/burn/drv/toaplan/toa_gp9001.cpp b/src/burn/drv/toaplan/toa_gp9001.cpp
+index 1b27b14..6c4ec8b 100644
+--- a/src/burn/drv/toaplan/toa_gp9001.cpp
++++ b/src/burn/drv/toaplan/toa_gp9001.cpp
+@@ -371,7 +371,7 @@ static void RenderTileQueue(INT32 i, INT32 nPriority)
+ 	}
+ }
+ 
+-static INT32 ToaGP9001SpritesLoadState()
++static INT32 ToaGP9001SpritesLoadState(INT32 nAction)
+ {
+ 	// Upon loading state, we need to restore the correct pSpriteBuffer pointers
+ 	// and populate the spritebuffer with state-saved data (GP9001RAM)  -dink
+@@ -380,6 +380,8 @@ static INT32 ToaGP9001SpritesLoadState()
+ 		pSpriteBuffer[1] = pSpriteBufferData[1] + 0x0800 * (nSpriteBuffer ^ 1);
+ 	}
+ 
++	if (nAction & ACB_FRAME_REPLAY) return 0; // both buffers were in the state
++
+ 	memcpy(pSpriteBufferData[0] + 0x0800 * nSpriteBuffer, GP9001RAM[0] + 0x3000, 0x0800);
+ 	if (nControllers > 1) {
+ 		memcpy(pSpriteBufferData[1] + 0x0800 * nSpriteBuffer, GP9001RAM[1] + 0x3000, 0x0800);
+@@ -621,7 +623,14 @@ INT32 ToaScanGP9001(INT32 nAction, INT32* pnMin)
+ 		}
+ 
+ 		SCAN_VAR(nSpriteBuffer);
+-		if (nAction & ACB_FRAME_REPLAY) SCAN_VAR(nToaPreviousScanline);
++		if (nAction & ACB_FRAME_REPLAY) {
++			SCAN_VAR(nToaPreviousScanline);
++
++			// the next frame shows the sprites of the last one
++			for (INT32 i = 0; i < nControllers; i++) {
++				ScanVar(pSpriteBufferData[i], 0x0800 * 2, "GP9001 Sprite Buffers");
++			}
++		}
+ 
+ 		SCAN_VAR(GP9001PointerCfg);
+ 		SCAN_VAR(GP9001Regnum);
+@@ -632,7 +641,9 @@ INT32 ToaScanGP9001(INT32 nAction, INT32* pnMin)
+ 				ToaGP9001SetRAMPointer(GP9001PointerCfg[i], i);
+ 			}
+ 
+-			ToaGP9001SpritesLoadState();
++			ToaGP9001SpritesLoadState(nAction);
++
++			ToaPalUpdate();
+ 		}
+ 	}
+ 
+diff --git a/src/burner/libretro/libretro.cpp b/src/burner/libretro/libretro.cpp
+index 364840c..9512e92 100644
+--- a/src/burner/libretro/libretro.cpp
++++ b/src/burner/libretro/libretro.cpp
+@@ -2249,7 +2249,7 @@ static bool retro_load_game_common()
+ 	bBurnDrvInitCalled = false;
+ 	// If save directory is defined use it, ...
+ 	if (environ_cb(RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY, &dir) && dir) {
+-		memcpy(g_save_dir, dir, sizeof(g_save_dir));
++		strncpy(g_save_dir, dir, sizeof(g_save_dir) - 1);
+ 		HandleMessage(RETRO_LOG_INFO, "Setting save dir to %s\n", g_save_dir);
+ 	} else {
+ 		// ... otherwise use rom directory
+@@ -2259,7 +2259,7 @@ static bool retro_load_game_common()
+ 
+ 	// If system directory is defined use it, ...
+ 	if (environ_cb(RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY, &dir) && dir) {
+-		memcpy(g_system_dir, dir, sizeof(g_system_dir));
++		strncpy(g_system_dir, dir, sizeof(g_system_dir) - 1);
+ 		HandleMessage(RETRO_LOG_INFO, "Setting system dir to %s\n", g_system_dir);
+ 	} else {
+ 		// ... otherwise use rom directory
+@@ -2721,7 +2721,7 @@ static int retro_dat_romset_path(const struct retro_game_info* info)
+ 			{
+ 				if (environ_cb(RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY, &dir) && dir)
+ 				{
+-					memcpy(szSysDir, dir, sizeof(szSysDir));
++					strncpy(szSysDir, dir, sizeof(szSysDir) - 1);
+ 					memset(szRomdataName, 0, MAX_PATH);
+ 					snprintf(szRomdataName, MAX_PATH - 1, "%s%cfbneo%cromdata%c%s.dat", szSysDir, PATH_DEFAULT_SLASH_C(), PATH_DEFAULT_SLASH_C(), PATH_DEFAULT_SLASH_C(), szRomset);
+ 
+diff --git a/src/cpu/z80_intf.cpp b/src/cpu/z80_intf.cpp
+index 38ae625..d193fbe 100644
+--- a/src/cpu/z80_intf.cpp
++++ b/src/cpu/z80_intf.cpp
+@@ -774,12 +774,16 @@ INT32 ZetScan(INT32 nAction)
+ 	
+ 	SCAN_VAR(nZetCyclesTotal);
+ 
++    INT32 nTotal = nZetCyclesTotal; // ZetOpen() changes it, saving a state must not
++
+     for (INT32 i = 0; i < nCPUCount; i++) {
+         ZetOpen(i);
+         Z80Scan(nAction); // scan daisy chain & peripherals attached to this cpu.
+         ZetClose();
+     }
+ 
++    nZetCyclesTotal = nTotal;
++
+ 	return 0;
+ }
+ 

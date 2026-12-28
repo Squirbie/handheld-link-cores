@@ -16,3 +16,5 @@
 0016-sound-clicks-oki6295-tms5220-tms5110.patch
 0017-netplay-coin-press-timers-i8080-bf15.patch
 0018-toki-samples-analog-sticks-shackled-cameltry.patch
+0019-netplay-random-numbers-pia-late-items-bf16.patch
+0020-faster-tilemaps-namco-road.patch

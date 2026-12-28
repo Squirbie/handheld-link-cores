@@ -7,7 +7,7 @@ e53ae89d5cf36050d76ca9aaee46e8eb  4261896  fceumm_libretro.so
 2db4468dac16b8754d268e90348639a0  11984232  genesisplusgx_gg_dual_libretro.so
 5ad3429062b54b4019702b0488238ad1  6026104  genesisplusgx_libretro.so
 fd30403ef21df2dd50ef7ff042bf824a  788672  gpsp_libretro.so
-43fee28490b94af87f7d067e253e6e23  44922976  mame2003_plus_libretro.so
+b2c854269817ae2ddb9837fd15390dc7  44989600  mame2003_plus_libretro.so
 fb23fd640ae81b3cbdde89ad3d43f4e5  72584  mame2003_plus_mj_libretro.so
 91b8d251fbd72d776d1b2616b2a2b111  831096  mednafen_ngp_dual_libretro.so
 53e2b57da54e3af050614309872d7a4e  2312664  mednafen_wswan_dual_libretro.so

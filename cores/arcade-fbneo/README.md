@@ -219,7 +219,9 @@ Four more patches in [`patches/speed/`](patches/speed/), `0012` to `0015`. Apply
 
 **How it was checked:** every game we have on these boards was run before and after with the same input, and picture and sound were compared frame by frame. `slipstrm` was the only one that differed, and it also differs between two runs of the same core.
 
-## Source patch: seventeen fixes
+One more, `0016`, goes on top of `0015`. It keeps the tilemap layers of Kaneko's Super Nova boards and redraws only what changed, copies the zoomed sprites of Seta 2 in runs, and keeps the registers of the ARM7 in locals. Average milliseconds per frame, before and after this patch alone: `crysking` 26.5 and 14.8 over the first 700 frames, `sengekis` 16.9 and 14.0, `mj4simai` 11.4 and 10.5.
+
+## Source patch: nineteen fixes
 
 In [`patches/fixes/`](patches/fixes/). Apply them after the speed patches, in order: `0007` touches some of the same files.
 
@@ -242,6 +244,8 @@ In [`patches/fixes/`](patches/fixes/). Apply them after the speed patches, in or
 | `0015-savestates-rotary-trackball-dial-pokey-aoh.patch` | **Rotary joysticks, trackballs and dials** turned to a wrong direction after loading a state (`midres`, `poundfor`, `darkplnt`, Ikari Warriors, Heavy Barrel, Jackal and others). `aoh` played wrong voices. Games with a POKEY chip whose driver gives it no clock (`atetris`, `missile`, `foodf`, `cloak`, Gauntlet) got other random numbers after loading, so in netplay the two sides could drift apart. |
 | `0016-netplay-frames-replayed-exactly.patch` | **Netplay that drifts apart.** When a guess about the other player's buttons was wrong, netplay goes back a few frames and runs them again. In 98 of the first 300 multi-player games we tested, the second run did not end up where the first one would have. See below. |
 | `0017-load-states-written-in-netplay.patch` | **A state saved during netplay, loaded later in a normal game** (or the other way round). With `0016` those two kinds of state have different sizes, and FBNeo always read them in the layout of the moment: `altbeast`, `metlclsh` and `pbobble` closed the emulator, `skykid` and `elim2` showed a broken picture. The core now finds the layout by the size. A state that fits neither is refused with a line in the log. |
+| `0018-cps3-join-in-progress-raiden2-palette.patch` | **Joining a CPS-3 game that is already running** (`sfiii3`, `jojo` and the other four). The guest saw broken characters until the next scene, up to 50 seconds later. The characters that the game unpacks into graphics memory were not unpacked again after loading a state. This also works when the host had loaded a saved state before the guest came in, if that state was made with this patch. `r2dx` kept old colors after loading. |
+| `0019-netplay-frames-replayed-exactly-2.patch` | **More netplay that drifts apart or flickers**, on top of `0016`. See below. |
 
 Six frames is a tested number. We ran about 2,200 games with it, each with a single coin at eight different moments. With 12 frames `btoads`, `lordgun`, `sbubsm` and `popper` still refuse the coin, with exactly 8 `hoccer` and `mirax` do, and in MAME 2003-Plus `mario` and `vssoccer` already do at 10.
 
@@ -261,7 +265,11 @@ Six frames is a tested number. We ran about 2,200 games with it, each with a sin
 
 We ran 1,135 multi-player games this way, once from the tenth second on and once from the first half second on, while the games were still booting. The pictures a player sees were the same in all of them, except in the six CPS-3 games, where some pixels are one color step off for a few frames. The states were the same too, apart from a few bytes in five games that were still booting (`p47acesa`, `sranger`, `darius`, `syvalion`, `pipibibs`).
 
-Except for the sound chips of those three games, the values are only added to the state that netplay and run-ahead use. **Save states you made before still load.** Use `0016` together with `0017`, which keeps the two kinds of state apart. Both sides of a netplay session need this patch.
+**More netplay (`0019`).** RetroArch turns the video and the sound off while it runs frames again, and our first test did not. With both off, a few dozen games showed one wrong picture after a wrong guess, although the game itself went on correctly: whatever a driver prepares while it draws was missing for the next frame. Fixed: the palette of the Toaplan games (`batsugun`, `dogyuun`, `bbakraid` and others), the sprite lists of Cave and Psikyo, sprite trails on Taito F3 (`ridingf`), sprites left over from another frame in `toobin`, the stars of `galaga` and of the Galaxian boards (`uniwars`), `vindictr`, `deroon` and `bowlrama`. The random numbers that drivers feed to a game are part of the netplay state now, as are trackballs, dials and the gear lever. On Sega System 16B a background that was not needed for a while could come back with old tiles, also without netplay. We joined 449 games at five moments between 900 and 3,100 frames and compared the next 400 pictures each time. What is left are single frames in a handful of games (`galastrm`, `passsht`, `cltchitr`, `croquis`) and the blinking color of the gear letter in racing games.
+
+On Taito F3 the size of the netplay state no longer changes when a game turns sprite trails on, because RetroArch cannot send a state that has grown. In the System Multi 32 games the state is the same again for two players who look at different screens.
+
+Except for the sound chips of those three games, and the CPS-3 and Taito F3 drivers, the values are only added to the state that netplay and run-ahead use. **Save states you made before still load**, those of CPS-3 and Taito F3 too: the core knows the old layout. Use `0016` together with `0017`, which keeps the two kinds of state apart. Both sides of a netplay session need this patch.
 
 ```sh
 git clone https://github.com/libretro/FBNeo && cd FBNeo && git checkout a559778bdc4566fe6fa6c27947a320200faf7778
