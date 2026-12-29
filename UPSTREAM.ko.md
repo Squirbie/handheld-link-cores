@@ -33,7 +33,7 @@
 |---|---|---|---|
 | [`arcade-mame2003-plus`](cores/arcade-mame2003-plus/README.ko.md) | [libretro/mame2003-plus-libretro](https://github.com/libretro/mame2003-plus-libretro) | 우리 바탕 뒤로 원본 커밋 615개 · 우리 파일 6개가 원본에서 바뀜 | 5 |
 | [`arcade-fbneo`](cores/arcade-fbneo/README.ko.md) | [libretro/FBNeo](https://github.com/libretro/FBNeo) | 우리 바탕 뒤로 원본 커밋 4157개 · 우리 파일은 안 바뀜 | 1 |
-| [`ds-melonds-ds`](cores/ds-melonds-ds/README.ko.md) | [JesseTG/melonds-ds](https://github.com/JesseTG/melonds-ds) | 우리 바탕 뒤로 원본이 안 바뀜 | 1 |
+| [`ds-melonds-ds`](cores/ds-melonds-ds/README.ko.md) | [rafaelvcaetano/melonDS-android](https://github.com/rafaelvcaetano/melonDS-android) | 우리 바탕 뒤로 원본이 안 바뀜 | 1 |
 | [`ds-dsperate`](cores/ds-dsperate/README.ko.md) | [beebono/DSperate](https://github.com/beebono/DSperate) | 우리 바탕 뒤로 원본 커밋 411개 · 우리 파일 1개가 원본에서 바뀜 | 1 |
 | [`gb-gambatte-link`](cores/gb-gambatte-link/README.ko.md) | [libretro/gambatte-libretro](https://github.com/libretro/gambatte-libretro) | 우리 바탕 뒤로 원본 커밋 114개 · 우리 파일 7개가 원본에서 바뀜 | 1 |
 | [`wswan-mednafen-dual`](cores/wswan-mednafen-dual/README.ko.md) | [libretro/beetle-wswan-libretro](https://github.com/libretro/beetle-wswan-libretro) | 우리 바탕 뒤로 원본이 안 바뀜 | 1 |
@@ -60,7 +60,7 @@
 
 ## 닌텐도 DS — `ds-melonds-ds`
 
-원본: https://github.com/JesseTG/melonds-ds · 우리 바탕 뒤로 원본이 안 바뀜
+원본: https://github.com/rafaelvcaetano/melonDS-android · 우리 바탕 뒤로 원본이 안 바뀜
 
 - **libretro netpacket MP: use a wall-clock reply timeout and stop waiting once every client has answered (even with a blank reply)** (패치 ['patches/0001-rom-file-mapping.patch', 'patches/0002-netplay-wallclock-timeout-and-blank-replies.patch', 'patches/0003-l2-popup.patch', 'patches/0004-lid-close-hotkey-off.patch', 'patches/0005-drastic-style-controls-and-pip.patch', 'patches/0006-ui-v2-auto-popup-badges-pip-quality-mp-stats.patch']) — 넷패킷 같이하기의 분명한 버그 두 가지(패치 0002 한 장, 57줄 추가 · 7줄 삭제): (1) 답 기다림을 std::clock(프로세스 CPU 시간, 스레드 합산)으로 재서 실제로는 25ms 보다 짧게 끝남 → 느린 기기 둘에서 방장이 답을 일찍 포기해 게임이 연결을 끊음, (2) '준비 안 됨' 빈 답(AID 0)을 답한 것으로 세지 않아 방장이 시간 초과까지 기다림(원본 melonDS 는 모두 답하면 빈 답이어도 끝냄). 두 기기 마리오 카트 DS 경주(약 22장, 시간 초과 0)로 확인. 보내기 전에 최신 main 에 이미 고쳐졌는지 확인·재시험이 필요함(이번 정리에서는 웹을 원본 주소·커밋 확인에만 써서 main 과 비교하지 않았음). 나머지(롬 파일 매핑 = glibc 가정, L2 팝업·작은 화면·버튼 바꾸기·덮개 끄기·진단 기록)는 우리 기기에 맞춘 것이라 보내지 않음. 멤버 초기화(ScreenLayoutData/JoypadState)는 실제로 문제가 되는 길인지 확인 못 해 제외.
 

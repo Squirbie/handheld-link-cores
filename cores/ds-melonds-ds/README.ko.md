@@ -11,13 +11,13 @@
 | 코어 파일 | `melondsds_libretro.so` (리눅스 aarch64, 5,546,496 바이트) |
 | 판 | 원본 v1.4.0 + 패치 6장 (이 최종 빌드를 "v2"라고 불러요) |
 | md5 | `e0f45595139d4c81ce8b442498c4f6ad`(릴리즈 사본 · 기기 판은 `5443e0001602467348f4df9ea42c5849` — 코어 안 빌드 경로 글줄 8개만 중립 경로로 바꿔 달라요) |
-| 원본 | [JesseTG/melonds-ds](https://github.com/JesseTG/melonds-ds) v1.4.0 (`f394adb`)<br>엔진(원본 빌드가 받아 오는 것, **고치지 않았어요**): [JesseTG/melonDS](https://github.com/JesseTG/melonDS) 가지 `jtg/fix-uninitialized-opengl` (`16f127d`) |
+| 원본 | [rafaelvcaetano/melonDS-android](https://github.com/rafaelvcaetano/melonDS-android) v1.4.0 (`f394adb`)<br>엔진(원본 빌드가 받아 오는 것, **고치지 않았어요**): [JesseTG/melonDS](https://github.com/JesseTG/melonDS) 가지 `jtg/fix-uninitialized-opengl` (`16f127d`) |
 | 라이선스 | GPL-3.0 (원본과 같아요) |
 | 시험한 기기 | Anbernic RG35XX Pro (H700, Cortex-A53, RAM 1GB) · KNULLI |
 
 ## 무엇을 하나
 
-[melonDS DS](https://github.com/JesseTG/melonds-ds) 는 닌텐도 DS 에뮬레이터 melonDS 의 레트로아크 판이에요. 이 빌드는 RG35XX Pro 에서 부딪힌 문제를 고치고, DraStic 에 익숙한 조작을 더했어요.
+[melonDS DS](https://github.com/rafaelvcaetano/melonDS-android) 는 닌텐도 DS 에뮬레이터 melonDS 의 레트로아크 판이에요. 이 빌드는 RG35XX Pro 에서 부딪힌 문제를 고치고, DraStic 에 익숙한 조작을 더했어요.
 
 - **큰 롬이 꺼지지 않아요.** 포켓몬 블랙 · 화이트 · 블랙 2 · 화이트 2, 드래곤퀘스트 9 같은 256~512MB 롬이 메모리 부족으로 꺼졌어요. 롬을 레트로아크 · 코어 · 에뮬레이터가 세 번 복사해서 그랬어요. 이제 롬 파일을 복사 없이 파일 그대로 메모리에 얹어요. 포켓몬 블랙이 쓰는 메모리가 775MB 에서 557MB 로 줄었고, 블랙 2 도 켜져요(2026-10-07 기기 측정).
 - **두 기기 통신이 끊기지 않아요.** 느린 기기 둘이 와이파이로 이으면 방장이 상대 답을 너무 일찍 포기해서 게임이 연결을 끊었어요. 이제 기다리는 시간을 진짜 시계로 150ms 로 재고, 상대가 "준비 안 됨" 빈 답을 보내도 "답했다"고 세어서 기다림을 끝내요(원본 melonDS 와 같은 동작). 마리오 카트 DS 두 대 경주가 시간 초과 0 으로 돌았어요(경주 중 초당 약 22프레임 · 대기실 29프레임, 2026-10-08).
@@ -133,7 +133,7 @@
 Debian 12 (aarch64, glibc 2.36) 가상 머신에서 CMake + Ninja 로 빌드했어요.
 
 ```sh
-git clone https://github.com/JesseTG/melonds-ds.git
+git clone https://github.com/rafaelvcaetano/melonDS-android.git
 cd melonds-ds
 git checkout v1.4.0            # f394adbacb5722ee97c1b37c8064da9a25818310
 while read -r p; do git apply --check "/path/to/patches/$p" && git apply "/path/to/patches/$p" || break; done < /path/to/patches/series

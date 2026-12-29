@@ -11,13 +11,13 @@
 | Core file | `melondsds_libretro.so` (linux aarch64, 5,546,496 bytes) |
 | Version | upstream v1.4.0 plus six patches (we call this final build "v2") |
 | md5 | `e0f45595139d4c81ce8b442498c4f6ad` (release copy; the device build is `5443e0001602467348f4df9ea42c5849` — they differ only in 8 embedded build-path strings, which the release copy has neutralized) |
-| Upstream | [JesseTG/melonds-ds](https://github.com/JesseTG/melonds-ds) v1.4.0 (`f394adb`)<br>Engine, fetched by the upstream build and **not modified**: [JesseTG/melonDS](https://github.com/JesseTG/melonDS), branch `jtg/fix-uninitialized-opengl` (`16f127d`) |
+| Upstream | [rafaelvcaetano/melonDS-android](https://github.com/rafaelvcaetano/melonDS-android) v1.4.0 (`f394adb`)<br>Engine, fetched by the upstream build and **not modified**: [JesseTG/melonDS](https://github.com/JesseTG/melonDS), branch `jtg/fix-uninitialized-opengl` (`16f127d`) |
 | License | GPL-3.0 (same as upstream) |
 | Tested on | Anbernic RG35XX Pro (H700, Cortex-A53, 1 GB RAM) · KNULLI |
 
 ## What it does
 
-[melonDS DS](https://github.com/JesseTG/melonds-ds) is the libretro port of the melonDS Nintendo DS emulator. This build fixes the problems we ran into on the RG35XX Pro and adds the controls that DraStic users are used to.
+[melonDS DS](https://github.com/rafaelvcaetano/melonDS-android) is the libretro port of the melonDS Nintendo DS emulator. This build fixes the problems we ran into on the RG35XX Pro and adds the controls that DraStic users are used to.
 
 - **Big ROMs no longer crash.** Pokémon Black, White, Black 2, White 2 and Dragon Quest IX (256–512 MB ROMs) used to be killed for running out of memory, because the ROM was copied three times (by RetroArch, by the core and by the emulator). The core now maps the ROM file straight into memory instead of copying it. Pokémon Black went from 775 MB to 557 MB of memory use, and Black 2 now starts (measured on the device, 2026-10-07).
 - **Two-device play no longer drops.** When two slow handhelds linked up over Wi-Fi, the host gave up on the other side's reply too early and the game cut the connection. The wait is now timed on the wall clock at 150 ms, and a blank "not ready" reply counts as an answer and ends the wait (the same as in upstream melonDS). A two-device Mario Kart DS race ran with zero timeouts (about 22 fps in the race and 29 fps in the lobby, 2026-10-08).
@@ -133,7 +133,7 @@ Two-device play and save syncing use a few helper scripts from [`knulli-scripts/
 We built it in a Debian 12 (aarch64, glibc 2.36) virtual machine with CMake and Ninja.
 
 ```sh
-git clone https://github.com/JesseTG/melonds-ds.git
+git clone https://github.com/rafaelvcaetano/melonDS-android.git
 cd melonds-ds
 git checkout v1.4.0            # f394adbacb5722ee97c1b37c8064da9a25818310
 while read -r p; do git apply --check "/path/to/patches/$p" && git apply "/path/to/patches/$p" || break; done < /path/to/patches/series

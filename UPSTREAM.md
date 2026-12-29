@@ -33,7 +33,7 @@ Prepared but not opened: melonDS DS (its contributing guide asks for PR text wri
 |---|---|---|---|
 | [`arcade-mame2003-plus`](cores/arcade-mame2003-plus/) | [libretro/mame2003-plus-libretro](https://github.com/libretro/mame2003-plus-libretro) | 615 upstream commits since our base; 6 of our files changed upstream | 5 |
 | [`arcade-fbneo`](cores/arcade-fbneo/) | [libretro/FBNeo](https://github.com/libretro/FBNeo) | 4157 upstream commits since our base; none touch our files | 1 |
-| [`ds-melonds-ds`](cores/ds-melonds-ds/) | [JesseTG/melonds-ds](https://github.com/JesseTG/melonds-ds) | upstream unchanged since our base | 1 |
+| [`ds-melonds-ds`](cores/ds-melonds-ds/) | [rafaelvcaetano/melonDS-android](https://github.com/rafaelvcaetano/melonDS-android) | upstream unchanged since our base | 1 |
 | [`ds-dsperate`](cores/ds-dsperate/) | [beebono/DSperate](https://github.com/beebono/DSperate) | 411 upstream commits since our base; 1 of our files changed upstream | 1 |
 | [`gb-gambatte-link`](cores/gb-gambatte-link/) | [libretro/gambatte-libretro](https://github.com/libretro/gambatte-libretro) | 114 upstream commits since our base; 7 of our files changed upstream | 1 |
 | [`wswan-mednafen-dual`](cores/wswan-mednafen-dual/) | [libretro/beetle-wswan-libretro](https://github.com/libretro/beetle-wswan-libretro) | upstream unchanged since our base | 1 |
@@ -193,7 +193,7 @@ I have not rebuilt from source. I verified the equivalent change on a prebuilt a
 
 ## Nintendo DS — `ds-melonds-ds`
 
-Upstream: https://github.com/JesseTG/melonds-ds · upstream unchanged since our base
+Upstream: https://github.com/rafaelvcaetano/melonDS-android · upstream unchanged since our base
 
 ### libretro netpacket MP: use a wall-clock reply timeout and stop waiting once every client has answered (even with a blank reply)
 
