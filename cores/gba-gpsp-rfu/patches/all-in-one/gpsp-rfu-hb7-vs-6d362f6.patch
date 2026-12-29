@@ -33,7 +33,7 @@ index d281d59..8e20ae3 100644
  	@ Go back to supervisor mode to get back to that stack
  	mov r12, #0xD3
 diff --git a/cpu_threaded.c b/cpu_threaded.c
-index 1cca2ee..16df022 100644
+index 1cca2ee..df61983 100644
 --- a/cpu_threaded.c
 +++ b/cpu_threaded.c
 @@ -275,6 +275,23 @@ typedef struct
@@ -60,8 +60,108 @@ index 1cca2ee..16df022 100644
  #elif defined(ARM_ARCH) || defined(ARM64_ARCH)
    void platform_cache_sync(void *baseaddr, void *endptr) {
      __clear_cache(baseaddr, endptr);
+@@ -3491,7 +3508,9 @@ void init_bios_hooks(void)
+   // Pre-generate this entry point so that we can safely invoke fast
+   // SWI calls from ROM and RAM regardless of cache flushes.
+   rom_translation_ptr = &rom_translation_cache[rom_cache_watermark];
+-  last_rom_translation_ptr = rom_translation_ptr;
++  /* The emitter may have generated helper code (ie. the SWI div handlers)
++     before the watermark: make sure the next sync covers it as well. */
++  last_rom_translation_ptr = rom_translation_cache;
+   bios_swi_entrypoint = block_lookup_address_arm(0x8);
+   rom_cache_watermark = (u32)(rom_translation_ptr - rom_translation_cache);
+ }
+diff --git a/gba_memory.c b/gba_memory.c
+index b59bb45..7aeabfb 100644
+--- a/gba_memory.c
++++ b/gba_memory.c
+@@ -189,10 +189,20 @@ static void sound_control_x(u32 value)
+    write_ioreg(REG_SOUNDCNT_X, value);
+ }
+ 
++/* How far a sample of a FIFO moves in the output: the rate of the timer over that of
++ * the output. A timer can overflow in each cycle. That would be 256, which does not
++ * fit: it would be 0, and sound_timer would never get to the end of the sample. */
++#define MAX_FREQUENCY_STEP 0xFF000000U
++
++static fixed8_24 timer_frequency_step(u32 timer_reload)
++{
++  const u64 step = ((u64)GBC_BASE_RATE_INT << 24) /
++                   ((u64)sound_frequency * MAX(timer_reload, 1));
++  return (fixed8_24)MIN(step, MAX_FREQUENCY_STEP);
++}
++
+ #define sound_update_frequency_step(timer_number)                             \
+-  timer[timer_number].frequency_step =                                        \
+-   (fixed8_24)(((u64)GBC_BASE_RATE_INT << 24) /                               \
+-    ((u64)sound_frequency * (timer_reload)))                                  \
++  timer[timer_number].frequency_step = timer_frequency_step(timer_reload)     \
+ 
+ /* Main */
+ extern timer_type timer[4];
+@@ -203,7 +213,7 @@ static const u32 prescale_table[] = { 0, 6, 8, 10 };
+  * gs->rate (the ioreg copy goes stale when the sweep unit mutates the rate);
+  * noise recomputes from REG_SOUND4CNT_H (bits 0-2 and 4-7 survive the 0x40FF
+  * write mask). Timer steps use reload << prescale as in count_timer /
+- * trigger_timer; zero reloads are skipped. */
++ * trigger_timer. */
+ void sound_frequency_changed(void)
+ {
+    u32 i;
+@@ -218,8 +228,7 @@ void sound_frequency_changed(void)
+    for(i = 0; i < 2; i++)
+    {
+       u32 timer_reload = timer[i].reload << timer[i].prescale;
+-      if(timer_reload)
+-         sound_update_frequency_step(i);
++      sound_update_frequency_step(i);
+    }
+ }
+ 
+@@ -2791,7 +2800,7 @@ bool memory_check_savestate(const u8 *src)
+     "src-addr", "dst-addr", "src-dir", "dst-dir",
+     "len", "size", "repeat", "start", "dsc", "irq"
+   };
+-  int i;
++  int i, j;
+   const u8 *memdoc = bson_find_key(src, "memory");
+   const u8 *bakdoc = bson_find_key(src, "backup");
+   const u8 *dmadoc = bson_find_key(src, "dma");
+@@ -2824,8 +2833,8 @@ bool memory_check_savestate(const u8 *src)
+     if (!dmastr)
+       return false;
+ 
+-    for (i = 0; i < sizeof(dmavars32)/sizeof(dmavars32[0]); i++)
+-      if (!bson_contains_key(dmastr, dmavars32[i], BSON_TYPE_INT32))
++    for (j = 0; j < sizeof(dmavars32)/sizeof(dmavars32[0]); j++)
++      if (!bson_contains_key(dmastr, dmavars32[j], BSON_TYPE_INT32))
+         return false;
+   }
+   return true;
+@@ -2935,6 +2944,8 @@ bool memory_read_savestate(const u8 *src)
+ 
+   rtc_data = rtc_data_array[0] | (((u64)rtc_data_array[1]) << 32);
+ 
++  reload_timing_info();   /* The wait states follow REG_WAITCNT */
++
+   return true;
+ }
+ 
+diff --git a/libretro/libretro.c b/libretro/libretro.c
+index 554bd90..960d4a8 100644
+--- a/libretro/libretro.c
++++ b/libretro/libretro.c
+@@ -57,7 +57,7 @@ static int translation_caches_inited = 0;
+ 
+ static s16 *audio_sample_buffer        = NULL;
+ static float audio_samples_per_frame   = 0.0f;
+-static float audio_samples_accumulator = 0.0f;
++float audio_samples_accumulator        = 0.0f;
+ 
+ /* Apply the gpsp_sound_rate core option. reinit_env is non-NULL only for
+  * mid-session changes (retro_run variable check), where issuing
 diff --git a/rfu.c b/rfu.c
-index b7bf329..95f0a0a 100644
+index b7bf329..6f019e4 100644
 --- a/rfu.c
 +++ b/rfu.c
 @@ -19,32 +19,6 @@
@@ -229,15 +329,15 @@ index b7bf329..95f0a0a 100644
 -  (rfu_host.clients[c].pkts[(rfu_host.clients[c].qhead + (n)) & RFU_PKT_QUEUE_MASK])
 -#define rfu_client_pkt(n) \
 -  (rfu_client.pkts[(rfu_client.qhead + (n)) & RFU_PKT_QUEUE_MASK])
-+// 이번 프레임에 손님 게임에 넘긴 리더 패킷 수
-+static u32 rfu_client_events;
-+static u32 rfu_poll_acc;     // v3: 지난 받기 뒤 흐른 사이클
- 
+-
 -// Byte count of the oldest queued packet (0 with none)
 -static inline u32 rfu_host_front_len(u32 c) {
 -  return rfu_host.clients[c].qcount ? rfu_host_pkt(c, 0).datalen : 0;
 -}
--
++// 이번 프레임에 손님 게임에 넘긴 리더 패킷 수
++static u32 rfu_client_events;
++static u32 rfu_poll_acc;     // v3: 지난 받기 뒤 흐른 사이클
+ 
 -static inline u32 rfu_client_front_len(void) {
 -  return rfu_client.qcount ? rfu_client_pkt(0).hblen : 0;
 -}
@@ -275,7 +375,7 @@ index b7bf329..95f0a0a 100644
  static void rfu_net_send_bcast(u32 ptype, u32 h, const u32 *pload) {
    u32 i;
    u32 pkt[9] = {
-@@ -288,7 +318,6 @@ void rfu_reset() {
+@@ -288,10 +318,10 @@ void rfu_reset() {
    rfu_comstate = RFU_COMSTATE_RESET;
    rfu_timeout_cycles = 0;
    rfu_resp_timeout = 0;
@@ -283,7 +383,11 @@ index b7bf329..95f0a0a 100644
    rfu_timeout = RFU_DEF_TIMEOUT;
    rfu_rtx_max = RFU_DEF_RTXMAX;
    memset(&rfu_host, 0, sizeof(rfu_host));
-@@ -314,46 +343,6 @@ static u16 new_devid() {
++  memset(&rfu_client, 0, sizeof(rfu_client));
+ 
+   // Clear all the received broadcasts.
+   memset(&rfu_peer_bcst, 0, sizeof(rfu_peer_bcst));
+@@ -314,46 +344,6 @@ static u16 new_devid() {
    }
  }
  
@@ -330,7 +434,7 @@ index b7bf329..95f0a0a 100644
  // We have received a command in full (with a potential payload), process it
  // and return the return command code (plus some payload too?).
  static s32 rfu_process_command() {
-@@ -467,9 +456,17 @@ static s32 rfu_process_command() {
+@@ -467,9 +457,17 @@ static s32 rfu_process_command() {
      // clients, it will return to idle state (I think!).
      if (rfu_state == RFU_STATE_HOST) {
        for (i = 0; i < 4; i++)
@@ -349,15 +453,19 @@ index b7bf329..95f0a0a 100644
        rfu_state = RFU_STATE_IDLE;
      }
  
-@@ -499,7 +496,6 @@ static s32 rfu_process_command() {
+@@ -498,8 +496,10 @@ static s32 rfu_process_command() {
+             rfu_peer_bcst[i].device_id == reqid) {
  
            // Send a request to the host to connect
-           rfu_net_send_cmd(i, NET_RFU_CONNECT_REQ, reqid);
--          rfu_client.host_id = i;
+-          rfu_net_send_cmd(i, NET_RFU_CONNECT_REQ, reqid);
++          // Known while waiting, too: a late answer of another device is dropped, and if this one leaves, connecting fails at once
++          memset(&rfu_client, 0, sizeof(rfu_client));
+           rfu_client.host_id = i;
++          rfu_net_send_cmd(i, NET_RFU_CONNECT_REQ, reqid);
            rfu_state = RFU_STATE_CONNECTING;
            RFU_DEBUG_LOG("Requesting connection to client %d (%x)\n", i, reqid);
            return 0;
-@@ -539,13 +535,13 @@ static s32 rfu_process_command() {
+@@ -539,13 +539,13 @@ static s32 rfu_process_command() {
  
    case RFU_CMD_SEND_DATAW:
    case RFU_CMD_SEND_DATA:
@@ -372,7 +480,7 @@ index b7bf329..95f0a0a 100644
        memcpy(rfu_tx_buf.buf, &rfu_buf[1],
               MIN(rfu_plen - 1, sizeof(rfu_tx_buf.buf) / sizeof(u32)) * sizeof(u32));
      }
-@@ -564,9 +560,11 @@ static s32 rfu_process_command() {
+@@ -564,9 +564,11 @@ static s32 rfu_process_command() {
                      rfu_tx_buf.blen, rfu_plen - 1);
        if (rfu_tx_buf.blen <= 90) {
          for (i = 0; i < 4; i++)
@@ -385,7 +493,7 @@ index b7bf329..95f0a0a 100644
        }
      }
      else if (rfu_state == RFU_STATE_CLIENT) {
-@@ -585,55 +583,59 @@ static s32 rfu_process_command() {
+@@ -585,55 +587,59 @@ static s32 rfu_process_command() {
      break;
  
    case RFU_CMD_RECV_DATA:
@@ -470,7 +578,7 @@ index b7bf329..95f0a0a 100644
        return cnt;
      }
      break;
-@@ -668,49 +670,50 @@ static s32 rfu_process_command() {
+@@ -668,49 +674,50 @@ static s32 rfu_process_command() {
    return 0;
  }
  
@@ -552,7 +660,7 @@ index b7bf329..95f0a0a 100644
  // Called whenever the game flips the SIOCNT:Start bit to transmit a value.
  // We simulate the reception and response of said value (over the SPI bus).
  u32 rfu_transfer(u32 sent_value) {
-@@ -782,12 +785,12 @@ u32 rfu_transfer(u32 sent_value) {
+@@ -782,12 +789,12 @@ u32 rfu_transfer(u32 sent_value) {
      // and reverse the clock roles (the RFU becomes master).
      if (rfu_cmd == RFU_CMD_WAIT || rfu_cmd == RFU_CMD_RTX_WAIT || rfu_cmd == RFU_CMD_SEND_DATAW) {
        rfu_comstate = RFU_COMSTATE_WAITEVENT;
@@ -571,7 +679,7 @@ index b7bf329..95f0a0a 100644
      } else {
        rfu_comstate = rfu_plen ? RFU_COMSTATE_RESPDAT : RFU_COMSTATE_WAITCMD;
      }
-@@ -823,7 +826,10 @@ u32 rfu_transfer(u32 sent_value) {
+@@ -823,7 +830,10 @@ u32 rfu_transfer(u32 sent_value) {
  
  // Gets called every frame for basic device updates.
  void rfu_frame_update() {
@@ -583,7 +691,7 @@ index b7bf329..95f0a0a 100644
    // If device is in reset state, do nothing really.
    if (rfu_comstate != RFU_COMSTATE_RESET) {
      u32 i;
-@@ -859,6 +865,7 @@ void rfu_frame_update() {
+@@ -859,6 +869,7 @@ void rfu_frame_update() {
  }
  
  // Handle peer disconnect, or full session stop when client_id < 0.
@@ -591,7 +699,7 @@ index b7bf329..95f0a0a 100644
  void rfu_net_disconnect(int client_id) {
    u32 i;
    if (client_id < 0)
-@@ -868,17 +875,22 @@ void rfu_net_disconnect(int client_id) {
+@@ -868,17 +879,22 @@ void rfu_net_disconnect(int client_id) {
  
    if (rfu_state == RFU_STATE_CLIENT || rfu_state == RFU_STATE_CONNECTING) {
      if (client_id < 0 || client_id == rfu_client.host_id) {
@@ -619,7 +727,7 @@ index b7bf329..95f0a0a 100644
        }
      }
    }
-@@ -913,6 +925,11 @@ void rfu_net_receive(const void* buf, size_t len, uint16_t client_id) {
+@@ -913,6 +929,11 @@ void rfu_net_receive(const void* buf, size_t len, uint16_t client_id) {
          for (i = 0; i < 4; i++)
            if (rfu_host.clients[i].devid &&
                rfu_host.clients[i].client_id == client_id) {
@@ -631,7 +739,24 @@ index b7bf329..95f0a0a 100644
  
              RFU_DEBUG_LOG("Connection request ignored: already connected!\n");
              return;
-@@ -961,40 +978,60 @@ void rfu_net_receive(const void* buf, size_t len, uint16_t client_id) {
+@@ -942,7 +963,8 @@ void rfu_net_receive(const void* buf, size_t len, uint16_t client_id) {
+     case NET_RFU_CONNECT_ACK:
+       RFU_DEBUG_LOG("Received connection ACK from client ID: %d\n", client_id);
+       // Only ok if we are not connected (not hosting)
+-      if (rfu_state == RFU_STATE_CONNECTING) {
++      if (rfu_state == RFU_STATE_CONNECTING && client_id == rfu_client.host_id &&
++          (hdata >> 16) < 4) {
+         // Clear state and install device ID and slot number.
+         memset(&rfu_client, 0, sizeof(rfu_client));
+         rfu_client.devid = hdata & 0xffff;
+@@ -955,46 +977,66 @@ void rfu_net_receive(const void* buf, size_t len, uint16_t client_id) {
+ 
+     case NET_RFU_CONNECT_NACK:
+       // When receiving a NACK just return to Idle state.
+-      if (rfu_state == RFU_STATE_CONNECTING)
++      if (rfu_state == RFU_STATE_CONNECTING && client_id == rfu_client.host_id)
+         rfu_state = RFU_STATE_IDLE;
+       RFU_DEBUG_LOG("Received CONN NACK\n");
        break;
  
      case NET_RFU_DISCONNECT:
@@ -711,7 +836,7 @@ index b7bf329..95f0a0a 100644
          }
        }
        break;
-@@ -1002,31 +1039,29 @@ void rfu_net_receive(const void* buf, size_t len, uint16_t client_id) {
+@@ -1002,31 +1044,29 @@ void rfu_net_receive(const void* buf, size_t len, uint16_t client_id) {
      case NET_RFU_CLIENT_SEND:
        // Only available when we are hosting
        if (rfu_state == RFU_STATE_HOST) {
@@ -756,7 +881,7 @@ index b7bf329..95f0a0a 100644
  
      case NET_RFU_CLIENT_ACK:
        // Should only happen when hosting
-@@ -1034,10 +1069,22 @@ void rfu_net_receive(const void* buf, size_t len, uint16_t client_id) {
+@@ -1034,10 +1074,22 @@ void rfu_net_receive(const void* buf, size_t len, uint16_t client_id) {
          u32 devid = hdata & 0xffff;
          u32 clid = (hdata >> 16) & 0x3;
  
@@ -781,7 +906,7 @@ index b7bf329..95f0a0a 100644
      };
    } else {
      RFU_DEBUG_LOG("Drop malformed packet\n");
-@@ -1047,6 +1094,8 @@ void rfu_net_receive(const void* buf, size_t len, uint16_t client_id) {
+@@ -1047,6 +1099,8 @@ void rfu_net_receive(const void* buf, size_t len, uint16_t client_id) {
  // Account for consumed cycles and return if a serial IRQ should be raised.
  bool rfu_update(unsigned cycles) {
    if (rfu_comstate == RFU_COMSTATE_WAITEVENT) {
@@ -790,7 +915,7 @@ index b7bf329..95f0a0a 100644
      /* Force receive packets so that we can perhaps abort the wait.
       * This helps minimize latency (otherwise we need to wait a full
       * frame!).
-@@ -1058,16 +1107,16 @@ bool rfu_update(unsigned cycles) {
+@@ -1058,16 +1112,16 @@ bool rfu_update(unsigned cycles) {
       * rfu_peer_bcst[] and other rfu_* globals.  All reads below must
       * re-fetch these globals after this point - do NOT cache rfu_state
       * etc. into a local across this call. */
@@ -811,7 +936,7 @@ index b7bf329..95f0a0a 100644
  
      // Wait for GBA to go into slave mode before finishing the wait!
      if ((read_ioreg(REG_SIOCNT) & 0x1) == 0) {
-@@ -1080,34 +1129,50 @@ bool rfu_update(unsigned cycles) {
+@@ -1080,34 +1134,50 @@ bool rfu_update(unsigned cycles) {
          rfu_plen = 3;
          rfu_comstate = RFU_COMSTATE_WAITRESP;
          RFU_DEBUG_LOG("Wait command resp: disconnect\n");
@@ -871,6 +996,80 @@ index b7bf329..95f0a0a 100644
          rfu_buf[0] = 0x99660000 | RFU_CMD_RESP_TIMEO;
          rfu_buf[1] = 0x80000000;
          rfu_cnt = 0;
+diff --git a/savestate.c b/savestate.c
+index 5c7c2b6..51be26d 100644
+--- a/savestate.c
++++ b/savestate.c
+@@ -64,6 +64,48 @@ const u8* bson_find_key(const u8 *srcp, const char *key)
+   return NULL;
+ }
+ 
++/* Checks that every element (and those of nested documents) ends within
++ * max bytes, so that the lookups above can walk the document freely. */
++static bool bson_validate(const u8 *srcp, unsigned max, unsigned depth)
++{
++  unsigned doclen, pos = 4;
++  if (max < 5 || depth > 8)
++    return false;
++  doclen = bson_read_u32(srcp);
++  if (doclen < 5 || doclen > max || srcp[doclen - 1])
++    return false;
++
++  while (pos < doclen - 1) {
++    u8 tp = srcp[pos++];
++    unsigned skip, left;
++    const u8 *name_end = (const u8*)memchr(&srcp[pos], 0, doclen - 1 - pos);
++    if (!name_end)
++      return false;
++    pos  = (unsigned)(name_end - srcp) + 1;
++    left = doclen - 1 - pos;
++    if (left < 4)
++      return false;
++
++    if (tp == BSON_TYPE_INT32)
++      skip = 4;
++    else if (tp == BSON_TYPE_BIN) {
++      skip = bson_read_u32(&srcp[pos]);
++      if (left < 5 || skip > left - 5)
++        return false;
++      skip += 5;
++    }
++    else if (tp == BSON_TYPE_DOC || tp == BSON_TYPE_ARR) {
++      if (!bson_validate(&srcp[pos], left, depth + 1))
++        return false;
++      skip = bson_read_u32(&srcp[pos]);
++    }
++    else
++      return false;
++    pos += skip;
++  }
++  return true;
++}
++
+ bool bson_read_int32(const u8 *srcp, const char *key, u32* value)
+ {
+   const u8* p = srcp ? bson_find_key(srcp, key) : NULL;
+@@ -117,7 +159,8 @@ bool gba_load_state(const void* src)
+   u32 i, tmp;
+   u8* srcptr = (u8*)src;
+   u32 docsize = bson_read_u32(srcptr);
+-  if (docsize != GBA_STATE_MEM_SIZE)
++  if (docsize != GBA_STATE_MEM_SIZE ||
++      !bson_validate(srcptr, GBA_STATE_MEM_SIZE, 0))
+     return false;
+ 
+   if (!bson_read_int32(srcptr, "info-magic", &tmp) || tmp != GBA_STATE_MAGIC)
+@@ -179,7 +222,9 @@ void gba_save_state(void* dst)
+   wrptr += input_write_savestate(wrptr);
+   wrptr += main_write_savestate(wrptr);
+   wrptr += memory_write_savestate(wrptr);
+-  wrptr += sound_write_savestate(wrptr);
++  /* What is left, less room for the padding element */
++  wrptr += sound_write_savestate(wrptr,
++      GBA_STATE_MEM_SIZE - (unsigned)(wrptr - stptr) - 64);
+ 
+   // The padding space is pushed into a padding field for easy parsing
+   {
 diff --git a/serial_proto.c b/serial_proto.c
 index 4f1b807..02189f4 100644
 --- a/serial_proto.c
@@ -954,3 +1153,173 @@ index 4f1b807..02189f4 100644
              for (i = 0; i <= 3; i++) {
                if (serstate.poke.peer[i].recvd && serstate.poke.peer[i].count) {
                  serstate.poke.peer[i].head = (serstate.poke.peer[i].head + 1) & MAX_QPACK_MASK;
+diff --git a/sound.c b/sound.c
+index 4e3997a..18b364d 100644
+--- a/sound.c
++++ b/sound.c
+@@ -631,6 +631,7 @@ bool sound_check_savestate(const u8 *src)
+   };
+ 
+   int i, j;
++  const u8 *ring;
+   const u8 *snddoc = bson_find_key(src, "sound");
+   if (!snddoc)
+     return false;
+@@ -641,6 +642,12 @@ bool sound_check_savestate(const u8 *src)
+   if (!bson_contains_key(snddoc, "wav-samples", BSON_TYPE_BIN))
+     return false;
+ 
++  /* Optional */
++  ring = bson_find_key(snddoc, "ring-buf");
++  if (ring && (!bson_contains_key(snddoc, "ring-buf", BSON_TYPE_BIN) ||
++               (bson_read_u32(ring) & 3) ||
++               bson_read_u32(ring) > sizeof(sound_buffer)))
++    return false;
+ 
+   for (i = 0; i < 2; i++)
+   {
+@@ -676,17 +683,12 @@ bool sound_check_savestate(const u8 *src)
+ bool sound_read_savestate(const u8 *src)
+ {
+   int i;
++  u32 acc_bits;
++  const u8 *ring;
+   const u8 *snddoc = bson_find_key(src, "sound");
+ 
+-  /* The 256KiB ring buffer holding rendered samples is intentionally not
+-   * serialized (it would inflate the savestate well beyond its hard size
+-   * cap). Zero it on load so that the gbc_sound and direct_sound mixers,
+-   * which use += into this buffer, do not pick up stale data from before
+-   * the load. The saved buffer_base / buffer_index pair remains valid
+-   * against this zero-filled ring: any range that was 'in flight' at save
+-   * time decodes as silence after load instead of random pre-load mix.
+-   * This makes audio output deterministic across save/load at the cost of
+-   * up to one frame of silence at the load point. */
++  /* The mixers add into the ring, so all that a state does not carry (all
++   * of it, for states without "ring-buf") has to be silence. */
+   memset(sound_buffer, 0, sizeof(sound_buffer));
+ 
+   if (!(
+@@ -701,6 +703,28 @@ bool sound_read_savestate(const u8 *src)
+     bson_read_bytes(snddoc, "wav-samples", wave_samples, sizeof(wave_samples))))
+     return false;
+ 
++  sound_buffer_base      &= BUFFER_SIZE_MASK;
++  gbc_sound_buffer_index &= BUFFER_SIZE_MASK - 1;
++
++  audio_samples_accumulator = 0.0f;
++  if (bson_read_int32(snddoc, "audio-acc", &acc_bits))
++  {
++    float acc;
++    memcpy(&acc, &acc_bits, sizeof(acc));
++    if (acc >= 0.0f && acc < 1.0f)
++      audio_samples_accumulator = acc;
++  }
++
++  ring = bson_find_key(snddoc, "ring-buf");
++  if (ring)
++  {
++    u32 idx, count = bson_read_u32(ring) / 4;
++    ring += 5;
++    for (idx = 0; idx < count; idx++, ring += 4)
++      sound_buffer[(sound_buffer_base + idx) & BUFFER_SIZE_MASK] =
++        (s32)bson_read_u32(ring);
++  }
++
+   for (i = 0; i < 2; i++)
+   {
+     direct_sound_struct *ds = &direct_sound_channel[i];
+@@ -715,6 +739,9 @@ bool sound_read_savestate(const u8 *src)
+       bson_read_bytes(sndchan, "fifo-bytes", ds->fifo, sizeof(ds->fifo)) &&
+       bson_read_int32(sndchan, "buf-idx", &ds->buffer_index)))
+       return false;
++    ds->fifo_base    &= 31;
++    ds->fifo_top     &= 31;
++    ds->buffer_index &= BUFFER_SIZE_MASK - 1;
+   }
+ 
+   for (i = 0; i < 4; i++)
+@@ -757,9 +784,31 @@ bool sound_read_savestate(const u8 *src)
+   return true;
+ }
+ 
+-unsigned sound_write_savestate(u8 *dst)
++/* Samples of the ring that are mixed but not read out yet: up to the PSG
++ * write position, or to the last nonzero sample when direct sound runs
++ * ahead of it. An idle direct sound channel can be anywhere, but the ring
++ * is zeroed as it is read, so it adds nothing. */
++static u32 sound_pending_samples(u32 max_samples)
++{
++  u32 i, psg = (gbc_sound_buffer_index - sound_buffer_base) & BUFFER_SIZE_MASK;
++  u32 count  = psg;
++  for (i = 0; i < 2; i++)
++  {
++    u32 ds = (direct_sound_channel[i].buffer_index - sound_buffer_base) &
++             BUFFER_SIZE_MASK;
++    if (ds > count && ds <= max_samples)
++      count = ds;
++  }
++  while (count > psg &&
++         !sound_buffer[(sound_buffer_base + count - 1) & BUFFER_SIZE_MASK])
++    count--;
++  return count;
++}
++
++unsigned sound_write_savestate(u8 *dst, unsigned max_bytes)
+ {
+   int i;
++  u32 idx, count, max_samples, acc_bits;
+   u8 *wbptr, *startp = dst;
+   bson_start_document(dst, "sound", wbptr);
+   bson_write_int32(dst, "on", sound_on);
+@@ -771,6 +820,8 @@ unsigned sound_write_savestate(u8 *dst)
+   bson_write_int32(dst, "gbc-ms-vol-right", gbc_sound_master_volume_right);
+   bson_write_int32(dst, "gbc-ms-vol", gbc_sound_master_volume);
+   bson_write_bytes(dst, "wav-samples", wave_samples, sizeof(wave_samples));
++  memcpy(&acc_bits, &audio_samples_accumulator, sizeof(acc_bits));
++  bson_write_int32(dst, "audio-acc", acc_bits);
+ 
+   for (i = 0; i < 2; i++)
+   {
+@@ -828,6 +879,21 @@ unsigned sound_write_savestate(u8 *dst)
+     bson_finish_document(dst, wbptr2);
+   }
+ 
++  /* 15 bytes of element header and the end of the document */
++  max_samples = max_bytes - (unsigned)(dst - startp) - 16;
++  max_samples = MIN(max_samples / 4, BUFFER_SIZE);
++  count       = sound_pending_samples(max_samples);
++  if (count && count <= max_samples)
++  {
++    *dst++ = BSON_TYPE_BIN;
++    bson_write_cstring(dst, "ring-buf");
++    bson_write_u32(dst, count * 4);
++    *dst++ = 0;
++    for (idx = 0; idx < count; idx++)
++      bson_write_u32(dst,
++        (u32)sound_buffer[(sound_buffer_base + idx) & BUFFER_SIZE_MASK]);
++  }
++
+   bson_finish_document(dst, wbptr);
+   return (unsigned int)(dst - startp);
+ }
+diff --git a/sound.h b/sound.h
+index 5164cd8..a6adede 100644
+--- a/sound.h
++++ b/sound.h
+@@ -148,11 +148,14 @@ void render_gbc_sound();
+ void init_sound();
+ 
+ bool sound_check_savestate(const u8 *src);
+-unsigned sound_write_savestate(u8 *dst);
++unsigned sound_write_savestate(u8 *dst, unsigned max_bytes);
+ bool sound_read_savestate(const u8 *src);
+ 
+ u32 sound_read_samples(s16 *out, u32 frames);
+ 
++/* Fraction of an output frame owed to the frontend (libretro.c), in [0, 1) */
++extern float audio_samples_accumulator;
++
+ void reset_sound(void);
+ 
+ #endif

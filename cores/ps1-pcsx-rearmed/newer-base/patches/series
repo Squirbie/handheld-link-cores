@@ -1,0 +1,5 @@
+# Apply on libretro/pcsx_rearmed c8816799b50388e61cfe237fe2cdbb7d8175f20a (git apply)
+# With patch, use: patch -p1 --binary
+0001-netplay-same-on-both-devices.patch
+0002-states-size-check-and-pending-reset.patch
+0003-seek-wide-sprites-and-unpolled-pads.patch

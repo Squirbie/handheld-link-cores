@@ -120,9 +120,13 @@ This is how we set it up on the RG35XX Pro. Adjust paths and names if your setup
 This is exactly how it was built. The build machine was Debian 12 (aarch64, gcc 12.2, cmake 3.25).
 The resulting `.so` links only libc and libm, uses glibc symbol versions up to GLIBC_2.35, and exports just the 25 `retro_*` symbols.
 
+Save the commands as a file, for example `build.sh`, and run it with `sh build.sh`. It stops at the first command that fails, so nothing is built when a patch doesn't apply.
+
 ```sh
+set -e        # stop at the first command that fails
+
 # the patches (this repository)
-git clone https://github.com/Squirbie/handheld-link-cores.git
+git clone --depth 1 https://github.com/Squirbie/handheld-link-cores.git
 CORE="$PWD/handheld-link-cores/cores/gba-mgba-dual"
 
 # upstream at the base commit
@@ -131,7 +135,10 @@ cd mgba
 git checkout 7a12d6d4b9acb14c0ae62c9166b6a2f3d08007f6
 
 # (a) apply the patches one by one, in order
-for p in $(grep -v '^#' "$CORE/patches/series"); do git apply "$CORE/patches/$p"; done
+while read -r p; do
+  case "$p" in ''|'#'*) continue ;; esac
+  git apply "$CORE/patches/$p" || exit 1
+done < "$CORE/patches/series" || exit 1
 # (b) or apply the single combined patch instead (never both)
 # git apply "$CORE/patches/all-in-one/mgba-dual-1.6-os5-vs-libretro-mgba-7a12d6d4.patch"
 

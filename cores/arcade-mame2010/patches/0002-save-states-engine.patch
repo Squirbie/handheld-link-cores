@@ -1,0 +1,1285 @@
+diff --git a/src/emu/diexec.c b/src/emu/diexec.c
+index bbc14da..a39e606 100644
+--- a/src/emu/diexec.c
++++ b/src/emu/diexec.c
+@@ -561,6 +561,13 @@ void device_execute_interface::interface_pre_start()
+ 	state_save_register_device_item(&m_device, 0, m_localtime.seconds);
+ 	state_save_register_device_item(&m_device, 0, m_localtime.attoseconds);
+ 	state_save_register_device_item(&m_device, 0, m_iloops);
++
++	// the period is only computed at VBLANK, but the remaining interrupts of the frame need it
++	if (m_execute_config.m_vblank_interrupts_per_frame > 1)
++	{
++		state_save_register_device_item(&m_device, 0, m_partial_frame_period.seconds);
++		state_save_register_device_item(&m_device, 0, m_partial_frame_period.attoseconds);
++	}
+ }
+ 
+ 
+@@ -634,11 +641,11 @@ void device_execute_interface::interface_post_reset()
+ 
+ 
+ //-------------------------------------------------
+-//  interface_clock_changed - recomputes clock
+-//  information for this device
++//  update_rates - recompute everything that
++//  follows from the clock
+ //-------------------------------------------------
+ 
+-void device_execute_interface::interface_clock_changed()
++void device_execute_interface::update_rates()
+ {
+ 	// recompute cps and spc
+ 	m_cycles_per_second = clocks_to_cycles(m_device.clock());
+@@ -653,6 +660,32 @@ void device_execute_interface::interface_clock_changed()
+ 		attos >>= 1;
+ 	}
+ 	m_divisor = attos;
++}
++
++
++//-------------------------------------------------
++//  interface_post_load - the clock may have been
++//  changed at run time, and it is part of the
++//  save state
++//-------------------------------------------------
++
++void device_execute_interface::interface_post_load()
++{
++	update_rates();
++
++	for (int line = 0; line < ARRAY_LENGTH(m_input); line++)
++		m_input[line].post_load();
++}
++
++
++//-------------------------------------------------
++//  interface_clock_changed - recomputes clock
++//  information for this device
++//-------------------------------------------------
++
++void device_execute_interface::interface_clock_changed()
++{
++	update_rates();
+ 
+ 	// re-compute the perfect interleave factor
+ 	m_machine.scheduler().compute_perfect_interleave();
+@@ -849,6 +882,8 @@ void device_execute_interface::device_input::start(device_execute_interface *exe
+ 	state_save_register_device_item(m_device, m_linenum, m_stored_vector);
+ 	state_save_register_device_item(m_device, m_linenum, m_curvector);
+ 	state_save_register_device_item(m_device, m_linenum, m_curstate);
++	state_save_register_device_item(m_device, m_linenum, m_qindex);
++	state_save_register_device_item_array(m_device, m_linenum, m_queue);
+ }
+ 
+ 
+@@ -863,6 +898,21 @@ void device_execute_interface::device_input::reset()
+ }
+ 
+ 
++//-------------------------------------------------
++//  post_load - an instruction that runs past the
++//  end of the frame can leave an event pending in
++//  the save state; its timer is saved too, but if
++//  it could not be brought back the line would
++//  wait for it forever
++//-------------------------------------------------
++
++void device_execute_interface::device_input::post_load()
++{
++	if (m_qindex != 0 && !timer_is_pending(&m_execute->m_machine, static_empty_event_queue, (void *)this))
++		m_qindex = 0;
++}
++
++
+ //-------------------------------------------------
+ //  set_state_synced - enqueue an event for later
+ //  execution via timer
+diff --git a/src/emu/diexec.h b/src/emu/diexec.h
+index c5b7b39..06f4912 100644
+--- a/src/emu/diexec.h
++++ b/src/emu/diexec.h
+@@ -220,6 +220,10 @@ public:
+ 	int input_state(int linenum) { return m_input[linenum].m_curstate; }
+ 	void set_irq_callback(device_irq_callback callback);
+ 
++	// which input line is this (or -1), and back; the pending event timers point at them
++	int input_index(const void *ptr) const { for (int line = 0; line < MAX_INPUT_LINES; line++) if (ptr == (const void *)&m_input[line]) return line; return -1; }
++	void *input_ptr(int line) { return (line >= 0 && line < MAX_INPUT_LINES) ? (void *)&m_input[line] : NULL; }
++
+ 	// deprecated, but still needed for older drivers
+ 	int iloops() const { return m_iloops; }
+ 
+@@ -268,7 +272,9 @@ protected:
+ 	virtual void interface_post_start();
+ 	virtual void interface_pre_reset();
+ 	virtual void interface_post_reset();
++	virtual void interface_post_load();
+ 	virtual void interface_clock_changed();
++	void update_rates();
+ 
+ 	// for use by devcpu for now...
+ 	static IRQ_CALLBACK( static_standard_irq_callback );
+@@ -287,6 +293,7 @@ protected:
+ 
+ 		void set_state_synced(int state, int vector = USE_STORED_VECTOR);
+ 		void set_vector(int vector) { m_stored_vector = vector; }
++		void post_load();
+ 		int default_irq_callback();
+ 
+ 		device_execute_interface *m_execute;// pointer to the execute interface
+diff --git a/src/emu/hiscore.c b/src/emu/hiscore.c
+index d14bb83..3f6294f 100644
+--- a/src/emu/hiscore.c
++++ b/src/emu/hiscore.c
+@@ -473,6 +473,9 @@ void hiscore_init (running_machine *machine)
+         }   
+     }
+ 
++    /* goes together with the enabled flag of the timer */
++    state_save_register_global(machine, state.hiscores_have_been_loaded);
++
+     timer = timer_alloc(machine,hiscore_periodic, NULL);
+     timer_adjust_periodic(timer, machine->primary_screen->frame_period(), 0, machine->primary_screen->frame_period());
+ 
+diff --git a/src/emu/inptport.c b/src/emu/inptport.c
+index a4db2e6..817f919 100644
+--- a/src/emu/inptport.c
++++ b/src/emu/inptport.c
+@@ -268,6 +268,10 @@ struct _input_port_private
+ 	mame_file *					playback_file;		/* playback file (NULL if not playing back) */
+ 	uint64_t						playback_accumulated_speed;/* accumulated speed during playback */
+ 	uint32_t						playback_accumulated_frames;/* accumulated frames during playback */
++
++	/* save state copy of everything that lives between two frame updates */
++	uint32_t *					save_data;
++	uint32_t						save_count;
+ };
+ 
+ 
+@@ -775,6 +779,7 @@ static int32_t apply_analog_settings(int32_t current, analog_field_state *analog
+ /* initialization helpers */
+ static void init_port_types(running_machine *machine);
+ static void init_port_state(running_machine *machine);
++static void init_save_state(running_machine *machine);
+ static void init_autoselect_devices(const ioport_list &portlist, int type1, int type2, int type3, const char *option, const char *ananame);
+ static device_field_info *init_field_device_info(const input_field_config *field,const char *device_name);
+ static analog_field_state *init_field_analog_state(const input_field_config *field);
+@@ -990,6 +995,7 @@ time_t input_port_init(running_machine *machine, const input_port_token *tokens)
+ 		if (errorbuf[0] != 0)
+ 			mame_printf_error("Input port errors:\n%s", errorbuf);
+ 		init_port_state(machine);
++		init_save_state(machine);
+ 	}
+ 
+ 	/* register callbacks for when we load configurations */
+@@ -2103,6 +2109,117 @@ static void init_port_state(running_machine *machine)
+ }
+ 
+ 
++/*-------------------------------------------------
++    transfer_save_state - walk over all the live
++    port values in a fixed order and copy them to
++    or from the save state area; returns how many
++    there are
++
++    The ports are sampled once per frame and read
++    by the game during the next one, so a state
++    without them would run its first frame with
++    whatever the loading process had pressed.
++-------------------------------------------------*/
++
++template<class T>
++INLINE void transfer_value(uint32_t *data, uint32_t &count, T &value, int load)
++{
++	if (data != NULL)
++	{
++		if (load)
++			value = (T)data[count];
++		else
++			data[count] = (uint32_t)value;
++	}
++	count++;
++}
++
++static uint32_t transfer_save_state(running_machine *machine, uint32_t *data, int load)
++{
++	input_port_private *portdata = machine->input_port_data;
++	const input_field_config *field;
++	const input_port_config *port;
++	uint32_t count = 0;
++	int player, joyindex;
++
++	for (port = machine->m_portlist.first(); port != NULL; port = port->next())
++	{
++		device_field_info *device_field;
++		analog_field_state *analog;
++
++		transfer_value(data, count, port->state->defvalue, load);
++		transfer_value(data, count, port->state->digital, load);
++		transfer_value(data, count, port->state->vblank, load);
++		transfer_value(data, count, port->state->outputvalue, load);
++
++		for (analog = port->state->analoglist; analog != NULL; analog = analog->next)
++		{
++			transfer_value(data, count, analog->accum, load);
++			transfer_value(data, count, analog->previous, load);
++			transfer_value(data, count, analog->previousanalog, load);
++			transfer_value(data, count, analog->lastdigital, load);
++		}
++		for (device_field = port->state->readdevicelist; device_field != NULL; device_field = device_field->next)
++			transfer_value(data, count, device_field->oldval, load);
++		for (device_field = port->state->writedevicelist; device_field != NULL; device_field = device_field->next)
++			transfer_value(data, count, device_field->oldval, load);
++
++		for (field = port->fieldlist; field != NULL; field = field->next)
++		{
++			transfer_value(data, count, field->state->value, load);
++			transfer_value(data, count, field->state->impulse, load);
++			transfer_value(data, count, field->state->last, load);
++		}
++	}
++
++	for (player = 0; player < MAX_PLAYERS; player++)
++		for (joyindex = 0; joyindex < DIGITAL_JOYSTICKS_PER_PLAYER; joyindex++)
++			if (portdata->joystick_info[player][joyindex].inuse)
++			{
++				digital_joystick_state *joystick = &portdata->joystick_info[player][joyindex];
++				transfer_value(data, count, joystick->current, load);
++				transfer_value(data, count, joystick->current4way, load);
++				transfer_value(data, count, joystick->previous, load);
++			}
++
++	for (joyindex = 0; input_joystick_lastmap(machine, joyindex) != NULL; joyindex++)
++		transfer_value(data, count, *input_joystick_lastmap(machine, joyindex), load);
++	return count;
++}
++
++
++/*-------------------------------------------------
++    init_save_state - register the live port
++    values with the save state system
++-------------------------------------------------*/
++
++static STATE_PRESAVE( input_port_presave )
++{
++	transfer_save_state(machine, machine->input_port_data->save_data, FALSE);
++}
++
++static STATE_POSTLOAD( input_port_postload )
++{
++	transfer_save_state(machine, machine->input_port_data->save_data, TRUE);
++}
++
++static void init_save_state(running_machine *machine)
++{
++	input_port_private *portdata = machine->input_port_data;
++
++	portdata->save_count = transfer_save_state(machine, NULL, FALSE);
++	if (portdata->save_count == 0)
++		return;
++	portdata->save_data = auto_alloc_array_clear(machine, uint32_t, portdata->save_count);
++	state_save_register_global_pointer(machine, portdata->save_data, portdata->save_count);
++	state_save_register_global(machine, portdata->last_frame_time.seconds);
++	state_save_register_global(machine, portdata->last_frame_time.attoseconds);
++	state_save_register_global(machine, portdata->last_delta_nsec);
++	state_save_register_presave(machine, input_port_presave, NULL);
++	state_save_register_postload(machine, input_port_postload, NULL);
++}
++
++
+ /*-------------------------------------------------
+     init_autoselect_devices - autoselect a single
+     device based on the input port list passed
+@@ -2831,7 +2948,8 @@ static int frame_get_digital_field_state(const input_field_config *field, int mo
+ 	/* skip locked-out coin inputs */
+ 	if (curstate && field->type >= IPT_COIN1 && field->type <= IPT_COIN12 && coin_lockout_get_state(field->port->machine, field->type - IPT_COIN1) && options_get_bool(mame_options(), OPTION_COIN_LOCKOUT))
+ 	{
+-		ui_popup_time(3, "Coinlock disabled %s.", input_field_name(field));
++		/* no "Coinlock disabled" popup: it is not part of the game, and in netplay only the side that
++		   guessed a coin wrongly would show it */
+ 		return FALSE;
+ 	}
+ 	return curstate;
+diff --git a/src/emu/input.c b/src/emu/input.c
+index 41062ce..f081766 100644
+--- a/src/emu/input.c
++++ b/src/emu/input.c
+@@ -790,6 +790,18 @@ input_device *input_device_add(running_machine *machine, input_device_class devc
+ }
+ 
+ 
++/*-------------------------------------------------
++    input_joystick_lastmap - where the last mapped
++    direction of a joystick is kept
++-------------------------------------------------*/
++
++uint8_t *input_joystick_lastmap(running_machine *machine, int index)
++{
++	input_device_list *devlist = &machine->input_data->device_list[DEVICE_CLASS_JOYSTICK];
++	return (index < devlist->count) ? &devlist->list[index]->lastmap : NULL;
++}
++
++
+ /*-------------------------------------------------
+     input_device_item_add - add a new item to an
+     input device
+diff --git a/src/emu/input.h b/src/emu/input.h
+index 52a5b14..78a9b2c 100644
+--- a/src/emu/input.h
++++ b/src/emu/input.h
+@@ -613,6 +613,9 @@ int input_device_set_joystick_map(running_machine *machine, int devindex, const
+ /* add a new input device */
+ input_device *input_device_add(running_machine *machine, input_device_class devclass, const char *name, void *internal);
+ 
++/* the last direction of a joystick with a "sticky" map, for the save state; NULL if there is no such joystick */
++uint8_t *input_joystick_lastmap(running_machine *machine, int index);
++
+ /* add a new item to an input device */
+ void input_device_item_add(input_device *device, const char *name, void *internal, input_item_id itemid, item_get_state_func getstate);
+ 
+diff --git a/src/emu/machine.c b/src/emu/machine.c
+index cf6c6d4..3b3429e 100644
+--- a/src/emu/machine.c
++++ b/src/emu/machine.c
+@@ -310,6 +310,11 @@ void running_machine::start()
+ 	   run would, desynchronising any driver that reads mame_rand. */
+ 	state_save_register_global(this, m_rand_seed);
+ 
++	/* same for the base time: current_datetime() is the base time plus the
++	   emulated time, so without it the RTC chips jump when a state is loaded
++	   in a process that was started at another moment */
++	state_save_register_global(this, m_base_time);
++
+ 	/* first load ROMs, then populate memory, and finally initialize CPUs
+ 	   these operations must proceed in this order */
+ 	rom_init(this);
+@@ -362,6 +367,9 @@ void running_machine::start()
+ 	/* set up the hiscore engine */    
+     hiscore_init(this);
+ 
++	/* every sound stream exists and is routed now */
++	streams_register_save(this);
++
+ 	/* disallow save state registrations starting here */
+ 	state_save_allow_registration(this, false);
+ }
+diff --git a/src/emu/mame.c b/src/emu/mame.c
+index 6ebf604..2c015f2 100644
+--- a/src/emu/mame.c
++++ b/src/emu/mame.c
+@@ -562,6 +562,13 @@ void CLIB_DECL popmessage(const char *format, ...)
+ 		temp.vprintf(format, arg);
+ 		va_end(arg);
+ 
++		// requests to report something to the developers are of no use to a player
++		if (core_strnicmp(temp.cstr(), "contact ", 8) == 0 || strstr(temp.cstr(), "ontact M") != NULL || strstr(temp.cstr(), "ontact m") != NULL)
++		{
++			logerror("%s\n", temp.cstr());
++			return;
++		}
++
+ 		// pop it in the UI
+ 		ui_popup_time(temp.len() / 40 + 2, "%s", temp.cstr());
+ 	}
+diff --git a/src/emu/memory.c b/src/emu/memory.c
+index 1d84ab6..a25c8de 100644
+--- a/src/emu/memory.c
++++ b/src/emu/memory.c
+@@ -427,7 +427,7 @@ static direct_range *direct_range_find(address_space *space, offs_t byteaddress,
+ static void direct_range_remove_intersecting(address_space *space, offs_t bytestart, offs_t byteend);
+ 
+ /* memory block allocation */
+-static void *block_allocate(const address_space *space, offs_t bytestart, offs_t byteend, void *memory);
++static void *block_allocate(const address_space *space, offs_t bytestart, offs_t byteend, void *memory, int readonly = FALSE);
+ static address_map_entry *block_assign_intersecting(address_space *space, offs_t bytestart, offs_t byteend, uint8_t *base);
+ 
+ /* internal handlers */
+@@ -2018,7 +2018,7 @@ static void memory_init_allocate(running_machine *machine)
+ 		/* we do this to make sure they are found by space_find_backing_memory first */
+ 		for (entry = space->map->entrylist; entry != NULL; entry = entry->next)
+ 			if (entry->memory != NULL)
+-				block_allocate(space, entry->bytestart, entry->byteend, entry->memory);
++				block_allocate(space, entry->bytestart, entry->byteend, entry->memory, entry->read.type == AMH_ROM && entry->write.type == AMH_NONE);
+ 
+ 		/* loop over all blocks just allocated and assign pointers from them */
+ 		for (memblock = memdata->memory_block_list; memblock != prev_memblock_head; memblock = memblock->next)
+@@ -2635,7 +2635,16 @@ static STATE_POSTLOAD( bank_reattach )
+ 		{
+ 			/* if this entry has a changed entry, set the appropriate pointer */
+ 			if (bank->curentry != MAX_BANK_ENTRIES)
++			{
++				bank_reference *ref;
++
+ 				memdata->bank_ptr[bank->index] = (uint8_t *)bank->entry[bank->curentry];
++				memdata->bankd_ptr[bank->index] = (uint8_t *)bank->entryd[bank->curentry];
++
++				/* the CPUs may still hold direct pointers into the previous entry */
++				for (ref = bank->reflist; ref != NULL; ref = ref->next)
++					force_opbase_update(ref->space);
++			}
+ 		}
+ }
+ 
+@@ -3290,7 +3299,7 @@ static void direct_range_remove_intersecting(address_space *space, offs_t bytest
+     memory block of data
+ -------------------------------------------------*/
+ 
+-static void *block_allocate(const address_space *space, offs_t bytestart, offs_t byteend, void *memory)
++static void *block_allocate(const address_space *space, offs_t bytestart, offs_t byteend, void *memory, int readonly)
+ {
+ 	memory_private *memdata = space->machine->memory_data;
+ 	int allocatemem = (memory == NULL);
+@@ -3313,7 +3322,11 @@ static void *block_allocate(const address_space *space, offs_t bytestart, offs_t
+ 	/* register for saving, but only if we're not part of a memory region */
+ 	for (region = space->machine->m_regionlist.first(); region != NULL; region = region->next())
+ 	{
+-		if ((uint8_t *)memory >= region->base() && ((uint8_t *)memory + (byteend - bytestart + 1)) < region->end())
++		uint8_t *memend = (uint8_t *)memory + (byteend - bytestart + 1);
++
++		/* a ROM that fills its region up to the very last byte is covered, too; writeable memory
++		   in that place has always been saved, so leave it like that */
++		if ((uint8_t *)memory >= region->base() && (memend < region->end() || (readonly && memend == region->end())))
+ 		{
+ 			VPRINTF(("skipping save of this memory block as it is covered by a memory region\n"));
+ 			break;
+diff --git a/src/emu/schedule.h b/src/emu/schedule.h
+index 5fffcb2..9c72522 100644
+--- a/src/emu/schedule.h
++++ b/src/emu/schedule.h
+@@ -85,6 +85,9 @@ public:
+ 	// for timer system only!
+ 	attotime override_local_time(attotime default_time);
+ 
++	// for save states only! the list is rebuilt from the suspend flags at the next timeslice
++	void invalidate_execute_list() { m_execute_list = NULL; }
++
+ 	// for emergencies only!
+ 	void eat_all_cycles();
+ 
+diff --git a/src/emu/sound.c b/src/emu/sound.c
+index 64a847a..8ffbc60 100644
+--- a/src/emu/sound.c
++++ b/src/emu/sound.c
+@@ -194,6 +194,10 @@ void sound_init(running_machine *machine)
+ 		timer_adjust_periodic(global->update_timer, sound_update_period, 0, sound_update_period);
+ 	}
+ 
++	/* the mixer's own state */
++	state_save_register_global(machine, global->finalmix_leftover);
++	state_save_register_global(machine, global->enabled);
++
+ 	/* finally, do all the routing */
+ 	VPRINTF(("route_sound\n"));
+ 	route_sound(machine);
+diff --git a/src/emu/state.c b/src/emu/state.c
+index 76895c8..3a84bec 100644
+--- a/src/emu/state.c
++++ b/src/emu/state.c
+@@ -89,6 +89,9 @@ struct _state_callback
+ struct _state_private
+ {
+ 	uint8_t				reg_allowed;		/* are registrations allowed? */
++	uint8_t				final;				/* are the two values below valid? */
++	uint32_t				signature;			/* signature of all registrations */
++	uint32_t				totalsize;			/* size of the uncompressed in-memory state */
+ 	int					illegal_regs;		/* number of illegal registrations */
+ 
+ 	state_entry *		entrylist;			/* list of live entries */
+@@ -238,6 +241,7 @@ void state_save_allow_registration(running_machine *machine, int allowed)
+ {
+ 	/* allow/deny registration */
+ 	machine->state_data->reg_allowed = allowed;
++	machine->state_data->final = FALSE;
+ 	if (!allowed)
+ 		state_save_dump_registry(machine);
+ }
+@@ -402,6 +406,10 @@ static uint32_t get_signature(running_machine *machine)
+ 	state_entry *entry;
+ 	uint32_t crc = 0;
+ 
++	/* already known? */
++	if (global->final)
++		return global->signature;
++
+ 	/* iterate over entries */
+ 	for (entry = global->entrylist; entry != NULL; entry = entry->next)
+ 	{
+@@ -594,6 +602,7 @@ state_save_error state_save_read_file(running_machine *machine, mame_file *file)
+ 	/* call the post-load functions */
+ 	for (func = global->postfunclist; func != NULL; func = func->next)
+ 		(*func->func.postload)(machine, func->param);
++	timer_restore_order(machine);
+ 
+ 	return STATERR_NONE;
+ }
+@@ -612,10 +621,21 @@ uint32_t state_save_get_size(running_machine *machine)
+ 	if (global == NULL || global->illegal_regs > 0)
+ 		return 0;
+ 
+-	for (entry = global->entrylist; entry != NULL; entry = entry->next)
+-		size += entry->typesize * entry->typecount;
++	/* nothing changes once registrations are closed; this runs several times per frame
++	   under netplay, and some machines have thousands of entries */
++	if (!global->final)
++	{
++		for (entry = global->entrylist; entry != NULL; entry = entry->next)
++			size += entry->typesize * entry->typecount;
++		if (global->reg_allowed)
++			return size;
++
++		global->totalsize = size;
++		global->signature = get_signature(machine);
++		global->final = TRUE;
++	}
+ 
+-	return size;
++	return global->totalsize;
+ }
+ 
+ 
+@@ -722,6 +742,7 @@ state_save_error state_save_read_buffer(running_machine *machine, const void *bu
+ 	/* call the post-load functions */
+ 	for (func = global->postfunclist; func != NULL; func = func->next)
+ 		(*func->func.postload)(machine, func->param);
++	timer_restore_order(machine);
+ 
+ 	return STATERR_NONE;
+ }
+diff --git a/src/emu/state.h b/src/emu/state.h
+index 85e603e..1867519 100644
+--- a/src/emu/state.h
++++ b/src/emu/state.h
+@@ -18,7 +18,7 @@
+ #ifndef __STATE_H__
+ #define __STATE_H__
+ 
+-#if (defined(__MACH__) && !defined(IOS)) || defined(ANDROID)
++#if (defined(__MACH__) && !defined(IOS)) || defined(ANDROID) || defined(__clang__)
+ #include <type_traits>
+ #define DEF_NAMESPACE std
+ #elif defined(IOS)
+diff --git a/src/emu/streams.c b/src/emu/streams.c
+index 0899ab2..d614772 100644
+--- a/src/emu/streams.c
++++ b/src/emu/streams.c
+@@ -91,6 +91,7 @@ struct _stream_input
+ 
+ 	/* resampling information */
+ 	attoseconds_t		latency_attoseconds;	/* latency between this stream and the input stream */
++	attoseconds_t		saved_latency;			/* keeps the latency over a load */
+ 	int16_t				gain;					/* gain to apply to this input */
+ };
+ 
+@@ -144,6 +145,13 @@ public:
+ 	int32_t				output_update_sampindex;/* position at time of last global update */
+ 	int32_t				output_base_sampindex;	/* sample at base of buffer, relative to the current emulated second */
+ 
++	/* save state copies: the newest samples of each output, which the consumers may still want */
++	stream_sample_t *	save_buffer;			/* save_samples samples per output */
++	int32_t				save_samples;			/* room for each output */
++	int32_t				save_total;				/* samples held in each output buffer */
++	int32_t				save_sampindex;			/* output_sampindex */
++	int32_t				save_update_sampindex;	/* output_update_sampindex */
++
+ 	/* callback information */
+ 	stream_update_func	callback;				/* callback function */
+ 	void *				param;					/* callback function parameter */
+@@ -165,7 +173,10 @@ struct _streams_private
+     FUNCTION PROTOTYPES
+ ***************************************************************************/
+ 
+-static STATE_POSTLOAD( stream_postload );
++static void stream_presave(sound_stream *stream);
++static void stream_postload(running_machine *machine, sound_stream *stream);
++static STATE_PRESAVE( streams_presave );
++static STATE_POSTLOAD( streams_postload );
+ static void allocate_resample_buffers(running_machine *machine, sound_stream *stream);
+ static void allocate_output_buffers(running_machine *machine, sound_stream *stream);
+ static void recompute_sample_rate_data(running_machine *machine, sound_stream *stream);
+@@ -231,6 +242,11 @@ void streams_init(running_machine *machine)
+ 	/* register global states */
+ 	state_save_register_global(machine, strdata->last_update.seconds);
+ 	state_save_register_global(machine, strdata->last_update.attoseconds);
++
++	/* these come before those of all the devices: a sound chip may well update its
++       stream in its own postload, and that needs the positions to be right */
++	state_save_register_presave(machine, streams_presave, NULL);
++	state_save_register_postload(machine, streams_postload, NULL);
+ }
+ 
+ 
+@@ -357,7 +373,10 @@ sound_stream *stream_create(device_t *device, int inputs, int outputs, int sampl
+ 	/* create a unique tag for saving */
+ 	sprintf(statetag, "%d", stream->index);
+ 	state_save_register_item(machine, "stream", statetag, 0, stream->sample_rate);
+-	state_save_register_postload(machine, stream_postload, stream);
++	state_save_register_item(machine, "stream", statetag, 0, stream->new_sample_rate);
++	state_save_register_item(machine, "stream", statetag, 0, stream->save_total);
++	state_save_register_item(machine, "stream", statetag, 0, stream->save_sampindex);
++	state_save_register_item(machine, "stream", statetag, 0, stream->save_update_sampindex);
+ 
+ 	/* allocate space for the inputs */
+ 	if (inputs > 0)
+@@ -372,6 +391,7 @@ sound_stream *stream_create(device_t *device, int inputs, int outputs, int sampl
+ 		stream->input[inputnum].owner = stream;
+ 		stream->input[inputnum].gain = 0x100;
+ 		state_save_register_item(machine, "stream", statetag, inputnum, stream->input[inputnum].gain);
++		state_save_register_item(machine, "stream", statetag, inputnum, stream->input[inputnum].latency_attoseconds);
+ 	}
+ 
+ 	/* allocate space for the outputs */
+@@ -734,26 +754,116 @@ void stream_set_output_gain(sound_stream *stream, int output, float gain)
+ ***************************************************************************/
+ 
+ /*-------------------------------------------------
+-    stream_postload - save/restore callback
++    stream_postload - put one stream back in place
++    after a load
+ -------------------------------------------------*/
+ 
+-static STATE_POSTLOAD( stream_postload )
++static void stream_postload(running_machine *machine, sound_stream *stream)
+ {
+-	streams_private *strdata = machine->streams_data;
+-	sound_stream *stream = (sound_stream *)param;
+-	int outputnum;
++	int32_t total, count;
++	int inputnum, outputnum;
+ 
+-	/* recompute the same rate information */
++	/* recompute the same rate information; the latency depends on when the rates of the sources
++	   changed, and has just been loaded, so carry it over */
++	for (inputnum = 0; inputnum < stream->inputs; inputnum++)
++		stream->input[inputnum].saved_latency = stream->input[inputnum].latency_attoseconds;
+ 	recompute_sample_rate_data(machine, stream);
++	for (inputnum = 0; inputnum < stream->inputs; inputnum++)
++		stream->input[inputnum].latency_attoseconds = stream->input[inputnum].saved_latency;
+ 
+ 	/* make sure our output buffers are fully cleared */
+ 	for (outputnum = 0; outputnum < stream->outputs; outputnum++)
+ 		memset(stream->output[outputnum].buffer, 0, stream->output_bufalloc * sizeof(stream->output[outputnum].buffer[0]));
+ 
+-	/* recompute the sample indexes to make sense */
+-	stream->output_sampindex = strdata->last_update.attoseconds / stream->attoseconds_per_sample;
+-	stream->output_update_sampindex = stream->output_sampindex;
+-	stream->output_base_sampindex = stream->output_sampindex - stream->max_samples_per_update;
++	/* put the samples that were waiting in the buffers back, with their positions */
++	total = MIN(stream->save_total, (int32_t)stream->output_bufalloc - stream->max_samples_per_update);
++	count = MIN(total, stream->save_samples);
++	for (outputnum = 0; outputnum < stream->outputs; outputnum++)
++		memcpy(&stream->output[outputnum].buffer[total - count],
++				&stream->save_buffer[outputnum * stream->save_samples + stream->save_samples - count],
++				count * sizeof(stream->save_buffer[0]));
++	stream->output_sampindex = stream->save_sampindex;
++	stream->output_update_sampindex = stream->save_update_sampindex;
++	stream->output_base_sampindex = stream->output_sampindex - total;
++}
++
++
++/*-------------------------------------------------
++    stream_presave - copy the end of each output
++    buffer aside; the buffers themselves move
++    when the sample rate changes
++-------------------------------------------------*/
++
++static void stream_presave(sound_stream *stream)
++{
++	int32_t total = stream->output_sampindex - stream->output_base_sampindex;
++	int32_t count = MIN(total, stream->save_samples);
++	int outputnum;
++
++	stream->save_total = total;
++	stream->save_sampindex = stream->output_sampindex;
++	stream->save_update_sampindex = stream->output_update_sampindex;
++	for (outputnum = 0; outputnum < stream->outputs; outputnum++)
++	{
++		stream_sample_t *dest = &stream->save_buffer[outputnum * stream->save_samples];
++		memset(dest, 0, (stream->save_samples - count) * sizeof(dest[0]));
++		memcpy(&dest[stream->save_samples - count], &stream->output[outputnum].buffer[total - count], count * sizeof(dest[0]));
++	}
++}
++
++
++/*-------------------------------------------------
++    streams_presave/streams_postload - save state
++    callbacks for all the streams
++-------------------------------------------------*/
++
++static STATE_PRESAVE( streams_presave )
++{
++	for (sound_stream *stream = machine->streams_data->stream_head; stream != NULL; stream = stream->next)
++		stream_presave(stream);
++}
++
++static STATE_POSTLOAD( streams_postload )
++{
++	for (sound_stream *stream = machine->streams_data->stream_head; stream != NULL; stream = stream->next)
++		stream_postload(machine, stream);
++}
++
++
++/*-------------------------------------------------
++    streams_register_save - work out how many
++    samples of each stream can still be waiting
++    for a consumer, and register room for them
++-------------------------------------------------*/
++
++void streams_register_save(running_machine *machine)
++{
++	streams_private *strdata = machine->streams_data;
++	attoseconds_t period = strdata->update_attoseconds;
++	sound_stream *stream, *consumer;
++
++	/* the consumers catch up once per update, which follows the screen */
++	if (machine->primary_screen != NULL)
++		period = MAX(period, machine->primary_screen->frame_period().attoseconds);
++
++	for (stream = strdata->stream_head; stream != NULL; stream = stream->next)
++	{
++		attoseconds_t latency = 0;
++		char statetag[30];
++		int inputnum;
++
++		if (stream->outputs == 0)
++			continue;
++		for (consumer = strdata->stream_head; consumer != NULL; consumer = consumer->next)
++			for (inputnum = 0; inputnum < consumer->inputs; inputnum++)
++				if (consumer->input[inputnum].source != NULL && consumer->input[inputnum].source->owner == stream)
++					latency = MAX(latency, consumer->input[inputnum].latency_attoseconds);
++
++		stream->save_samples = (period + latency) / stream->attoseconds_per_sample + 16;
++		stream->save_buffer = auto_alloc_array_clear(machine, stream_sample_t, stream->save_samples * stream->outputs);
++		sprintf(statetag, "%d", stream->index);
++		state_save_register_item_pointer(machine, "stream", statetag, 0, stream->save_buffer, stream->save_samples * stream->outputs);
++	}
+ }
+ 
+ 
+diff --git a/src/emu/streams.h b/src/emu/streams.h
+index 8841443..8aaa609 100644
+--- a/src/emu/streams.h
++++ b/src/emu/streams.h
+@@ -48,6 +48,9 @@ void streams_init(running_machine *machine);
+ /* update all the streams periodically */
+ void streams_update(running_machine *machine);
+ 
++/* once every stream exists, register the pending output with the save state system */
++void streams_register_save(running_machine *machine);
++
+ 
+ 
+ /* ----- stream configuration and setup ----- */
+diff --git a/src/emu/tilemap.c b/src/emu/tilemap.c
+index e489a41..1a7e4c7 100644
+--- a/src/emu/tilemap.c
++++ b/src/emu/tilemap.c
+@@ -113,6 +113,7 @@ struct _tilemap_t
+ 	uint8_t						attributes;			/* global attributes (flipx/y) */
+ 	uint8_t						all_tiles_dirty;	/* true if all tiles are dirty */
+ 	uint8_t						all_tiles_clean;	/* true if all tiles are clean */
++	uint8_t						keep_on_load;		/* true if the owner tracks what a load changes */
+ 	uint32_t						palette_offset;		/* palette offset */
+ 	uint32_t						pen_data_offset;	/* pen data offset */
+ 	uint32_t						gfx_used;			/* bitmask of gfx items used */
+@@ -1156,7 +1157,20 @@ static STATE_POSTLOAD( tilemap_postload )
+ {
+ 	/* recompute the mappings for this tilemap */
+ 	tilemap_t *tmap = (tilemap_t *)param;
+-	mappings_update(tmap);
++	if (!tmap->keep_on_load)
++		mappings_update(tmap);
++}
++
++
++/*-------------------------------------------------
++    tilemap_set_keep_on_load - keep the rendered
++    tiles over a load; the owner has to mark the
++    tiles that changed
++-------------------------------------------------*/
++
++void tilemap_set_keep_on_load(tilemap_t *tmap, int keep)
++{
++	tmap->keep_on_load = keep;
+ }
+ 
+ 
+diff --git a/src/emu/tilemap.h b/src/emu/tilemap.h
+index 5bf678d..e703707 100644
+--- a/src/emu/tilemap.h
++++ b/src/emu/tilemap.h
+@@ -461,6 +461,9 @@ void tilemap_mark_all_tiles_dirty(tilemap_t *tmap);
+ /* mark all the tiles dirty in all tilemaps */
+ void tilemap_mark_all_tiles_dirty_all(running_machine *machine);
+ 
++/* don't draw everything again after loading a save state; for large tilemaps whose owner knows what changed */
++void tilemap_set_keep_on_load(tilemap_t *tmap, int keep);
++
+ 
+ 
+ /* ----- pen-to-layer mapping ----- */
+diff --git a/src/emu/timer.c b/src/emu/timer.c
+index 886cd97..7b93fa2 100644
+--- a/src/emu/timer.c
++++ b/src/emu/timer.c
+@@ -31,6 +31,9 @@
+ #define MAX_TIMERS				256
+ #define MAX_QUANTA				16
+ 
++/* temporary timers that can travel in a save state */
++#define MAX_SAVED_TEMP			32
++
+ #define DEFAULT_MINIMUM_QUANTUM	ATTOSECONDS_IN_MSEC(100)
+ 
+ 
+@@ -53,6 +56,9 @@ public:
+ 	const char *			func;			/* string name of the callback function */
+ 	uint8_t					enabled;		/* is the timer enabled? */
+ 	uint8_t					temporary;		/* is the timer temporary? */
++	uint16_t				order;			/* position in the active list, for save states */
++	attotime				loaded_start;	/* start and expiration time as they were loaded */
++	attotime				loaded_expire;
+ 	attotime				period;			/* the repeat frequency of the timer */
+ 	attotime				start;			/* time when the timer was started */
+ 	attotime				expire;			/* time when the timer will expire */
+@@ -91,6 +97,20 @@ struct _timer_private
+ 	quantum_slot			quantum_list[MAX_QUANTA]; /* list of scheduling quanta */
+ 	quantum_slot *			quantum_current;	/* current minimum quantum */
+ 	attoseconds_t			quantum_minimum;	/* duration of minimum quantum */
++
++	/* save state copies; only valid between a presave and the write, or a read and the postload */
++	uint32_t				save_stamp;			/* identifies the build the function offsets belong to */
++	uint32_t				save_quantum;		/* index of quantum_current */
++	uint32_t				save_count;			/* number of temporary timers below */
++	int64_t					save_callback[MAX_SAVED_TEMP]; /* callback, relative to this module */
++	int64_t					save_ptr[MAX_SAVED_TEMP]; /* pointer parameter, relative to its kind */
++	int32_t					save_kind[MAX_SAVED_TEMP]; /* what the pointer parameter is */
++	int32_t					save_param[MAX_SAVED_TEMP];
++	int32_t					save_order[MAX_SAVED_TEMP];
++	int32_t					save_enabled[MAX_SAVED_TEMP];
++	attotime				save_period[MAX_SAVED_TEMP];
++	attotime				save_start[MAX_SAVED_TEMP];
++	attotime				save_expire[MAX_SAVED_TEMP];
+ };
+ 
+ 
+@@ -99,6 +119,7 @@ struct _timer_private
+     FUNCTION PROTOTYPES
+ ***************************************************************************/
+ 
++static STATE_PRESAVE( timer_presave );
+ static STATE_POSTLOAD( timer_postload );
+ static void timer_logtimers(running_machine *machine);
+ static void timer_remove(emu_timer *which);
+@@ -152,6 +173,7 @@ INLINE emu_timer *timer_new(running_machine *machine)
+ 
+ 	/* set up the machine */
+ 	timer->machine = machine;
++	timer->order = 0xffff;
+ 	return timer;
+ }
+ 
+@@ -280,8 +302,40 @@ void timer_init(running_machine *machine)
+ 	/* register with the save state system */
+ 	state_save_register_item(machine, "timer", NULL, 0, global->exec.basetime.seconds);
+ 	state_save_register_item(machine, "timer", NULL, 0, global->exec.basetime.attoseconds);
++	state_save_register_presave(machine, timer_presave, NULL);
+ 	state_save_register_postload(machine, timer_postload, NULL);
+ 
++	/* the scheduling quanta decide how the CPUs are interleaved */
++	state_save_register_item(machine, "timer", NULL, 0, global->exec.curquantum);
++	state_save_register_item(machine, "timer", NULL, 0, global->quantum_minimum);
++	state_save_register_item(machine, "timer", NULL, 0, global->save_quantum);
++	for (i = 0; i < MAX_QUANTA; i++)
++	{
++		state_save_register_item(machine, "timer", NULL, i, global->quantum_list[i].actual);
++		state_save_register_item(machine, "timer", NULL, i, global->quantum_list[i].requested);
++		state_save_register_item(machine, "timer", NULL, i, global->quantum_list[i].expire.seconds);
++		state_save_register_item(machine, "timer", NULL, i, global->quantum_list[i].expire.attoseconds);
++	}
++
++	/* the temporary timers */
++	state_save_register_item(machine, "timer", NULL, 0, global->save_stamp);
++	state_save_register_item(machine, "timer", NULL, 0, global->save_count);
++	state_save_register_item_array(machine, "timer", NULL, 0, global->save_callback);
++	state_save_register_item_array(machine, "timer", NULL, 0, global->save_ptr);
++	state_save_register_item_array(machine, "timer", NULL, 0, global->save_kind);
++	state_save_register_item_array(machine, "timer", NULL, 0, global->save_param);
++	state_save_register_item_array(machine, "timer", NULL, 0, global->save_order);
++	state_save_register_item_array(machine, "timer", NULL, 0, global->save_enabled);
++	for (i = 0; i < MAX_SAVED_TEMP; i++)
++	{
++		state_save_register_item(machine, "timer", NULL, i, global->save_period[i].seconds);
++		state_save_register_item(machine, "timer", NULL, i, global->save_period[i].attoseconds);
++		state_save_register_item(machine, "timer", NULL, i, global->save_start[i].seconds);
++		state_save_register_item(machine, "timer", NULL, i, global->save_start[i].attoseconds);
++		state_save_register_item(machine, "timer", NULL, i, global->save_expire[i].seconds);
++		state_save_register_item(machine, "timer", NULL, i, global->save_expire[i].attoseconds);
++	}
++
+ 	/* initialize the lists */
+ 	global->activelist = NULL;
+ 	global->freelist = &global->timers[0];
+@@ -507,6 +561,7 @@ static void timer_register_save(emu_timer *timer)
+ 	/* use different instances to differentiate the bits */
+ 	state_save_register_item(timer->machine, "timer", timer->func, count, timer->param);
+ 	state_save_register_item(timer->machine, "timer", timer->func, count, timer->enabled);
++	state_save_register_item(timer->machine, "timer", timer->func, count, timer->order);
+ 	state_save_register_item(timer->machine, "timer", timer->func, count, timer->period.seconds);
+ 	state_save_register_item(timer->machine, "timer", timer->func, count, timer->period.attoseconds);
+ 	state_save_register_item(timer->machine, "timer", timer->func, count, timer->start.seconds);
+@@ -516,6 +571,170 @@ static void timer_register_save(emu_timer *timer)
+ }
+ 
+ 
++/*-------------------------------------------------
++    module_base/module_end - the address range of
++    this binary; functions and static data are
++    saved relative to its start
++-------------------------------------------------*/
++
++#if defined(__ELF__)
++extern "C" char __ehdr_start __attribute__((visibility("hidden")));
++extern "C" char _etext __attribute__((visibility("hidden")));
++extern "C" char _end __attribute__((visibility("hidden")));
++INLINE uint8_t *module_base(void) { return (uint8_t *)&__ehdr_start; }
++INLINE uint8_t *module_end(void) { return (uint8_t *)&_end; }
++INLINE uint32_t module_stamp(void)
++{
++	/* any change to the code moves at least one of these */
++	return (uint32_t)(&_etext - &__ehdr_start) * 31 + (uint32_t)(&_end - &__ehdr_start) * 7 + (uint32_t)((uint8_t *)&timer_init - module_base());
++}
++#else
++INLINE uint8_t *module_base(void) { return NULL; }
++INLINE uint8_t *module_end(void) { return NULL; }
++INLINE uint32_t module_stamp(void) { return 0; }
++#endif
++
++
++/*-------------------------------------------------
++    timer_ptr_encode/timer_ptr_decode - turn the
++    pointer parameter of a temporary timer into
++    something another process can use, and back
++-------------------------------------------------*/
++
++enum
++{
++	TIMER_PTR_UNKNOWN = 0,
++	TIMER_PTR_VALUE,							/* NULL or a small number */
++	TIMER_PTR_MACHINE,							/* inside the running_machine */
++	TIMER_PTR_MODULE,							/* static data */
++	TIMER_PTR_DRIVER,							/* the driver state */
++	TIMER_PTR_DEVICE,							/* a device; the value is its index */
++	TIMER_PTR_TOKEN,							/* a legacy device's token; the value is its index */
++	TIMER_PTR_INPUT								/* an input line of a CPU; the value is its index * 256 + the line */
++};
++
++static void *device_token_or_null(device_t *device)
++{
++	legacy_device_base *legacy = dynamic_cast<legacy_device_base *>(device);
++	if (legacy != NULL)
++		return legacy->token();
++	legacy_cpu_device *cpu = dynamic_cast<legacy_cpu_device *>(device);
++	return (cpu != NULL) ? cpu->token() : NULL;
++}
++
++static int timer_ptr_encode(running_machine *machine, void *ptr, int64_t *value)
++{
++	uint8_t *p = (uint8_t *)ptr;
++	int index = 0;
++
++	*value = (int64_t)(size_t)ptr;
++	if ((size_t)ptr < 0x10000)
++		return TIMER_PTR_VALUE;
++	*value = p - (uint8_t *)machine;
++	if (p >= (uint8_t *)machine && p < (uint8_t *)(machine + 1))
++		return TIMER_PTR_MACHINE;
++	*value = p - module_base();
++	if (p >= module_base() && p < module_end())
++		return TIMER_PTR_MODULE;
++	*value = 0;
++	if (ptr == machine->driver_data)
++		return TIMER_PTR_DRIVER;
++	for (device_t *device = machine->m_devicelist.first(); device != NULL; device = device->next(), index++)
++	{
++		*value = index;
++		if (ptr == (void *)device)
++			return TIMER_PTR_DEVICE;
++		if (ptr == device_token_or_null(device))
++			return TIMER_PTR_TOKEN;
++
++		device_execute_interface *exec;
++		if (device->interface(exec) && exec->input_index(ptr) >= 0)
++		{
++			*value = index * 256 + exec->input_index(ptr);
++			return TIMER_PTR_INPUT;
++		}
++	}
++	return TIMER_PTR_UNKNOWN;
++}
++
++static void *timer_ptr_decode(running_machine *machine, int kind, int64_t value)
++{
++	switch (kind)
++	{
++		case TIMER_PTR_VALUE:	return (void *)(size_t)value;
++		case TIMER_PTR_MACHINE:	return (uint8_t *)machine + value;
++		case TIMER_PTR_MODULE:	return module_base() + value;
++		case TIMER_PTR_DRIVER:	return machine->driver_data;
++	}
++	int line = value % 256;
++	if (kind == TIMER_PTR_INPUT)
++		value /= 256;
++	for (device_t *device = machine->m_devicelist.first(); device != NULL; device = device->next())
++		if (value-- == 0)
++		{
++			device_execute_interface *exec;
++			if (kind == TIMER_PTR_INPUT)
++				return device->interface(exec) ? exec->input_ptr(line) : NULL;
++			return (kind == TIMER_PTR_DEVICE) ? (void *)device : device_token_or_null(device);
++		}
++	return NULL;
++}
++
++
++/*-------------------------------------------------
++    timer_presave - before writing a save state
++-------------------------------------------------*/
++
++static STATE_PRESAVE( timer_presave )
++{
++	timer_private *global = machine->timer_data;
++	int order = 0;
++	int count = 0;
++	emu_timer *t;
++
++	global->save_quantum = global->quantum_current - global->quantum_list;
++	global->save_stamp = module_stamp();
++
++	/* note the exact order; timers that expire together fire in list order */
++	for (t = global->activelist; t != NULL; t = t->next, order++)
++	{
++		uint8_t *callback = (uint8_t *)t->callback;
++
++		t->order = order;
++		if (!t->temporary)
++			continue;
++
++		/* a temporary timer has no owner that could re-create it, so take it along */
++		if (count < MAX_SAVED_TEMP && callback >= module_base() && callback < module_end())
++		{
++			global->save_kind[count] = timer_ptr_encode(machine, t->ptr, &global->save_ptr[count]);
++			if (global->save_kind[count] != TIMER_PTR_UNKNOWN)
++			{
++				global->save_callback[count] = callback - module_base();
++				global->save_param[count] = t->param;
++				global->save_order[count] = order;
++				global->save_enabled[count] = t->enabled;
++				global->save_period[count] = t->period;
++				global->save_start[count] = t->start;
++				global->save_expire[count] = t->expire;
++				count++;
++				continue;
++			}
++		}
++		logerror("Temporary timer %s (%s:%d) cannot be saved\n", t->func, t->file, t->line);
++	}
++	global->save_count = count;
++
++	/* keep the unused part stable so that equal machines give equal states */
++	for ( ; count < MAX_SAVED_TEMP; count++)
++	{
++		global->save_kind[count] = global->save_param[count] = global->save_order[count] = global->save_enabled[count] = 0;
++		global->save_callback[count] = global->save_ptr[count] = 0;
++		global->save_period[count] = global->save_start[count] = global->save_expire[count] = attotime_zero;
++	}
++}
++
++
+ /*-------------------------------------------------
+     timer_postload - after loading a save state
+ -------------------------------------------------*/
+@@ -523,33 +742,126 @@ static void timer_register_save(emu_timer *timer)
+ static STATE_POSTLOAD( timer_postload )
+ {
+ 	timer_private *global = machine->timer_data;
+-	emu_timer *privlist = NULL;
++	emu_timer *sorted[MAX_TIMERS];
++	int count = 0;
++	int index;
+ 	emu_timer *t;
+ 
+-	/* remove all timers and make a private list */
++	/* take all the timers off the list; the temporary ones go away entirely */
+ 	while (global->activelist != NULL)
+ 	{
+ 		t = global->activelist;
+-
+-		/* temporary timers go away entirely */
+ 		if (t->temporary)
+ 			timer_remove(t);
+-
+-		/* permanent ones get added to our private list */
+ 		else
+ 		{
+ 			timer_list_remove(t);
+-			t->next = privlist;
+-			privlist = t;
++			sorted[count++] = t;
++		}
++	}
++
++	/* bring back the temporary timers that were pending when the state was saved;
++       the offsets are only good for the very same binary */
++	if (global->save_stamp == module_stamp() && global->save_count <= MAX_SAVED_TEMP)
++		for (index = 0; index < global->save_count; index++)
++		{
++			t = timer_new(machine);
++			t->callback = (timer_fired_func)(module_base() + global->save_callback[index]);
++			t->ptr = timer_ptr_decode(machine, global->save_kind[index], global->save_ptr[index]);
++			t->param = global->save_param[index];
++			t->file = __FILE__;
++			t->line = __LINE__;
++			t->func = "restored";
++			t->enabled = global->save_enabled[index];
++			t->temporary = TRUE;
++			t->order = global->save_order[index];
++			t->period = global->save_period[index];
++			t->start = global->save_start[index];
++			t->expire = global->save_expire[index];
++			sorted[count++] = t;
+ 		}
++
++	/* sort by the saved position */
++	for (index = 1; index < count; index++)
++	{
++		int slot = index;
++		t = sorted[index];
++		for ( ; slot > 0 && sorted[slot - 1]->order > t->order; slot--)
++			sorted[slot] = sorted[slot - 1];
++		sorted[slot] = t;
+ 	}
+ 
+-	/* now add them all back in; this effectively re-sorts them by time */
+-	while (privlist != NULL)
++	/* and link them up exactly as they were */
++	for (index = 0; index < count; index++)
++	{
++		sorted[index]->loaded_start = sorted[index]->start;
++		sorted[index]->loaded_expire = sorted[index]->expire;
++		sorted[index]->prev = (index > 0) ? sorted[index - 1] : NULL;
++		sorted[index]->next = (index < count - 1) ? sorted[index + 1] : NULL;
++	}
++	global->activelist = (count > 0) ? sorted[0] : NULL;
++	if (count > 0)
++		global->exec.nextfire = sorted[0]->expire;
++
++	/* same for the current quantum, and have the CPU order worked out again */
++	if (global->save_quantum < MAX_QUANTA)
++		global->quantum_current = &global->quantum_list[global->save_quantum];
++	machine->scheduler().invalidate_execute_list();
++}
++
++
++/*-------------------------------------------------
++    timer_is_pending - look for a timer
++-------------------------------------------------*/
++
++int timer_is_pending(running_machine *machine, timer_fired_func callback, void *ptr)
++{
++	for (emu_timer *t = machine->timer_data->activelist; t != NULL; t = t->next)
++		if (t->callback == callback && t->ptr == ptr && t->enabled)
++			return TRUE;
++	return FALSE;
++}
++
++
++/*-------------------------------------------------
++    timer_restore_order - after all the postload
++    functions; some of them prime a timer again
++    with the time it already had, which moves it
++    behind the others that expire with it
++-------------------------------------------------*/
++
++void timer_restore_order(running_machine *machine)
++{
++	timer_private *global = machine->timer_data;
++	emu_timer *sorted[MAX_TIMERS];
++	int count = 0;
++	int index;
++
++	for (emu_timer *t = global->activelist; t != NULL && count < MAX_TIMERS; t = t->next)
++	{
++		attotime expire = t->enabled ? t->expire : attotime_never;	/* what timer_list_insert goes by */
++		int slot = count++;
++
++		if (attotime_compare(t->expire, t->loaded_expire) == 0)
++			t->start = t->loaded_start;
++		for ( ; slot > 0 && sorted[slot - 1]->order > t->order; slot--)
++		{
++			if (attotime_compare(sorted[slot - 1]->enabled ? sorted[slot - 1]->expire : attotime_never, expire) != 0)
++				break;
++			sorted[slot] = sorted[slot - 1];
++		}
++		sorted[slot] = t;
++	}
++
++	for (index = 0; index < count; index++)
++	{
++		sorted[index]->prev = (index > 0) ? sorted[index - 1] : NULL;
++		sorted[index]->next = (index < count - 1) ? sorted[index + 1] : NULL;
++	}
++	if (count > 0)
+ 	{
+-		t = privlist;
+-		privlist = t->next;
+-		timer_list_insert(t);
++		global->activelist = sorted[0];
++		global->exec.nextfire = sorted[0]->expire;
+ 	}
+ }
+ 
+diff --git a/src/emu/timer.h b/src/emu/timer.h
+index a71f555..41be355 100644
+--- a/src/emu/timer.h
++++ b/src/emu/timer.h
+@@ -150,6 +150,12 @@ void timer_set_minimum_quantum(running_machine *machine, attoseconds_t quantum);
+ /* count the number of anonymous (non-saveable) timers */
+ int timer_count_anonymous(running_machine *machine);
+ 
++/* is there a timer with this callback and pointer? */
++int timer_is_pending(running_machine *machine, timer_fired_func callback, void *ptr);
++
++/* put timers that expire together back in the order of the loaded state */
++void timer_restore_order(running_machine *machine);
++
+ 
+ 
+ /* ----- core timer management ----- */
+diff --git a/src/emu/video.c b/src/emu/video.c
+index d20bacb..457ec8f 100644
+--- a/src/emu/video.c
++++ b/src/emu/video.c
+@@ -190,6 +190,10 @@ void video_init(running_machine *machine)
+ 	global.auto_frameskip = options_get_bool(machine->options(), OPTION_AUTOFRAMESKIP);
+ 	global.frameskip_level = options_get_int(machine->options(), OPTION_FRAMESKIP);
+ 
++	/* a frame that is run again has to be skipped or drawn like the first time */
++	state_save_register_global(machine, global.frameskip_counter);
++	state_save_register_global(machine, global.skipping_this_frame);
++
+ 	/* create spriteram buffers if necessary */
+ 	if (machine->config->m_video_attributes & VIDEO_BUFFERS_SPRITERAM)
+ 		init_buffered_spriteram(machine);
+diff --git a/src/osd/retro/retromain.c b/src/osd/retro/retromain.c
+index 2efdb44..6055865 100755
+--- a/src/osd/retro/retromain.c
++++ b/src/osd/retro/retromain.c
+@@ -642,6 +642,7 @@ void osd_init(running_machine* machine)
+    machine->add_notifier(MACHINE_NOTIFY_EXIT, osd_exit);
+ 
+    our_target = render_target_alloc(machine,NULL, 0);
++   state_save_register_global(machine, turbo_state);
+ 
+    init_input(machine);
+ 

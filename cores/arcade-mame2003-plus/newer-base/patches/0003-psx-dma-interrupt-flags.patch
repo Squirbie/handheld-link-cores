@@ -1,0 +1,27 @@
+PS1 boards: the DMA interrupt flags are cleared one by one
+
+A game that acknowledged one DMA channel lost the interrupt of another. In Gamshara the music
+stopped, and then the game.
+
+diff --git a/src/machine/psx_machine.c b/src/machine/psx_machine.c
+index a10872e..2e86a66 100644
+--- a/src/machine/psx_machine.c
++++ b/src/machine/psx_machine.c
+@@ -458,7 +458,16 @@ WRITE32_HANDLER( psx_dma_w )
+ 			break;
+ 		case 0x1:
+ 			verboselog( 1, "psx_dma_w( %04x, %08x, %08x ) dicr\n", offset, data, mem_mask );
+-			m_n_dicr = ( m_n_dicr & mem_mask ) | ( data & 0xffffff );
++			/* the interrupt flags (bits 24-30) are cleared one by one, by writing 1 to
++			   them, as current MAME: a game acknowledging one channel must not lose
++			   the interrupt of another (Gamshara: the end of the SPU DMA was lost when
++			   the NAND DMA ended with it, and the music and then the game stopped) */
++			m_n_dicr = ( m_n_dicr & 0x80000000 ) | ( m_n_dicr & ~data & 0x7f000000 ) |
++				( ( ( m_n_dicr & mem_mask ) | data ) & 0xffffff );
++			if( ( m_n_dicr & 0x7f000000 ) == 0 )
++			{
++				m_n_dicr &= 0x7fffffff;
++			}
+ 			break;
+ 		default:
+ 			verboselog( 0, "psx_dma_w( %04x, %08x, %08x ) Unknown dma control register\n", offset, data, mem_mask );

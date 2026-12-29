@@ -1,0 +1,51 @@
+Subject: [PATCH 08/15] BananaDS: the horizon and resending on by default
+
+Measured on a Mac with a delaying relay between two BananaDS. The horizon: Mario Kart DS racing 48.0 -> 51.3 fps at a
+5 ms round trip, the same from 17 ms up, no late frame. Resending at 1% loss: missed replies 115 to 123 -> 0, the
+longest wait 410 -> 88 ms. Each layer can still be turned off.
+---
+ bananads/docs/SETTINGS.md | 4 ++--
+ bananads/src/emu.cpp      | 9 +++++++--
+ 2 files changed, 9 insertions(+), 4 deletions(-)
+
+diff --git a/bananads/docs/SETTINGS.md b/bananads/docs/SETTINGS.md
+index b8967a0..89ff812 100644
+--- a/bananads/docs/SETTINGS.md
++++ b/bananads/docs/SETTINGS.md
+@@ -133,9 +133,9 @@ key can also come from the environment as `BANANADS_<KEY>` (dots become undersco
+ | `wifi.local_stale_ms` | `500` | a received wireless frame older than this is thrown away (melonDS's own: 16, which threw away the host's frames a client got during its own frame at under 60 fps) |
+ | `wifi.local_keep_all` | `on` | ENet (the network library under the local wireless) throws away unreliable packets -- the DS's wireless frames are -- while its throttle is down, which it lowers when a round trip comes in late: on a Wi-Fi whose round trip jumps, a frame now and then never left and the other side waited out the whole `wifi.local_timeout_ms`. `on`: the throttle never lowers. `off`: ENet's own |
+ | `wifi.local_stats` | `on` | a log line every 10 s while the wireless exchanges frames: fps, the exchanges and their waits, the round trip |
+-| `wifi.local_horizon` | `off` | the DS's MP host promises its clients how far it has got ("nothing more from me before this time"), so a client runs on meanwhile instead of standing at the end of what the host's last frame let it run (from DSperate's hanbang patches). The game sees the same frames at the same times. Both handhelds have it on (they tell each other); with another build nothing changes |
++| `wifi.local_horizon` | `on` | the DS's MP host promises its clients how far it has got ("nothing more from me before this time"), so a client runs on meanwhile instead of standing at the end of what the host's last frame let it run (from DSperate's hanbang patches). The game sees the same frames at the same times. Both handhelds have it on (they tell each other); with another build nothing changes |
+ | `wifi.local_queue_fix` | `on` | the local wireless's queue and sends (from DSperate's hanbang patches): every wireless frame the network library has taken in one go (one a call left a backlog: a Download Play guest's link timed out), one wait for a CMD's replies (a late reply to an earlier one no longer starts it over), each frame once to each handheld and none to one whose DS wireless is off. `off`: melonDS's own |
+-| `wifi.local_resend` | `off` | the DS's wireless frames sent reliable: a lost one is sent again after about a round trip and a little (tens of ms, the network library's own timing), not waited out for `wifi.local_timeout_ms` and counted as a failed reply (Mario Kart DS ends the link after a few). The other handheld needs nothing for it. Costs a small acknowledgement packet now and then |
++| `wifi.local_resend` | `on` | the DS's wireless frames sent reliable: a lost one is sent again after about a round trip and a little (tens of ms, the network library's own timing), not waited out for `wifi.local_timeout_ms` and counted as a failed reply (Mario Kart DS ends the link after a few). Frames also come in order (packets out of order made late frames and ended sessions). The other handheld needs nothing for it. Costs an acknowledgement packet for about every frame (the client's packets 36 -> 93 a second on the Mac; a Mario Kart DS race the same at 5 and 10 ms round trips, about 1 fps less at 17 ms). `off`: melonDS's own |
+ | `wifi.local_horizon_us` | `512` | `wifi.local_horizon`: a promise at most this often, of the DS's clock (us) |
+ | `wifi.local_cpu` | `top` | while this handheld's DS wireless and another's are both on (linked): `top` the CPU at its top clock (`cpugov.max_khz`) and those frames not counted against any clock (they wait on the network: a strike would cost the game played alone). `auto`: the governor as always |
+ | `wifi.local_latency_us` | `100` | while linked: the cores held out of idle states slower than this to leave (PM QoS, as `power.cpu_latency_us`; the A55s' deepest takes 220 us, and each exchange wakes both handhelds). `0`: off |
+diff --git a/bananads/src/emu.cpp b/bananads/src/emu.cpp
+index 1b6df1b..cd20db6 100644
+--- a/bananads/src/emu.cpp
++++ b/bananads/src/emu.cpp
+@@ -194,13 +194,18 @@ void Emu::setup_local() {
+     // wifi.local_horizon: the DS's MP host promises its clients how far it has got, so a client runs on meanwhile
+     // instead of standing at its sync point (melonDS LAN.cpp, "the horizon"); both handhelds have it on, or nothing
+     // changes. wifi.local_horizon_us: its promises at most this often (of the DS's clock)
+-    lan.SetHorizon(cfg_.flag("wifi.local_horizon", false), (int)cfg_.num("wifi.local_horizon_us", 512));
++    // (on by default -- both handhelds get the same build; another build still sees nothing of it)
++    lan.SetHorizon(cfg_.flag("wifi.local_horizon", true), (int)cfg_.num("wifi.local_horizon_us", 512));
+     // wifi.local_queue_fix (on): every MP frame ENet has taken in one go, one wait for a CMD's replies, each frame once
+     // to each player and none to one whose wireless is off (melonDS LAN.cpp; DSperate hanbang's 'lanfix'/'hbguest2')
+     lan.SetQueueFix(cfg_.flag("wifi.local_queue_fix", true));
+     // wifi.local_resend: the DS's wireless frames sent reliable, so ENet resends a lost one after about a round trip
+     // instead of the whole wait passing and the host counting the other handheld as failed (melonDS LAN.cpp)
+-    lan.SetResend(cfg_.flag("wifi.local_resend", false));
++    // (on by default -- on the Mac, 1% of the packets lost: Mario Kart DS's missed replies 115-123 -> 0 and its
++    // longest wait 410 -> 88 ms (fps 22.1 -> 26.8); Pokémon's late frames from packets out of order 9,000+ -> 0. Its cost:
++    // ENet acks the frames, the client's packets 36 -> 93 a second; the race the same at 5 and 10 ms round trips, ~1 fps
++    // less at 17 ms, within the Mac's noise)
++    lan.SetResend(cfg_.flag("wifi.local_resend", true));
+     local_stats_on_ = cfg_.flag("wifi.local_stats", true);
+     std::string nick = cfg_.str("firmware.nickname", "BananaDS");
+     bool ok = false;

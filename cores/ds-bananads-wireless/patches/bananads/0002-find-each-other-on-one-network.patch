@@ -1,0 +1,257 @@
+Subject: [PATCH 02/15] BananaDS: wifi.local=auto, two handhelds on one network
+ find each other
+
+BananaDS has melonDS's LAN code, but the address had to be typed in (host, join:<IP>) and a router may change it. With
+auto a game listens about 3 s for another handheld's session (melonDS LAN's beacons, UDP 7063) and joins it, or hosts
+one (ENet, UDP 7064); two that host at once settle on the lower address; a handheld whose host quits looks again. The
+session changing mid-game is told to the DS's wireless if it is on (LAN::Begin), and the quit closes the session so
+the other one knows at once. host and join are unchanged. Needs BANANADS_LAN=ON with ENet, and the melonDS patch "a
+host listens for beacons too".
+---
+ bananads/docs/SETTINGS.md |   3 +-
+ bananads/src/emu.cpp      | 130 ++++++++++++++++++++++++++++++++++++++
+ bananads/src/emu.h        |  17 +++++
+ bananads/src/platform.cpp |   4 +-
+ 4 files changed, 151 insertions(+), 3 deletions(-)
+
+diff --git a/bananads/docs/SETTINGS.md b/bananads/docs/SETTINGS.md
+index 068595d..5bea566 100644
+--- a/bananads/docs/SETTINGS.md
++++ b/bananads/docs/SETTINGS.md
+@@ -125,8 +125,9 @@ key can also come from the environment as `BANANADS_<KEY>` (dots become undersco
+ | `rtc.fixed` | none | the DS clock's start, `YYYY-MM-DD HH:MM:SS` (or `T` or `_` for the space), instead of the current time: two runs of a game that seeds its random numbers from the clock then go the same way (for tests) |
+ | `wifi.dns` | `kaeru` | `kaeru`, `altwfc`, `wiilink`, an IPv4 address, `system` (the handheld's own DNS) or `off` (no Wi-Fi at all) |
+ | `wifi.wfc_settings` | `wfcsettings.bin` | where the Nintendo WFC settings the game writes (its WFC ID) are kept between sessions, melonDS's 2304-byte file (under `BANANADS_DATA`; `off`: not kept, a new WFC ID every session). Copied from another handheld, the file brings that handheld's WFC ID (its friend code) along; two handhelds using one file share one ID |
+-| `wifi.local` | `off` | `host`, or `join:<the host's address>`: local wireless with another handheld (builds with `BANANADS_LAN`) |
++| `wifi.local` | `off` | `host`, or `join:<the host's address>`: local wireless with another handheld (builds with `BANANADS_LAN`). `auto` on both handhelds: each finds the other on the network by itself (melonDS LAN's discovery beacons, UDP 7063 broadcast): the first game started hosts (ENet, UDP 7064), the other joins it; two that host at once settle on the lower address; a handheld whose host quits looks again |
+ | `wifi.local_players` | `4` | how many can join a host |
++| `wifi.local_wait_ms` | `3000` | `auto`: how long a game looks for another handheld's session before hosting one (plus up to 1 s from the DS's MAC) |
+ | `mic.source` | `device` | `device` (ALSA or SDL capture) or `none` (only the menu's Blow) |
+ | `mic.device` | `default` | the ALSA capture device |
+ | `mic.gain` | `10` | the mic's samples multiplied by this before the gate, its meter and the game (clipped at full scale for the game only). The RG DS Plus's rk817 gives a voice at about -40 dBFS, which the gate never let through (BananaOS #14); melonDS Android uses 10 the same way. `1`: the mic as it is |
+diff --git a/bananads/src/emu.cpp b/bananads/src/emu.cpp
+index 9ccf333..d8d881b 100644
+--- a/bananads/src/emu.cpp
++++ b/bananads/src/emu.cpp
+@@ -43,6 +43,11 @@
+ #include "wifi.h"
+ 
+ #ifdef BANANADS_LAN
++#include <arpa/inet.h>
++#include <ifaddrs.h>
++#include <net/if.h>
++#include <netinet/in.h>
++#include <algorithm>
+ #include "LAN.h"
+ #include "MPInterface.h"
+ #endif
+@@ -144,6 +149,9 @@ void Emu::shutdown() {
+     if (nds_) nds_->Stop();
+     export_dsi_saves();
+     if (net_) net_->UnregisterInstance(0);
++#ifdef BANANADS_LAN
++    local_stop();
++#endif
+     start_mark("quit: console stopped");
+ }
+ 
+@@ -167,6 +175,7 @@ void Emu::setup_wifi() {
+ 
+ // Local wireless with another handheld (Pokémon trades and battles, Mario Kart's local races, PictoChat):
+ // wifi.local = host on one, join:<the host's address> on the other. Both on the same network.
++// wifi.local = auto on both: each finds the other by itself (local_auto_step), whichever game starts first.
+ void Emu::setup_local() {
+     std::string mode = cfg_.str("wifi.local", "off");
+     if (mode == "off") return;
+@@ -177,6 +186,21 @@ void Emu::setup_local() {
+     bool ok = false;
+     if (mode == "host") ok = lan.StartHost(nick.c_str(), (int)cfg_.num("wifi.local_players", 4));
+     else if (mode.rfind("join:", 0) == 0) ok = lan.StartClient(nick.c_str(), mode.substr(5).c_str());
++    else if (mode == "auto") {
++        local_nick_ = nick;
++        local_max_ = (int)cfg_.num("wifi.local_players", 4);
++        // how long to look before hosting: wifi.local_wait_ms, and up to 1 s more from the MAC (one per handheld),
++        // so two handhelds whose games start together rarely both host (if they do, the higher address joins)
++        const auto mac = wifi_mac();
++        local_wait_ms_ = cfg_.num("wifi.local_wait_ms", 3000) + (mac[4] * 256 + mac[5]) % 1000;
++        ok = lan.StartDiscovery();
++        if (ok) {
++            local_auto_ = 1;
++            local_until_ms_ = Platform::GetMSCount() + local_wait_ms_;
++            Log(LogLevel::Info, "[wifi] local wireless auto: looking for another handheld on the network for %ld ms\n",
++                local_wait_ms_);
++        }
++    }
+     Log(ok ? LogLevel::Info : LogLevel::Error, "[wifi] local wireless %s: %s\n", mode.c_str(), ok ? "ready" : "failed");
+     local_ = ok;
+ #else
+@@ -184,6 +208,111 @@ void Emu::setup_local() {
+ #endif
+ }
+ 
++#ifdef BANANADS_LAN
++// this handheld's own IPv4 addresses (host order, not the loopback): its own beacons come back from them
++static std::vector<uint32_t> own_ipv4() {
++    std::vector<uint32_t> v;
++    ifaddrs* ifa = nullptr;
++    if (getifaddrs(&ifa) != 0) return v;
++    for (ifaddrs* i = ifa; i; i = i->ifa_next)
++        if (i->ifa_addr && i->ifa_addr->sa_family == AF_INET && !(i->ifa_flags & IFF_LOOPBACK))
++            v.push_back(ntohl(((const sockaddr_in*)i->ifa_addr)->sin_addr.s_addr));
++    freeifaddrs(ifa);
++    return v;
++}
++static std::string ip_str(uint32_t ip) {
++    char b[20];
++    snprintf(b, sizeof b, "%u.%u.%u.%u", ip >> 24, (ip >> 16) & 255, (ip >> 8) & 255, ip & 255);
++    return b;
++}
++
++void Emu::local_auto_look(uint64_t now) {
++    LAN& lan = static_cast<LAN&>(MPInterface::Get());
++    local_auto_ = lan.StartDiscovery() ? 1 : 0;
++    local_until_ms_ = now + local_wait_ms_;
++    local_host_seen_ = false;
++    if (!local_auto_) Log(LogLevel::Error, "[wifi] local wireless auto: can't listen on UDP 7063: off\n");
++}
++
++void Emu::local_auto_step() {
++    const uint64_t now = Platform::GetMSCount();
++    if (!local_auto_ || now < local_next_ms_) return;
++    local_next_ms_ = now + 250;
++    LAN& lan = static_cast<LAN&>(MPInterface::Get());
++    const auto own = own_ipv4();
++    auto mine = [&](uint32_t ip) { return std::find(own.begin(), own.end(), ip) != own.end(); };
++    // another handheld's session with room in it (the lowest address, when there are several)
++    uint32_t other = 0;
++    for (const auto& [ip, d] : lan.GetDiscoveryList())
++        if (!mine(ip) && d.NumPlayers < d.MaxPlayers && (!other || ip < other)) other = ip;
++    auto join = [&](const char* why) {
++        if (local_auto_ == 2) lan.EndSession();  // (hosting alone: the session and its discovery socket)
++        else lan.EndDiscovery();
++        if (lan.StartClient(local_nick_.c_str(), ip_str(other).c_str())) {
++            local_auto_ = 3;
++            local_host_seen_ = false;
++            local_until_ms_ = now + 5000;
++            if (mp_on_) lan.Begin(0);
++            Log(LogLevel::Info, "[wifi] local wireless auto: joined %s's session (%s)\n", ip_str(other).c_str(), why);
++        } else {
++            Log(LogLevel::Warn, "[wifi] local wireless auto: couldn't join %s: looking again\n", ip_str(other).c_str());
++            local_auto_look(now);
++        }
++    };
++    switch (local_auto_) {
++    case 1:  // looking
++        if (other) join("found it");
++        else if (now >= local_until_ms_) {
++            lan.EndDiscovery();
++            if (lan.StartHost(local_nick_.c_str(), local_max_)) {
++                local_auto_ = 2;
++                if (mp_on_) lan.Begin(0);
++                Log(LogLevel::Info, "[wifi] local wireless auto: no other handheld yet: hosting a session (UDP 7064), "
++                    "the other one joins when its game starts\n");
++            } else {
++                Log(LogLevel::Warn, "[wifi] local wireless auto: couldn't host (UDP 7064 taken?): looking again\n");
++                local_auto_look(now);
++            }
++        }
++        break;
++    case 2:  // hosting
++        if (other && lan.GetNumPlayers() <= 1) {
++            // the other handheld hosts alone too (both started together): the higher address joins the lower
++            uint32_t me = 0;
++            for (uint32_t o : own) if ((o >> 8) == (other >> 8)) me = o;
++            if (me > other) join("it hosts too, and the lower address keeps hosting");
++        }
++        break;
++    case 3: {  // joined: back to looking when the host has gone (its game quit)
++        bool host = false;
++        for (const auto& p : lan.GetPlayerList()) host |= p.Status == LAN::Player_Host;
++        if (host) local_host_seen_ = true;
++        if ((local_host_seen_ && !host) || (!local_host_seen_ && now >= local_until_ms_)) {
++            Log(LogLevel::Info, "[wifi] local wireless auto: the host has gone: looking again\n");
++            lan.EndSession();
++            local_auto_look(now);
++        }
++        break;
++    }
++    }
++    const int n = local_auto_ >= 2 ? lan.GetNumPlayers() : 0;
++    if (n != local_players_) {
++        Log(LogLevel::Info, "[wifi] local wireless: %d handheld%s in the session\n", n, n == 1 ? "" : "s");
++        local_players_ = n;
++    }
++}
++
++// at the quit: the other handheld told at once (LAN::EndSession sends the disconnect), not after ENet's timeout
++void Emu::local_stop() {
++    if (!local_) return;
++    LAN& lan = static_cast<LAN&>(MPInterface::Get());
++    lan.EndSession();
++    lan.EndDiscovery();
++    local_ = false;
++    local_auto_ = 0;
++}
++#endif
++
+ // the DS's clock: now, or rtc.fixed
+ void Emu::set_clock() {
+     time_t t = time(nullptr);
+@@ -1342,6 +1471,7 @@ void Emu::setup_slice() {
+ 
+ void Emu::run_frame() {
+ #ifdef BANANADS_LAN
++    if (local_auto_) local_auto_step();
+     if (local_) MPInterface::Get().Process();
+ #endif
+     if (const double sk = skew_req_.load(std::memory_order_relaxed); sk != skew_cur_) {
+diff --git a/bananads/src/emu.h b/bananads/src/emu.h
+index d8aa1e6..1b68fa1 100644
+--- a/bananads/src/emu.h
++++ b/bananads/src/emu.h
+@@ -143,6 +143,9 @@ public:
+     // Platform callbacks (platform.cpp) reach the emulator through these.
+     void write_save(const uint8_t* data, uint32_t len, uint32_t off, uint32_t n);
+     melonDS::Net* net() { return net_.get(); }
++    // the core turned the DS's wireless on or off (Platform::MP_Begin / MP_End): a local wireless session that
++    // wifi.local=auto starts or changes later is told it is on (LAN::Begin) as the core's own call would have
++    void mp_power(bool on) { mp_on_ = on; }
+     void stop_requested() { stop_ = true; }
+     bool stopped() const { return stop_; }
+ 
+@@ -153,6 +156,20 @@ private:
+     uint64_t idle_last_ = 0, idle_sum_ = 0;
+     void setup_wifi();
+     void setup_local();
++    // wifi.local = auto: look for the other handheld on the network (melonDS LAN's discovery beacons, UDP 7063);
++    // join the session it hosts, or host one when none is found. Looked at 4 times a second from run_frame.
++    void local_auto_step();
++    void local_auto_look(uint64_t now);
++    void local_stop();
++    int local_auto_ = 0;             // 0 not auto, 1 looking, 2 hosting, 3 joined
++    uint64_t local_next_ms_ = 0;     // the next look
++    uint64_t local_until_ms_ = 0;    // (looking) host when no one is found by then; (joined) the host must show by then
++    long local_wait_ms_ = 3000;      // wifi.local_wait_ms, and up to 1 s more from the DS's MAC
++    bool local_host_seen_ = false;   // (joined) the host has been in the player list
++    int local_players_ = 0;          // the session's handhelds when last logged
++    bool mp_on_ = false;             // the DS's wireless is on (MP_Begin without MP_End)
++    std::string local_nick_;
++    int local_max_ = 4;
+     void flush_save(bool now);
+     void setup_slice();
+     void set_clock();
+diff --git a/bananads/src/platform.cpp b/bananads/src/platform.cpp
+index d9e96b5..797af10 100644
+--- a/bananads/src/platform.cpp
++++ b/bananads/src/platform.cpp
+@@ -215,8 +215,8 @@ void WriteDateTime(int, int, int, int, int, int, void*) {}   // the DS's clock f
+ // sees no other DS nearby.
+ 
+ #ifdef BANANADS_LAN
+-void MP_Begin(void*) { MPInterface::Get().Begin(0); }
+-void MP_End(void*) { MPInterface::Get().End(0); }
++void MP_Begin(void* u) { if (u) Emu::from(u)->mp_power(true); MPInterface::Get().Begin(0); }
++void MP_End(void* u) { if (u) Emu::from(u)->mp_power(false); MPInterface::Get().End(0); }
+ int MP_SendPacket(u8* d, int l, u64 ts, void*) { return MPInterface::Get().SendPacket(0, d, l, ts); }
+ int MP_RecvPacket(u8* d, u64* ts, void*) { return MPInterface::Get().RecvPacket(0, d, ts); }
+ int MP_SendCmd(u8* d, int l, u64 ts, void*) { return MPInterface::Get().SendCmd(0, d, l, ts); }

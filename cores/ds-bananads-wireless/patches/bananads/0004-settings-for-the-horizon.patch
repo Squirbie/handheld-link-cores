@@ -1,0 +1,88 @@
+Subject: [PATCH 04/15] BananaDS: wifi.local_horizon, the MP host's promises
+ (settings, log)
+
+The settings (wifi.local_horizon, wifi.local_horizon_us) and the log line's counters for the melonDS patch "the horizon",
+and Platform's MP_SendHorizon and MP_HostHorizon. Both handhelds have to have it on. "late" in the line is the frames
+an MP client took after their time: 0 is right.
+---
+ bananads/docs/SETTINGS.md |  2 ++
+ bananads/src/emu.cpp      | 18 ++++++++++++++++--
+ bananads/src/platform.cpp |  5 +++++
+ 3 files changed, 23 insertions(+), 2 deletions(-)
+
+diff --git a/bananads/docs/SETTINGS.md b/bananads/docs/SETTINGS.md
+index 3dec94c..2dcb462 100644
+--- a/bananads/docs/SETTINGS.md
++++ b/bananads/docs/SETTINGS.md
+@@ -133,6 +133,8 @@ key can also come from the environment as `BANANADS_<KEY>` (dots become undersco
+ | `wifi.local_stale_ms` | `100` | a received wireless frame older than this is thrown away (melonDS's own: 16, which threw away the host's frames a client got during its own frame at under 60 fps) |
+ | `wifi.local_keep_all` | `on` | ENet (the network library under the local wireless) throws away unreliable packets -- the DS's wireless frames are -- while its throttle is down, which it lowers when a round trip comes in late: on a Wi-Fi whose round trip jumps, a frame now and then never left and the other side waited out the whole `wifi.local_timeout_ms`. `on`: the throttle never lowers. `off`: ENet's own |
+ | `wifi.local_stats` | `on` | a log line every 10 s while the wireless exchanges frames: fps, the exchanges and their waits, the round trip |
++| `wifi.local_horizon` | `off` | the DS's MP host promises its clients how far it has got ("nothing more from me before this time"), so a client runs on meanwhile instead of standing at the end of what the host's last frame let it run (from DSperate's hanbang patches). The game sees the same frames at the same times. Both handhelds have it on (they tell each other); with another build nothing changes |
++| `wifi.local_horizon_us` | `512` | `wifi.local_horizon`: a promise at most this often, of the DS's clock (us) |
+ | `mic.source` | `device` | `device` (ALSA or SDL capture) or `none` (only the menu's Blow) |
+ | `mic.device` | `default` | the ALSA capture device |
+ | `mic.gain` | `10` | the mic's samples multiplied by this before the gate, its meter and the game (clipped at full scale for the game only). The RG DS Plus's rk817 gives a voice at about -40 dBFS, which the gate never let through (BananaOS #14); melonDS Android uses 10 the same way. `1`: the mic as it is |
+diff --git a/bananads/src/emu.cpp b/bananads/src/emu.cpp
+index ce3c215..cb1bc93 100644
+--- a/bananads/src/emu.cpp
++++ b/bananads/src/emu.cpp
+@@ -189,6 +189,10 @@ void Emu::setup_local() {
+                     (int)cfg_.num("wifi.local_stale_ms", 100));
+     // wifi.local_keep_all (on): ENet's throttle never throws away the DS's wireless frames (melonDS LAN.cpp)
+     lan.SetKeepAll(cfg_.flag("wifi.local_keep_all", true));
++    // wifi.local_horizon: the DS's MP host promises its clients how far it has got, so a client runs on meanwhile
++    // instead of standing at its sync point (melonDS LAN.cpp, "the horizon"); both handhelds have it on, or nothing
++    // changes. wifi.local_horizon_us: its promises at most this often (of the DS's clock)
++    lan.SetHorizon(cfg_.flag("wifi.local_horizon", false), (int)cfg_.num("wifi.local_horizon_us", 512));
+     local_stats_on_ = cfg_.flag("wifi.local_stats", true);
+     std::string nick = cfg_.str("firmware.nickname", "BananaDS");
+     bool ok = false;
+@@ -319,12 +323,22 @@ void Emu::local_stats() {
+     if (now - local_stats_ms_ < 10000) return;
+     const double secs = (now - local_stats_ms_) / 1000.0;
+     const LAN::MPStats s = static_cast<LAN&>(MPInterface::Get()).TakeMPStats();
++    // the DS's own count (melonDS Wifi.h): frames an MP client took after their time (0 is right), and its runs on
++    // to the host's promises (the horizon)
++    melonDS::Wifi& w = nds_->Wifi;
++    const unsigned late = w.MPLateFrames, runs = w.MPHorizonRuns;
++    const unsigned long long late_us = w.MPLateMaxUS;
++    w.MPLateFrames = 0;
++    w.MPLateMaxUS = 0;
++    w.MPHorizonRuns = 0;
+     if (s.Exchanges || s.ClientWaits)
+         Log(LogLevel::Info, "[wifi] local wireless %.0f s: %.1f fps, host %u exchanges (waited %.1f ms each, longest %u, "
+-            "%u missed), client %u waits (%.1f ms each, %u timed out), %u stale, ping %u ms, wait %d ms\n", secs,
++            "%u missed), client %u waits (%.1f ms each, %u timed out), %u stale, ping %u ms, wait %d ms, "
++            "horizon %s %u sent %u heard %u taken %u given %u woke %u ran, late %u (%llu us)\n", secs,
+             local_stats_frames_ / secs, s.Exchanges, s.Exchanges ? (double)s.WaitMS / s.Exchanges : 0.0,
+             s.LongestWaitMS, s.Missed, s.ClientWaits, s.ClientWaits ? (double)s.ClientWaitMS / s.ClientWaits : 0.0,
+-            s.ClientTimeouts, s.Stale, s.PingMS, s.WaitNow);
++            s.ClientTimeouts, s.Stale, s.PingMS, s.WaitNow, s.HzPeers ? "on" : "off", s.HzSent, s.HzHeard, s.HzTaken,
++            s.HzUsed, s.HzWoke, runs, late, late_us);
+     local_stats_ms_ = now;
+     local_stats_frames_ = 0;
+ }
+diff --git a/bananads/src/platform.cpp b/bananads/src/platform.cpp
+index 797af10..c8890a5 100644
+--- a/bananads/src/platform.cpp
++++ b/bananads/src/platform.cpp
+@@ -224,6 +224,9 @@ int MP_SendReply(u8* d, int l, u64 ts, u16 aid, void*) { return MPInterface::Get
+ int MP_SendAck(u8* d, int l, u64 ts, void*) { return MPInterface::Get().SendAck(0, d, l, ts); }
+ int MP_RecvHostPacket(u8* d, u64* ts, void*) { return MPInterface::Get().RecvHostPacket(0, d, ts); }
+ u16 MP_RecvReplies(u8* d, u64 ts, u16 m, void*) { return MPInterface::Get().RecvReplies(0, d, ts, m); }
++// the horizon (melonDS LAN.cpp): the MP host's promises to its clients, and an MP client's view of its host's
++void MP_SendHorizon(u64 ts, void*) { MPInterface::Get().SendHorizon(0, ts); }
++u64 MP_HostHorizon(void*) { return MPInterface::Get().HostHorizon(0); }
+ #else
+ void MP_Begin(void*) {}
+ void MP_End(void*) {}
+@@ -234,6 +237,8 @@ int MP_SendReply(u8*, int len, u64, u16, void*) { return len; }
+ int MP_SendAck(u8*, int len, u64, void*) { return len; }
+ int MP_RecvHostPacket(u8*, u64*, void*) { return 0; }
+ u16 MP_RecvReplies(u8*, u64, u16, void*) { return 0; }
++void MP_SendHorizon(u64, void*) {}
++u64 MP_HostHorizon(void*) { return 0; }
+ #endif
+ 
+ // --- internet (Nintendo WFC revivals) ---

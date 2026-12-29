@@ -1,0 +1,129 @@
+The PS1 boards hand RGB565 to the frontend
+
+Their 16-bit frame was drawn as 0RGB1555, and a frontend whose textures are
+RGB565 (RetroArch with OpenGL ES) converted every pixel again: about 1ms a frame on
+a Cortex-A55. VIDEO_UPDATE( psx ) builds that frame from the video RAM anyway,
+so it writes RGB565 at once, with the same bits as the frontend's conversion.
+With artwork (32-bit output) and on konamigq (no VIDEO_RGB_DIRECT) nothing changes.
+
+diff --git a/src/mame2003/video.c b/src/mame2003/video.c
+index 2506e92..8d1b664 100644
+--- a/src/mame2003/video.c
++++ b/src/mame2003/video.c
+@@ -8,6 +8,7 @@
+ #include "mame.h"
+ #include "usrintrf.h"
+ #include "driver.h"
++#include "includes/psx.h"
+ 
+ #define MAX_LED 8
+ 
+@@ -163,11 +164,19 @@ void mame2003_video_init_orientation(void)
+ 
+ }
+ 
++/* The PS1 boards (VIDEO_UPDATE( psx ) with VIDEO_RGB_DIRECT) draw their 16-bit
++   frame from the video RAM themselves, so they write RGB565 at once: a frontend
++   whose textures are RGB565 (OpenGL ES) then takes the frame as it is instead of
++   converting every pixel from 0RGB1555. */
++int video_psx_rgb565 = 0;
++
+ /* Init video format conversion settings */
+ void mame2003_video_init_conversion(UINT32 *rgb_components)
+ {
+    unsigned color_mode;
+ 
++   video_psx_rgb565 = 0;
++
+    /* Case I: 16-bit indexed palette */
+    if (video_config.depth == 16)
+    {
+@@ -200,7 +209,21 @@ void mame2003_video_init_conversion(UINT32 *rgb_components)
+       rgb_components[2] = 0x000000FF;
+    }
+ 
+-   /* Case III: 16-bit 0RGB1555, pass it through */
++   /* Case III: 16-bit RGB565, drawn as such by the PS1 boards */
++   else if (video_config.depth == 15 && Machine->drv->init_palette == palette_init_psx)
++   {
++      video_stride_in = 2; video_stride_out = 2;
++      video_conversion_type = VCT_PASS1555;
++      color_mode = RETRO_PIXEL_FORMAT_RGB565;
++      video_psx_rgb565 = 1;
++
++      /* five bits each, for the user interface */
++      rgb_components[0] = 0x0000F800;
++      rgb_components[1] = 0x000007C0;
++      rgb_components[2] = 0x0000001F;
++   }
++
++   /* Case IV: 16-bit 0RGB1555, pass it through */
+    else if (video_config.depth == 15)
+    {
+       video_stride_in = 2; video_stride_out = 2;
+diff --git a/src/vidhrdw/psx_vidhrdw.c b/src/vidhrdw/psx_vidhrdw.c
+index f5d203f..e09c66d 100644
+--- a/src/vidhrdw/psx_vidhrdw.c
++++ b/src/vidhrdw/psx_vidhrdw.c
+@@ -710,6 +710,8 @@ VIDEO_STOP( psx )
+ 	(xRRRRRGGGGGBBBBB), for drivers with VIDEO_RGB_DIRECT: the libretro
+ 	output then takes the bitmap as it is, without a palette lookup per
+ 	pixel. NEON does 8 pixels at a time where the compiler targets it.
++	With video_psx_rgb565 (mame2003/video.c) the bitmap is RGB565, green
++	repeating its top bit as the frontend's own conversion does.
+ */
+ /* NEON paths with GCC/clang only (they use GCC attributes); other compilers,
+    MSVC on ARM included, take the C code */
+@@ -741,6 +743,30 @@ static void psx_line_to_rgb15( UINT16 *dst, const UINT16 *src, int n )
+ 	}
+ }
+ 
++extern int video_psx_rgb565;
++
++static void psx_line_to_rgb565( UINT16 *dst, const UINT16 *src, int n )
++{
++#if PSX_NEON
++	const uint16x8_t m5 = vdupq_n_u16( 0x001f );
++	const uint16x8_t m_g = vdupq_n_u16( 0x07c0 );
++	const uint16x8_t m_g0 = vdupq_n_u16( 0x0020 );
++	for( ; n >= 8; n -= 8, src += 8, dst += 8 )
++	{
++		uint16x8_t v = vld1q_u16( src );
++		uint16x8_t r = vshlq_n_u16( v, 11 );
++		uint16x8_t g = vorrq_u16( vandq_u16( vshlq_n_u16( v, 1 ), m_g ), vandq_u16( vshrq_n_u16( v, 4 ), m_g0 ) );
++		uint16x8_t b = vandq_u16( vshrq_n_u16( v, 10 ), m5 );
++		vst1q_u16( dst, vorrq_u16( vorrq_u16( r, g ), b ) );
++	}
++#endif
++	while( n-- > 0 )
++	{
++		UINT16 v = *src++;
++		*dst++ = ( ( v & 0x1f ) << 11 ) | ( ( v << 1 ) & 0x7c0 ) | ( ( v >> 4 ) & 0x20 ) | ( ( v >> 10 ) & 0x1f );
++	}
++}
++
+ VIDEO_UPDATE( psx )
+ {
+ 	int direct = ( Machine->drv->video_attributes & VIDEO_RGB_DIRECT ) != 0;
+@@ -881,7 +907,9 @@ VIDEO_UPDATE( psx )
+ 					n_r = ( src[ ( n_byte >> 1 ) & 1023 ] >> ( ( n_byte & 1 ) * 8 ) ) & 0xff; n_byte++;
+ 					n_g = ( src[ ( n_byte >> 1 ) & 1023 ] >> ( ( n_byte & 1 ) * 8 ) ) & 0xff; n_byte++;
+ 					n_b = ( src[ ( n_byte >> 1 ) & 1023 ] >> ( ( n_byte & 1 ) * 8 ) ) & 0xff; n_byte++;
+-					if( direct )
++					if( direct && video_psx_rgb565 )
++						*dst++ = ( ( n_r >> 3 ) << 11 ) | ( ( n_g >> 3 ) << 6 ) | ( ( n_g >> 7 ) << 5 ) | ( n_b >> 3 );
++					else if( direct )
+ 						*dst++ = ( ( n_r >> 3 ) << 10 ) | ( ( n_g >> 3 ) << 5 ) | ( n_b >> 3 );
+ 					else
+ 						*dst++ = ( ( n_b >> 3 ) << 10 ) | ( ( n_g >> 3 ) << 5 ) | ( n_r >> 3 );
+@@ -896,7 +924,9 @@ VIDEO_UPDATE( psx )
+          UINT16 *dst = (UINT16 *)bitmap->base + ( n_y + n_top ) * dy;
+          int length = m_n_screenwidth;
+ 
+-         if( direct )
++         if( direct && video_psx_rgb565 )
++            psx_line_to_rgb565( dst, src, length );
++         else if( direct )
+             psx_line_to_rgb15( dst, src, length );
+          else
+             while (length--)

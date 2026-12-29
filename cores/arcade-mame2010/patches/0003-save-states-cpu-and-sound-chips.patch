@@ -1,0 +1,1137 @@
+diff --git a/src/emu/cpu/h83002/h8_16.c b/src/emu/cpu/h83002/h8_16.c
+index 5aaca84..80f380c 100644
+--- a/src/emu/cpu/h83002/h8_16.c
++++ b/src/emu/cpu/h83002/h8_16.c
+@@ -203,13 +203,6 @@ static void h8_setreg32(h83xx_state *h8, uint8_t reg, uint32_t data)
+ 	h8->regs[reg] = data;
+ }
+ 
+-static STATE_POSTLOAD( h8_onstateload )
+-{
+-	h83xx_state *h8 = (h83xx_state *)param;
+-
+-	h8_set_ccr(h8, h8->ccr);
+-}
+-
+ static CPU_INIT(h8)
+ {
+ 	h83xx_state *h8 = get_safe_token(device);
+@@ -230,14 +223,21 @@ static CPU_INIT(h8)
+ 	state_save_register_device_item(device, 0, h8->h8_IRQrequestH);
+ 	state_save_register_device_item(device, 0, h8->h8_IRQrequestL);
+ 	state_save_register_device_item(device, 0, h8->ccr);
++	// ccr is only put together when it is read, these are the real flags
++	state_save_register_device_item(device, 0, h8->h8nflag);
++	state_save_register_device_item(device, 0, h8->h8vflag);
++	state_save_register_device_item(device, 0, h8->h8cflag);
++	state_save_register_device_item(device, 0, h8->h8zflag);
++	state_save_register_device_item(device, 0, h8->h8iflag);
++	state_save_register_device_item(device, 0, h8->h8hflag);
++	state_save_register_device_item(device, 0, h8->h8uflag);
++	state_save_register_device_item(device, 0, h8->h8uiflag);
+ 	state_save_register_device_item(device, 0, h8->mode_8bit);
+ 
+ 	state_save_register_device_item_array(device, 0, h8->per_regs);
+ 	state_save_register_device_item(device, 0, h8->h8TSTR);
+ 	state_save_register_device_item_array(device, 0, h8->h8TCNT);
+ 
+-	state_save_register_postload(device->machine, h8_onstateload, h8);
+-
+ 	h8_itu_init(h8);
+ }
+ 
+diff --git a/src/emu/cpu/m68000/m68kcpu.c b/src/emu/cpu/m68000/m68kcpu.c
+index d7f4db4..fed5430 100644
+--- a/src/emu/cpu/m68000/m68kcpu.c
++++ b/src/emu/cpu/m68000/m68kcpu.c
+@@ -550,8 +550,8 @@ static void m68k_postload(running_machine *machine, void *param)
+ {
+ 	m68ki_cpu_core *m68k = (m68ki_cpu_core *)param;
+ 	m68ki_set_sr_noint_nosp(m68k, m68k->save_sr);
+-	m68k->stopped = m68k->save_stopped ? STOP_LEVEL_STOP : 0
+-		        | m68k->save_halted  ? STOP_LEVEL_HALT : 0;
++	m68k->stopped = (m68k->save_stopped ? STOP_LEVEL_STOP : 0)
++		        | (m68k->save_halted  ? STOP_LEVEL_HALT : 0);
+ 	m68ki_jump(m68k, REG_PC);
+ }
+ 
+@@ -658,6 +658,11 @@ static CPU_INIT( m68k )
+ 	state_save_register_device_item(device, 0, m68k->save_halted);
+ 	state_save_register_device_item(device, 0, m68k->pref_addr);
+ 	state_save_register_device_item(device, 0, m68k->pref_data);
++	state_save_register_device_item(device, 0, m68k->virq_state);
++	state_save_register_device_item(device, 0, m68k->nmi_pending);
++	state_save_register_device_item(device, 0, m68k->reset_cycles);
++	state_save_register_device_item(device, 0, m68k->instr_mode);
++	state_save_register_device_item(device, 0, m68k->run_mode);
+ 	state_save_register_presave(device->machine, m68k_presave, m68k);
+ 	state_save_register_postload(device->machine, m68k_postload, m68k);
+ }
+diff --git a/src/emu/cpu/m6805/m6805.c b/src/emu/cpu/m6805/m6805.c
+index 8b56948..3c99fda 100644
+--- a/src/emu/cpu/m6805/m6805.c
++++ b/src/emu/cpu/m6805/m6805.c
+@@ -449,6 +449,7 @@ static void state_register(m6805_Regs *cpustate, const char *type, legacy_cpu_de
+ 	state_save_register_device_item(device, 0, CC);
+ 	state_save_register_device_item(device, 0, cpustate->pending_interrupts);
+ 	state_save_register_device_item_array(device, 0, cpustate->irq_state);
++	state_save_register_device_item(device, 0, cpustate->nmi_state);
+ }
+ 
+ static CPU_INIT( m6805 )
+diff --git a/src/emu/cpu/m6809/m6809.c b/src/emu/cpu/m6809/m6809.c
+index b119083..c09cd58 100644
+--- a/src/emu/cpu/m6809/m6809.c
++++ b/src/emu/cpu/m6809/m6809.c
+@@ -398,6 +398,7 @@ static CPU_INIT( m6809 )
+ 	state_save_register_device_item_array(device, 0, m68_state->irq_state);
+ 	state_save_register_device_item(device, 0, m68_state->int_state);
+ 	state_save_register_device_item(device, 0, m68_state->nmi_state);
++	state_save_register_device_item(device, 0, m68_state->extra_cycles);
+ 
+ }
+ 
+diff --git a/src/emu/cpu/se3208/se3208.c b/src/emu/cpu/se3208/se3208.c
+index d62f6f5..8f86cfc 100644
+--- a/src/emu/cpu/se3208/se3208.c
++++ b/src/emu/cpu/se3208/se3208.c
+@@ -1788,6 +1788,15 @@ static CPU_INIT( se3208 )
+ 	se3208_state->irq_callback = irqcallback;
+ 	se3208_state->device = device;
+ 	se3208_state->program = device->space(AS_PROGRAM);
++
++	state_save_register_device_item_array(device, 0, se3208_state->R);
++	state_save_register_device_item(device, 0, se3208_state->PC);
++	state_save_register_device_item(device, 0, se3208_state->SR);
++	state_save_register_device_item(device, 0, se3208_state->SP);
++	state_save_register_device_item(device, 0, se3208_state->ER);
++	state_save_register_device_item(device, 0, se3208_state->PPC);
++	state_save_register_device_item(device, 0, se3208_state->IRQ);
++	state_save_register_device_item(device, 0, se3208_state->NMI);
+ }
+ 
+ static CPU_EXIT( se3208 )
+diff --git a/src/emu/cpu/tms57002/tms57002.c b/src/emu/cpu/tms57002/tms57002.c
+index 2a2aa5c..a8e745e 100644
+--- a/src/emu/cpu/tms57002/tms57002.c
++++ b/src/emu/cpu/tms57002/tms57002.c
+@@ -1334,6 +1334,12 @@ static CPU_EXECUTE(tms57002)
+ 		s->icount = 0;
+ }
+ 
++static STATE_POSTLOAD(tms57002_postload)
++{
++	// the decoded instructions belong to the program that was in the ram before
++	tms57002_cache_flush((tms57002_t *)param);
++}
++
+ static CPU_INIT(tms57002)
+ {
+ 	tms57002_t *s = get_safe_token(device);
+@@ -1341,6 +1347,35 @@ static CPU_INIT(tms57002)
+ 	s->sti = S_IDLE;
+ 	s->program = device->space(AS_PROGRAM);
+ 	s->data    = device->space(AS_DATA);
++
++	state_save_register_device_item(device, 0, s->macc);
++	state_save_register_device_item_array(device, 0, s->cmem);
++	state_save_register_device_item_array(device, 0, s->dmem0);
++	state_save_register_device_item_array(device, 0, s->dmem1);
++	state_save_register_device_item_array(device, 0, s->si);
++	state_save_register_device_item_array(device, 0, s->so);
++	state_save_register_device_item(device, 0, s->st0);
++	state_save_register_device_item(device, 0, s->st1);
++	state_save_register_device_item(device, 0, s->sti);
++	state_save_register_device_item(device, 0, s->aacc);
++	state_save_register_device_item(device, 0, s->xoa);
++	state_save_register_device_item(device, 0, s->xba);
++	state_save_register_device_item(device, 0, s->xwr);
++	state_save_register_device_item(device, 0, s->xrd);
++	state_save_register_device_item(device, 0, s->creg);
++	state_save_register_device_item(device, 0, s->pc);
++	state_save_register_device_item(device, 0, s->ca);
++	state_save_register_device_item(device, 0, s->id);
++	state_save_register_device_item(device, 0, s->ba0);
++	state_save_register_device_item(device, 0, s->ba1);
++	state_save_register_device_item(device, 0, s->rptc);
++	state_save_register_device_item(device, 0, s->rptc_next);
++	state_save_register_device_item(device, 0, s->sa);
++	state_save_register_device_item(device, 0, s->xm_adr);
++	state_save_register_device_item_array(device, 0, s->host);
++	state_save_register_device_item(device, 0, s->hidx);
++	state_save_register_device_item(device, 0, s->allow_update);
++	state_save_register_postload(device->machine, tms57002_postload, s);
+ }
+ 
+ 
+diff --git a/src/emu/machine/8255ppi.c b/src/emu/machine/8255ppi.c
+index 85f7dd0..0bfff9b 100644
+--- a/src/emu/machine/8255ppi.c
++++ b/src/emu/machine/8255ppi.c
+@@ -595,6 +595,8 @@ static DEVICE_START( ppi8255 ) {
+ 	state_save_register_device_item_array(device, 0, ppi8255->out_mask);
+ 	state_save_register_device_item_array(device, 0, ppi8255->read);
+ 	state_save_register_device_item_array(device, 0, ppi8255->latch);
++	state_save_register_device_item_array(device, 0, ppi8255->output);
++	state_save_register_device_item(device, 0, ppi8255->control);
+ }
+ 
+ 
+diff --git a/src/emu/machine/ds1302.c b/src/emu/machine/ds1302.c
+index 6279417..713bfd4 100644
+--- a/src/emu/machine/ds1302.c
++++ b/src/emu/machine/ds1302.c
+@@ -38,6 +38,7 @@ struct _ds1302_state
+ 	uint8_t  last_clk;
+ 	uint8_t  last_cmd;
+ 	uint8_t  sram[0x20];
++	uint8_t  clock[7];	/* BCD sec, min, hour, day, month, weekday, year at machine start */
+ };
+ 
+ /***************************************************************************
+@@ -91,31 +92,28 @@ WRITE8_DEVICE_HANDLER( ds1302_clk_w )
+ 			ds1302->icount++;
+ 			if(ds1302->icount == 8)	//Command start
+ 			{
+-				system_time systime;
+-				device->machine->base_datetime(systime);
+-
+ 				switch(ds1302->shift_in)
+ 				{
+ 					case 0x81:	//Sec
+-						ds1302->shift_out = convert_to_bcd(systime.local_time.second);
++						ds1302->shift_out = ds1302->clock[0];
+ 						break;
+ 					case 0x83:	//Min
+-						ds1302->shift_out = convert_to_bcd(systime.local_time.minute);
++						ds1302->shift_out = ds1302->clock[1];
+ 						break;
+ 					case 0x85:	//Hour
+-						ds1302->shift_out = convert_to_bcd(systime.local_time.hour);
++						ds1302->shift_out = ds1302->clock[2];
+ 						break;
+ 					case 0x87:	//Day
+-						ds1302->shift_out = convert_to_bcd(systime.local_time.mday);
++						ds1302->shift_out = ds1302->clock[3];
+ 						break;
+ 					case 0x89:	//Month
+-						ds1302->shift_out = convert_to_bcd(systime.local_time.month + 1);
++						ds1302->shift_out = ds1302->clock[4];
+ 						break;
+ 					case 0x8b:	//weekday
+-						ds1302->shift_out = convert_to_bcd(systime.local_time.weekday);
++						ds1302->shift_out = ds1302->clock[5];
+ 						break;
+ 					case 0x8d:	//Year
+-						ds1302->shift_out = convert_to_bcd(systime.local_time.year % 100);
++						ds1302->shift_out = ds1302->clock[6];
+ 						break;
+ 					default:
+ 						ds1302->shift_out = 0x0;
+@@ -189,6 +187,18 @@ READ8_DEVICE_HANDLER( ds1302_read )
+ static DEVICE_START( ds1302 )
+ {
+ 	ds1302_state *ds1302 = get_safe_token(device);
++	system_time systime;
++
++	/* the base time is fixed at machine start but differs from one process to the
++       next, so latch it here and carry it in the save state */
++	device->machine->base_datetime(systime);
++	ds1302->clock[0] = convert_to_bcd(systime.local_time.second);
++	ds1302->clock[1] = convert_to_bcd(systime.local_time.minute);
++	ds1302->clock[2] = convert_to_bcd(systime.local_time.hour);
++	ds1302->clock[3] = convert_to_bcd(systime.local_time.mday);
++	ds1302->clock[4] = convert_to_bcd(systime.local_time.month + 1);
++	ds1302->clock[5] = convert_to_bcd(systime.local_time.weekday);
++	ds1302->clock[6] = convert_to_bcd(systime.local_time.year % 100);
+ 
+ 	/* register for state saving */
+ 	state_save_register_device_item(device, 0, ds1302->shift_in);
+@@ -197,6 +207,7 @@ static DEVICE_START( ds1302 )
+ 	state_save_register_device_item(device, 0, ds1302->last_clk);
+ 	state_save_register_device_item(device, 0, ds1302->last_cmd);
+ 	state_save_register_device_item_array(device, 0, ds1302->sram);
++	state_save_register_device_item_array(device, 0, ds1302->clock);
+ }
+ 
+ /*-------------------------------------------------
+diff --git a/src/emu/machine/eeprom.c b/src/emu/machine/eeprom.c
+index 6ff36c8..26bafe6 100644
+--- a/src/emu/machine/eeprom.c
++++ b/src/emu/machine/eeprom.c
+@@ -204,6 +204,7 @@ void eeprom_device::device_start()
+ 	state_save_register_device_item_pointer(this, 0, m_serial_buffer, SERIAL_BUFFER_LENGTH);
+ 	state_save_register_device_item(this, 0, m_clock_line);
+ 	state_save_register_device_item(this, 0, m_reset_line);
++	state_save_register_device_item(this, 0, m_sending);
+ 	state_save_register_device_item(this, 0, m_locked);
+ 	state_save_register_device_item(this, 0, m_serial_count);
+ 	state_save_register_device_item(this, 0, m_latch);
+diff --git a/src/emu/machine/i8243.c b/src/emu/machine/i8243.c
+index 7a289ba..0d175fa 100644
+--- a/src/emu/machine/i8243.c
++++ b/src/emu/machine/i8243.c
+@@ -143,6 +143,13 @@ WRITE8_DEVICE_HANDLER( i8243_prog_w )
+ 
+ static DEVICE_START( i8243 )
+ {
++	i8243_state *i8243 = get_safe_token(device);
++
++	state_save_register_device_item_array(device, 0, i8243->p);
++	state_save_register_device_item(device, 0, i8243->p2out);
++	state_save_register_device_item(device, 0, i8243->p2);
++	state_save_register_device_item(device, 0, i8243->opcode);
++	state_save_register_device_item(device, 0, i8243->prog);
+ }
+ 
+ 
+diff --git a/src/emu/machine/msm6242.c b/src/emu/machine/msm6242.c
+index 5e9145c..6c83015 100644
+--- a/src/emu/machine/msm6242.c
++++ b/src/emu/machine/msm6242.c
+@@ -158,6 +158,16 @@ static DEVICE_START( msm6242 )
+ 	msm6242->reg[1] = 0;
+ 	msm6242->reg[2] = 0;
+ 	memset(&msm6242->hold_time, 0, sizeof(system_time));
++
++	/* only the local time of the hold time is ever read back */
++	state_save_register_device_item_array(device, 0, msm6242->reg);
++	state_save_register_device_item(device, 0, msm6242->hold_time.local_time.second);
++	state_save_register_device_item(device, 0, msm6242->hold_time.local_time.minute);
++	state_save_register_device_item(device, 0, msm6242->hold_time.local_time.hour);
++	state_save_register_device_item(device, 0, msm6242->hold_time.local_time.mday);
++	state_save_register_device_item(device, 0, msm6242->hold_time.local_time.month);
++	state_save_register_device_item(device, 0, msm6242->hold_time.local_time.year);
++	state_save_register_device_item(device, 0, msm6242->hold_time.local_time.weekday);
+ }
+ 
+ 
+diff --git a/src/emu/machine/tmp68301.c b/src/emu/machine/tmp68301.c
+index 4a06d58..2963fc0 100644
+--- a/src/emu/machine/tmp68301.c
++++ b/src/emu/machine/tmp68301.c
+@@ -111,6 +111,9 @@ MACHINE_START( tmp68301 )
+ 	int i;
+ 	for (i = 0; i < 3; i++)
+ 		tmp68301_timer[i] = timer_alloc(machine, tmp68301_timer_callback, NULL);
++
++	state_save_register_global_array(machine, tmp68301_IE);
++	state_save_register_global_array(machine, tmp68301_irq_vector);
+ }
+ 
+ MACHINE_RESET( tmp68301 )
+diff --git a/src/emu/sound/2151intf.c b/src/emu/sound/2151intf.c
+index 13565b5..71105cb 100644
+--- a/src/emu/sound/2151intf.c
++++ b/src/emu/sound/2151intf.c
+@@ -32,6 +32,12 @@ INLINE ym2151_state *get_safe_token(running_device *device)
+ }
+ 
+ 
++void *ym2151_get_chip(running_device *device)
++{
++	return get_safe_token(device)->chip;
++}
++
++
+ static STREAM_UPDATE( ym2151_update )
+ {
+ 	ym2151_state *info = (ym2151_state *)param;
+@@ -62,6 +68,7 @@ static DEVICE_START( ym2151 )
+ 	info->chip = ym2151_init(device,device->clock(),rate);
+ 	assert_always(info->chip != NULL, "Error creating YM2151 chip");
+ 
++	state_save_register_device_item(device, 0, info->lastreg);
+ 	state_save_register_postload(device->machine, ym2151intf_postload, info);
+ 
+ 	ym2151_set_irq_handler(info->chip,info->intf->irqhandler);
+diff --git a/src/emu/sound/2151intf.h b/src/emu/sound/2151intf.h
+index a6f2c65..565a01b 100644
+--- a/src/emu/sound/2151intf.h
++++ b/src/emu/sound/2151intf.h
+@@ -12,6 +12,9 @@ struct _ym2151_interface
+ 	write8_device_func portwritehandler;
+ };
+ 
++/* the chip of a device, for the timers in ym2151.c */
++void *ym2151_get_chip(running_device *device);
++
+ READ8_DEVICE_HANDLER( ym2151_r );
+ WRITE8_DEVICE_HANDLER( ym2151_w );
+ 
+diff --git a/src/emu/sound/c140.c b/src/emu/sound/c140.c
+index 1db89b0..b070b7e 100644
+--- a/src/emu/sound/c140.c
++++ b/src/emu/sound/c140.c
+@@ -492,6 +492,27 @@ static DEVICE_START( c140 )
+ 		for(i=0;i<MAX_VOICE;i++) init_voice( &info->voi[i] );
+ 	}
+ 
++	/* rvol, lvol and frequency are not used while playing */
++	state_save_register_device_item_array(device, 0, info->REG);
++	{
++		int i;
++		for(i=0;i<MAX_VOICE;i++)
++		{
++			VOICE *v = &info->voi[i];
++			state_save_register_device_item(device, i, v->ptoffset);
++			state_save_register_device_item(device, i, v->pos);
++			state_save_register_device_item(device, i, v->key);
++			state_save_register_device_item(device, i, v->lastdt);
++			state_save_register_device_item(device, i, v->prevdt);
++			state_save_register_device_item(device, i, v->dltdt);
++			state_save_register_device_item(device, i, v->bank);
++			state_save_register_device_item(device, i, v->mode);
++			state_save_register_device_item(device, i, v->sample_start);
++			state_save_register_device_item(device, i, v->sample_end);
++			state_save_register_device_item(device, i, v->sample_loop);
++		}
++	}
++
+ 	/* allocate a pair of buffers to mix into - 1 second's worth should be more than enough */
+ 	info->mixer_buffer_left = auto_alloc_array(device->machine, int16_t, 2 * info->sample_rate);
+ 	info->mixer_buffer_right = info->mixer_buffer_left + info->sample_rate;
+diff --git a/src/emu/sound/c352.c b/src/emu/sound/c352.c
+index 42cdc4a..4f05e26 100644
+--- a/src/emu/sound/c352.c
++++ b/src/emu/sound/c352.c
+@@ -521,6 +521,7 @@ static void c352_init(c352_state *info, running_device *device)
+ 	info->mseq_reg = 0x12345678;
+ 
+ 	// register save state info
++	state_save_register_device_item(device, 0, info->mseq_reg);
+ 	for (i = 0; i < 32; i++)
+ 	{
+ 		state_save_register_device_item(device, i, info->c352_ch[i].vol_l);
+diff --git a/src/emu/sound/discrete.c b/src/emu/sound/discrete.c
+index ad717f0..704e864 100644
+--- a/src/emu/sound/discrete.c
++++ b/src/emu/sound/discrete.c
+@@ -68,6 +68,7 @@ static node_description *discrete_find_node(const discrete_info *info, int node)
+ static DEVICE_RESET( discrete );
+ static STREAM_UPDATE( discrete_stream_update );
+ static STREAM_UPDATE( buffer_stream_update );
++static STATE_POSTLOAD( discrete_postload );
+ 
+ /*************************************
+  *
+@@ -460,6 +461,11 @@ static DEVICE_START( discrete )
+ 	/* initialize the node data */
+ 	init_nodes(info, info->block_list, device);
+ 
++	/* the node contexts hold values that depend on the sample rate */
++	info->state_sample_rate = info->sample_rate;
++	state_save_register_device_item(device, 0, info->state_sample_rate);
++	state_save_register_postload(device->machine, discrete_postload, info);
++
+ 	/* now go back and find pointers to all input nodes */
+ 	find_input_nodes(info);
+ 
+@@ -665,6 +671,124 @@ static STREAM_UPDATE( discrete_stream_update )
+ }
+ 
+ 
++/*************************************
++ *
++ *  Save state support
++ *
++ *************************************/
++
++/* Parts of the node contexts that must not be saved: pointers, which a load has to leave alone,
++ * and big tables that never change after the reset.  Everything else is saved.
++ * The entries of one module must be in the order of their offsets.
++ */
++struct discrete_context_range
++{
++	int		type;
++	size_t	start;
++	size_t	length;
++};
++
++#define CONTEXT_FIELD(_type, _struct, _field)	{ _type, offsetof(struct _struct, _field), structsizeof(struct _struct, _field) }
++
++static const struct discrete_context_range context_not_saved[] =
++{
++	/* follows the input port */
++	{ DSS_ADJUSTMENT, 0, sizeof(struct dss_adjustment_context) },
++	CONTEXT_FIELD(DSS_INPUT_DATA,   dss_input_context, ptr),
++	CONTEXT_FIELD(DSS_INPUT_DATA,   dss_input_context, buffer_stream),
++	CONTEXT_FIELD(DSS_INPUT_LOGIC,  dss_input_context, ptr),
++	CONTEXT_FIELD(DSS_INPUT_LOGIC,  dss_input_context, buffer_stream),
++	CONTEXT_FIELD(DSS_INPUT_NOT,    dss_input_context, ptr),
++	CONTEXT_FIELD(DSS_INPUT_NOT,    dss_input_context, buffer_stream),
++	CONTEXT_FIELD(DSS_INPUT_PULSE,  dss_input_context, ptr),
++	CONTEXT_FIELD(DSS_INPUT_PULSE,  dss_input_context, buffer_stream),
++	CONTEXT_FIELD(DSS_INPUT_STREAM, dss_input_context, ptr),
++	CONTEXT_FIELD(DSS_INPUT_STREAM, dss_input_context, buffer_stream),
++	CONTEXT_FIELD(DSS_INPUT_BUFFER, dss_input_context, ptr),
++	CONTEXT_FIELD(DSS_INPUT_BUFFER, dss_input_context, buffer_stream),
++	CONTEXT_FIELD(DSS_INVERTER_OSC, dss_inverter_osc_context, tf_tab),
++	/* the pointers r1 to r8 */
++	{ DSS_OP_AMP_OSC, offsetof(struct dss_op_amp_osc_context, r1), offsetof(struct dss_op_amp_osc_context, type) },
++	{ DST_COMP_ADDER, 0, sizeof(struct dst_comp_adder_context) },
++	CONTEXT_FIELD(DST_MIXER,        dst_mixer_context, r_node),
++	CONTEXT_FIELD(DSD_555_ASTBL,    dsd_555_astbl_context, v_charge_node),
++	/* must be the last one */
++	{ DSS_NULL, 0, 0 }
++};
++
++static void register_node_context(running_device *device, const node_description *node)
++{
++	const struct discrete_context_range *skip;
++	uint8_t *context = (uint8_t *)node->context;
++	size_t start = 0;
++
++	for (skip = context_not_saved; ; skip++)
++	{
++		int is_last = (skip->type == DSS_NULL);
++
++		if (is_last || skip->type == node->block->type)
++		{
++			size_t end = is_last ? node->module->contextsize : skip->start;
++
++			/* register what is between the previous skipped part and this one */
++			if (end > start)
++			{
++				astring name;
++				name.printf("node->context+%d", (int)start);
++				state_save_register_memory(device->machine, device->name(), device->tag(), node->block->node, name.cstr(),
++						context + start, 1, end - start, __FILE__, __LINE__);
++			}
++			start = skip->start + skip->length;
++		}
++
++		if (is_last)
++			break;
++	}
++}
++
++static STATE_POSTLOAD( discrete_postload )
++{
++	discrete_info *info = (discrete_info *)param;
++	const linked_list_entry *entry;
++
++	if (info->state_sample_rate == info->sample_rate)
++		return;
++
++	/* The state was made at another sample rate, so its filter exponents and step sizes are wrong here.
++     * Compute them again with a reset, but keep the outputs.
++     */
++	for (entry = info->node_list; entry != NULL; entry = entry->next)
++	{
++		node_description *node = (node_description *) entry->ptr;
++		double output[DISCRETE_MAX_OUTPUTS];
++
++		if (node->block->node == NODE_SPECIAL || node->module->contextsize == 0 || node->module->reset == NULL)
++			continue;
++
++		switch (node->block->type)
++		{
++			/* nothing in these depends on the sample rate */
++			case DSS_ADJUSTMENT:
++			case DSS_INPUT_DATA:
++			case DSS_INPUT_LOGIC:
++			case DSS_INPUT_NOT:
++			case DSS_INPUT_PULSE:
++			case DSS_INPUT_STREAM:
++			case DSS_INPUT_BUFFER:
++			case DST_COMP_ADDER:
++				break;
++
++			default:
++				memcpy(output, node->output, sizeof(output));
++				(*node->module->reset)(node);
++				memcpy(node->output, output, sizeof(output));
++				break;
++		}
++	}
++	info->state_sample_rate = info->sample_rate;
++}
++
++
+ /*************************************
+  *
+  *  First pass init of nodes
+@@ -820,7 +944,11 @@ static void init_nodes(discrete_info *info, const linked_list_entry *block_list,
+ 
+ 		/* and register save state */
+ 		if (node->block->node != NODE_SPECIAL)
++		{
+ 			state_save_register_device_item_array(device, node->block->node, node->output);
++			if (node->module->contextsize != 0)
++				register_node_context(device, node);
++		}
+ 	}
+ 
+ 	if (!has_tasks)
+diff --git a/src/emu/sound/discrete.h b/src/emu/sound/discrete.h
+index d2d837c..be7976f 100644
+--- a/src/emu/sound/discrete.h
++++ b/src/emu/sound/discrete.h
+@@ -3799,6 +3799,7 @@ struct _discrete_info
+ 	int					sample_rate;
+ 	double				sample_time;
+ 	double				neg_sample_time;
++	int					state_sample_rate;	/* sample rate the node contexts in a save state belong to */
+ 
+ 	/* internal node tracking */
+ 	node_description **indexed_node;
+diff --git a/src/emu/sound/fm.c b/src/emu/sound/fm.c
+index d42e605..caf2287 100644
+--- a/src/emu/sound/fm.c
++++ b/src/emu/sound/fm.c
+@@ -1683,14 +1683,21 @@ static void FMsave_state_channel(running_device *device,FM_CH *CH,int num_ch)
+ 	{
+ 		/* channel */
+ 		state_save_register_device_item_array(device, ch, CH->op1_out);
++		state_save_register_device_item(device, ch, CH->mem_value);
+ 		state_save_register_device_item(device, ch, CH->fc);
++		state_save_register_device_item(device, ch, CH->kcode);
+ 		/* slots */
+ 		for(slot=0;slot<4;slot++)
+ 		{
+ 			FM_SLOT *SLOT = &CH->SLOT[slot];
++			state_save_register_device_item(device, ch * 4 + slot, SLOT->ksr);
+ 			state_save_register_device_item(device, ch * 4 + slot, SLOT->phase);
++			state_save_register_device_item(device, ch * 4 + slot, SLOT->Incr);
+ 			state_save_register_device_item(device, ch * 4 + slot, SLOT->state);
+ 			state_save_register_device_item(device, ch * 4 + slot, SLOT->volume);
++			state_save_register_device_item(device, ch * 4 + slot, SLOT->vol_out);
++			state_save_register_device_item(device, ch * 4 + slot, SLOT->ssgn);
++			state_save_register_device_item(device, ch * 4 + slot, SLOT->key);
+ 		}
+ 	}
+ }
+@@ -2195,6 +2202,11 @@ void ym2203_reset_chip(void *chip)
+ 	/* reset OPerator paramater */
+ 	for(i = 0xb2 ; i >= 0x30 ; i-- ) OPNWriteReg(OPN,i,0);
+ 	for(i = 0x26 ; i >= 0x20 ; i-- ) OPNWriteReg(OPN,i,0);
++
++	/* keep the register copy in step with the writes above, the state postload replays it */
++	/* (the reset of the SSG section leaves its two port registers alone) */
++	memset(&F2203->REGS[0x00], 0, 0x0e);
++	memset(&F2203->REGS[0x10], 0, 0xf0);
+ }
+ 
+ #ifdef __STATE_H__
+@@ -2203,21 +2215,37 @@ void ym2203_postload(void *chip)
+ 	if (chip)
+ 	{
+ 		YM2203 *F2203 = (YM2203 *)chip;
+-		int r;
++		FM_ST *ST = &F2203->OPN.ST;
++		int32_t Incr[3];
++		uint8_t ssgn[3][4];
++		int r,c,s;
+ 
+ 		/* prescaler */
+ 		OPNPrescaler_w(&F2203->OPN,1,1);
+ 
+-		/* SSG registers */
+-		for(r=0;r<16;r++)
++		/* SSG registers : the SSG section saves its complete state itself, and writing the */
++		/* envelope shape would restart the envelope. Only show the output ports to the driver again. */
++		for(r=14;r<16;r++)
++			if( F2203->REGS[7] & ((r == 14) ? 0x40 : 0x80) )
++			{
++				(*ST->SSG->write)(ST->param,0,r);
++				(*ST->SSG->write)(ST->param,1,F2203->REGS[r]);
++				/* and select the register that was selected before */
++				if( ST->address < 16 )
++					(*ST->SSG->write)(ST->param,0,ST->address);
++			}
++
++		/* the register writes below touch these, keep the loaded values */
++		for(c=0;c<3;c++)
+ 		{
+-			(*F2203->OPN.ST.SSG->write)(F2203->OPN.ST.param,0,r);
+-			(*F2203->OPN.ST.SSG->write)(F2203->OPN.ST.param,1,F2203->REGS[r]);
++			Incr[c] = F2203->CH[c].SLOT[SLOT1].Incr;
++			for(s=0;s<4;s++)
++				ssgn[c][s] = F2203->CH[c].SLOT[s].ssgn;
+ 		}
+ 
+ 		/* OPN registers */
+ 		/* DT / MULTI , TL , KS / AR , AMON / DR , SR , SL / RR , SSG-EG */
+-		for(r=0x30;r<0x9e;r++)
++		for(r=0x30;r<=0x9e;r++)
+ 			if((r&3) != 3)
+ 				OPNWriteReg(&F2203->OPN,r,F2203->REGS[r]);
+ 		/* FB / CONNECT , L / R / AMS / PMS */
+@@ -2225,6 +2253,13 @@ void ym2203_postload(void *chip)
+ 			if((r&3) != 3)
+ 				OPNWriteReg(&F2203->OPN,r,F2203->REGS[r]);
+ 
++		for(c=0;c<3;c++)
++		{
++			F2203->CH[c].SLOT[SLOT1].Incr = Incr[c];
++			for(s=0;s<4;s++)
++				F2203->CH[c].SLOT[s].ssgn = ssgn[c][s];
++		}
++
+ 		/* channels */
+ 		/*FM_channel_postload(F2203->CH,3);*/
+ 	}
+@@ -2239,6 +2274,9 @@ static void YM2203_save_state(YM2203 *F2203, running_device *device)
+ 	state_save_register_device_item_array (device, 0, F2203->OPN.SL3.fc);
+ 	state_save_register_device_item  (device, 0, F2203->OPN.SL3.fn_h);
+ 	state_save_register_device_item_array  (device, 0, F2203->OPN.SL3.kcode);
++	/* envelope generator */
++	state_save_register_device_item  (device, 0, F2203->OPN.eg_cnt);
++	state_save_register_device_item  (device, 0, F2203->OPN.eg_timer);
+ }
+ #endif /* _STATE_H */
+ 
+diff --git a/src/emu/sound/fm2612.c b/src/emu/sound/fm2612.c
+index 7e9b089..881f08b 100644
+--- a/src/emu/sound/fm2612.c
++++ b/src/emu/sound/fm2612.c
+@@ -1688,14 +1688,22 @@ static void FMsave_state_channel(running_device *device,FM_CH *CH,int num_ch)
+ 	{
+ 		/* channel */
+ 		state_save_register_device_item_array(device, ch, CH->op1_out);
++		state_save_register_device_item(device, ch, CH->mem_value);
+ 		state_save_register_device_item(device, ch, CH->fc);
++		state_save_register_device_item(device, ch, CH->kcode);
++		state_save_register_device_item(device, ch, CH->block_fnum);
+ 		/* slots */
+ 		for(slot=0;slot<4;slot++)
+ 		{
+ 			FM_SLOT *SLOT = &CH->SLOT[slot];
++			state_save_register_device_item(device, ch * 4 + slot, SLOT->ksr);
+ 			state_save_register_device_item(device, ch * 4 + slot, SLOT->phase);
++			state_save_register_device_item(device, ch * 4 + slot, SLOT->Incr);
+ 			state_save_register_device_item(device, ch * 4 + slot, SLOT->state);
+ 			state_save_register_device_item(device, ch * 4 + slot, SLOT->volume);
++			state_save_register_device_item(device, ch * 4 + slot, SLOT->vol_out);
++			state_save_register_device_item(device, ch * 4 + slot, SLOT->ssgn);
++			state_save_register_device_item(device, ch * 4 + slot, SLOT->key);
+ 		}
+ 	}
+ }
+@@ -2320,21 +2328,30 @@ void ym2612_postload(void *chip)
+ 	if (chip)
+ 	{
+ 		YM2612 *F2612 = (YM2612 *)chip;
+-		int r;
++		int32_t Incr[6][4];
++		uint32_t vol_out[6][4];
++		uint8_t state[6][4];
++		int r,c,s;
++
++		/* the register writes below touch these, keep the loaded values */
++		for(c=0;c<6;c++)
++			for(s=0;s<4;s++)
++			{
++				Incr[c][s]    = F2612->CH[c].SLOT[s].Incr;
++				vol_out[c][s] = F2612->CH[c].SLOT[s].vol_out;
++				state[c][s]   = F2612->CH[c].SLOT[s].state;
++			}
+ 
+-		/* DAC data & port */
+-		F2612->dacout = ((int)F2612->REGS[0x2a] - 0x80) << 6;	/* level unknown */
+-		F2612->dacen  = F2612->REGS[0x2d] & 0x80;
+ 		/* OPN registers */
+ 		/* DT / MULTI , TL , KS / AR , AMON / DR , SR , SL / RR , SSG-EG */
+-		for(r=0x30;r<0x9e;r++)
++		for(r=0x30;r<=0x9e;r++)
+ 			if((r&3) != 3)
+ 			{
+ 				OPNWriteReg(&F2612->OPN,r,F2612->REGS[r]);
+ 				OPNWriteReg(&F2612->OPN,r|0x100,F2612->REGS[r|0x100]);
+ 			}
+ 		/* FB / CONNECT , L / R / AMS / PMS */
+-		for(r=0xb0;r<0xb6;r++)
++		for(r=0xb0;r<=0xb6;r++)
+ 			if((r&3) != 3)
+ 			{
+ 				OPNWriteReg(&F2612->OPN,r,F2612->REGS[r]);
+@@ -2342,6 +2359,13 @@ void ym2612_postload(void *chip)
+ 			}
+ 		/* channels */
+ 		/*FM_channel_postload(F2612->CH,6);*/
++		for(c=0;c<6;c++)
++			for(s=0;s<4;s++)
++			{
++				F2612->CH[c].SLOT[s].Incr    = Incr[c][s];
++				F2612->CH[c].SLOT[s].vol_out = vol_out[c][s];
++				F2612->CH[c].SLOT[s].state   = state[c][s];
++			}
+ 	}
+ }
+ 
+@@ -2354,8 +2378,22 @@ static void YM2612_save_state(YM2612 *F2612, running_device *device)
+ 	state_save_register_device_item_array(device, 0, F2612->OPN.SL3.fc);
+ 	state_save_register_device_item(device, 0, F2612->OPN.SL3.fn_h);
+ 	state_save_register_device_item_array(device, 0, F2612->OPN.SL3.kcode);
++	state_save_register_device_item_array(device, 0, F2612->OPN.SL3.block_fnum);
++	state_save_register_device_item(device, 0, F2612->OPN.SL3.key_csm);
++	/* envelope generator */
++	state_save_register_device_item(device, 0, F2612->OPN.eg_cnt);
++	state_save_register_device_item(device, 0, F2612->OPN.eg_timer);
++	/* LFO */
++	state_save_register_device_item(device, 0, F2612->OPN.lfo_cnt);
++	state_save_register_device_item(device, 0, F2612->OPN.lfo_timer);
++	state_save_register_device_item(device, 0, F2612->OPN.lfo_timer_overflow);
++	state_save_register_device_item(device, 0, F2612->OPN.LFO_AM);
++	state_save_register_device_item(device, 0, F2612->OPN.LFO_PM);
+ 	/* address register1 */
+ 	state_save_register_device_item(device, 0, F2612->addr_A1);
++	/* DAC */
++	state_save_register_device_item(device, 0, F2612->dacen);
++	state_save_register_device_item(device, 0, F2612->dacout);
+ }
+ #endif /* _STATE_H */
+ 
+@@ -2439,6 +2477,14 @@ void ym2612_reset_chip(void *chip)
+ 		OPNWriteReg(OPN,i|0x100,0);
+ 	}
+ 
++	/* keep the register copy in step with the writes above, the state postload replays it */
++	memset(F2612->REGS, 0, sizeof(F2612->REGS));
++	for(i = 0xb6 ; i >= 0xb4 ; i-- )
++	{
++		F2612->REGS[i      ] = 0xc0;
++		F2612->REGS[i|0x100] = 0xc0;
++	}
++
+ 	/* DAC mode clear */
+ 	F2612->dacen = 0;
+ 	F2612->dacout = 0;
+diff --git a/src/emu/sound/k053260.c b/src/emu/sound/k053260.c
+index 53ce9b0..0bf7132 100644
+--- a/src/emu/sound/k053260.c
++++ b/src/emu/sound/k053260.c
+@@ -236,6 +236,22 @@ static DEVICE_START( k053260 )
+ 	/* setup SH1 timer if necessary */
+ 	if ( ic->intf->irq )
+ 		timer_pulse( device->machine, attotime_mul(ATTOTIME_IN_HZ(device->clock()), 32), NULL, 0, ic->intf->irq );
++
++	state_save_register_device_item( device, 0, ic->mode );
++	state_save_register_device_item_array( device, 0, ic->regs );
++	for ( i = 0; i < 4; i++ ) {
++		state_save_register_device_item( device, i, ic->channels[i].rate );
++		state_save_register_device_item( device, i, ic->channels[i].size );
++		state_save_register_device_item( device, i, ic->channels[i].start );
++		state_save_register_device_item( device, i, ic->channels[i].bank );
++		state_save_register_device_item( device, i, ic->channels[i].volume );
++		state_save_register_device_item( device, i, ic->channels[i].play );
++		state_save_register_device_item( device, i, ic->channels[i].pan );
++		state_save_register_device_item( device, i, ic->channels[i].pos );
++		state_save_register_device_item( device, i, ic->channels[i].loop );
++		state_save_register_device_item( device, i, ic->channels[i].ppcm );
++		state_save_register_device_item( device, i, ic->channels[i].ppcm_data );
++	}
+ }
+ 
+ INLINE void check_bounds( k053260_state *ic, int channel ) {
+diff --git a/src/emu/sound/k054539.c b/src/emu/sound/k054539.c
+index 252983b..90a2d57 100644
+--- a/src/emu/sound/k054539.c
++++ b/src/emu/sound/k054539.c
+@@ -548,8 +548,18 @@ static void k054539_init_chip(running_device *device, k054539_state *info)
+ 	info->stream = stream_create(device, 0, 2, device->clock(), info, k054539_update);
+ 
+ 	state_save_register_device_item_array(device, 0, info->regs);
+-	state_save_register_device_item_pointer(device, 0, info->ram,  0x4000);
++	/* the reverb buffer is 0x4000 shorts, the CPU sees only the first half of it */
++	state_save_register_device_item_pointer(device, 0, info->ram,  0x4000*2);
++	state_save_register_device_item(device, 0, info->reverb_pos);
+ 	state_save_register_device_item(device, 0, info->cur_ptr);
++	state_save_register_device_item_array(device, 0, info->k054539_gain);
++	state_save_register_device_item_2d_array(device, 0, info->k054539_posreg_latch);
++	for(i=0; i<8; i++) {
++		state_save_register_device_item(device, i, info->channels[i].pos);
++		state_save_register_device_item(device, i, info->channels[i].pfrac);
++		state_save_register_device_item(device, i, info->channels[i].val);
++		state_save_register_device_item(device, i, info->channels[i].pval);
++	}
+ }
+ 
+ WRITE8_DEVICE_HANDLER( k054539_w )
+diff --git a/src/emu/sound/msm5232.c b/src/emu/sound/msm5232.c
+index a065f76..fda0b95 100644
+--- a/src/emu/sound/msm5232.c
++++ b/src/emu/sound/msm5232.c
+@@ -781,17 +781,61 @@ static STREAM_UPDATE( MSM5232_update_one )
+ 
+ /* MAME Interface */
+ 
++static STATE_POSTLOAD( msm5232_postload )
++{
++	/* the steps and rate tables depend on the clock, see msm5232_set_clock */
++	msm5232_init_tables((MSM5232 *)param);
++}
++
+ static DEVICE_START( msm5232 )
+ {
+ 	const msm5232_interface *intf = (const msm5232_interface *)device->baseconfig().static_config();
+ 	int rate = device->clock()/CLOCK_RATE_DIVIDER;
+ 	MSM5232 *chip = get_safe_token(device);
++	int voicenum;
+ 
+ 	chip->device = device;
+ 
+ 	msm5232_init(chip, intf, device->clock(), rate);
+ 
+ 	chip->stream = stream_create(device,0,11,rate,chip,MSM5232_update_one);
++
++	/* register for save states (rr_rate is constant) */
++	for (voicenum = 0; voicenum < 8; voicenum++)
++	{
++		VOICE *voi = &chip->voi[voicenum];
++
++		state_save_register_device_item(device, voicenum, voi->mode);
++		state_save_register_device_item(device, voicenum, voi->TG_count_period);
++		state_save_register_device_item(device, voicenum, voi->TG_count);
++		state_save_register_device_item(device, voicenum, voi->TG_cnt);
++		state_save_register_device_item(device, voicenum, voi->TG_out16);
++		state_save_register_device_item(device, voicenum, voi->TG_out8);
++		state_save_register_device_item(device, voicenum, voi->TG_out4);
++		state_save_register_device_item(device, voicenum, voi->TG_out2);
++		state_save_register_device_item(device, voicenum, voi->egvol);
++		state_save_register_device_item(device, voicenum, voi->eg_sect);
++		state_save_register_device_item(device, voicenum, voi->counter);
++		state_save_register_device_item(device, voicenum, voi->eg);
++		state_save_register_device_item(device, voicenum, voi->eg_arm);
++		state_save_register_device_item(device, voicenum, voi->ar_rate);
++		state_save_register_device_item(device, voicenum, voi->dr_rate);
++		state_save_register_device_item(device, voicenum, voi->pitch);
++		state_save_register_device_item(device, voicenum, voi->GF);
++	}
++	state_save_register_device_item_array(device, 0, chip->EN_out16);
++	state_save_register_device_item_array(device, 0, chip->EN_out8);
++	state_save_register_device_item_array(device, 0, chip->EN_out4);
++	state_save_register_device_item_array(device, 0, chip->EN_out2);
++	state_save_register_device_item(device, 0, chip->noise_cnt);
++	state_save_register_device_item(device, 0, chip->noise_rng);
++	state_save_register_device_item(device, 0, chip->noise_clocks);
++	state_save_register_device_item(device, 0, chip->control1);
++	state_save_register_device_item(device, 0, chip->control2);
++	state_save_register_device_item(device, 0, chip->gate);
++	state_save_register_device_item(device, 0, chip->clock);
++	state_save_register_device_item(device, 0, chip->rate);
++	state_save_register_postload(device->machine, msm5232_postload, chip);
+ }
+ 
+ void msm5232_set_clock(running_device *device, int clock)
+diff --git a/src/emu/sound/multipcm.c b/src/emu/sound/multipcm.c
+index 232e0c0..9862b84 100644
+--- a/src/emu/sound/multipcm.c
++++ b/src/emu/sound/multipcm.c
+@@ -78,6 +78,7 @@ struct _SLOT
+ 	unsigned char Regs[8];
+ 	int Playing;
+ 	struct _Sample *Sample;
++	unsigned char SampleNum;	//index of Sample, latched at key on (Regs[1] can change afterwards)
+ 	unsigned int Base;
+ 	unsigned int offset;
+ 	unsigned int step;
+@@ -355,7 +356,8 @@ static void WriteSlot(MultiPCM *ptChip,struct _SLOT *slot,int reg,unsigned char
+ 			{
+ 				if(data&0x80)		//KeyOn
+ 				{
+-					slot->Sample=ptChip->Samples+slot->Regs[1];
++					slot->SampleNum=slot->Regs[1];
++					slot->Sample=ptChip->Samples+slot->SampleNum;
+ 					slot->Playing=1;
+ 					slot->Base=slot->Sample->Start;
+ 					slot->offset=0;
+@@ -495,6 +497,24 @@ READ8_DEVICE_HANDLER( multipcm_r )
+ 	return 0;
+ }
+ 
++static STATE_POSTLOAD( multipcm_postload )
++{
++	MultiPCM *ptChip = (MultiPCM *)param;
++	int i;
++
++	//the sample and LFO tables are constant, only the pointers into them have to be rebuilt
++	for(i=0;i<28;++i)
++	{
++		struct _SLOT *slot=ptChip->Slots+i;
++
++		slot->Sample=ptChip->Samples+slot->SampleNum;
++		slot->PLFO.table=PLFO_TRI;
++		slot->PLFO.scale=PSCALES[slot->Regs[6]&7];
++		slot->ALFO.table=ALFO_TRI;
++		slot->ALFO.scale=ASCALES[slot->Regs[7]&7];
++	}
++}
++
+ static DEVICE_START( multipcm )
+ {
+ 	MultiPCM *ptChip = get_safe_token(device);
+@@ -619,6 +639,7 @@ static DEVICE_START( multipcm )
+ 		state_save_register_device_item(device, i, ptChip->Slots[i].Num);
+ 		state_save_register_device_item_array(device, i, ptChip->Slots[i].Regs);
+ 		state_save_register_device_item(device, i, ptChip->Slots[i].Playing);
++		state_save_register_device_item(device, i, ptChip->Slots[i].SampleNum);
+ 		state_save_register_device_item(device, i, ptChip->Slots[i].Base);
+ 		state_save_register_device_item(device, i, ptChip->Slots[i].offset);
+ 		state_save_register_device_item(device, i, ptChip->Slots[i].step);
+@@ -640,6 +661,7 @@ static DEVICE_START( multipcm )
+ 		state_save_register_device_item(device, i, ptChip->Slots[i].ALFO.phase);
+ 		state_save_register_device_item(device, i, ptChip->Slots[i].ALFO.phase_step);
+ 	}
++	state_save_register_postload(device->machine, multipcm_postload, ptChip);
+ 
+ 	LFO_Init();
+ }
+diff --git a/src/emu/sound/okim6295.c b/src/emu/sound/okim6295.c
+index fc01f9d..3583b99 100644
+--- a/src/emu/sound/okim6295.c
++++ b/src/emu/sound/okim6295.c
+@@ -207,7 +207,9 @@ void okim6295_device::device_reset()
+ 
+ void okim6295_device::device_post_load()
+ {
+-	set_bank_base(m_bank_offs);
++	// the voices are the loaded ones, but the bank is still the old one, so
++	// don't generate anything here
++	set_bank_base(m_bank_offs, true);
+ }
+ 
+ 
+@@ -249,10 +251,11 @@ void okim6295_device::stream_generate(stream_sample_t **inputs, stream_sample_t
+ //  assumes multiple 256k banks
+ //-------------------------------------------------
+ 
+-void okim6295_device::set_bank_base(offs_t base)
++void okim6295_device::set_bank_base(offs_t base, bool dont_update_stream)
+ {
+ 	// flush out anything pending
+-	stream_update(m_stream);
++	if (!dont_update_stream)
++		stream_update(m_stream);
+ 
+ 	// if we are setting a non-zero base, and we have no bank, allocate one
+ 	if (!m_bank_installed && base != 0)
+diff --git a/src/emu/sound/okim6295.h b/src/emu/sound/okim6295.h
+index ac751e7..bcc835c 100644
+--- a/src/emu/sound/okim6295.h
++++ b/src/emu/sound/okim6295.h
+@@ -119,7 +119,7 @@ class okim6295_device : public device_t,
+ 	okim6295_device(running_machine &_machine, const okim6295_device_config &config);
+ 
+ public:
+-	void set_bank_base(offs_t base);
++	void set_bank_base(offs_t base, bool dont_update_stream = false);
+ 	void set_pin7(int pin7);
+ 
+ 	uint8_t status_read();
+diff --git a/src/emu/sound/st0016.c b/src/emu/sound/st0016.c
+index 4f297bd..77459b6 100644
+--- a/src/emu/sound/st0016.c
++++ b/src/emu/sound/st0016.c
+@@ -144,6 +144,11 @@ static DEVICE_START( st0016 )
+ 	info->sound_ram = intf->p_soundram;
+ 
+ 	info->stream = stream_create(device, 0, 2, 44100, info, st0016_update);
++
++	state_save_register_device_item_array(device, 0, info->vpos);
++	state_save_register_device_item_array(device, 0, info->frac);
++	state_save_register_device_item_array(device, 0, info->lponce);
++	state_save_register_device_item_array(device, 0, info->regs);
+ }
+ 
+ 
+diff --git a/src/emu/sound/vrender0.c b/src/emu/sound/vrender0.c
+index 5191ec6..caf5749 100644
+--- a/src/emu/sound/vrender0.c
++++ b/src/emu/sound/vrender0.c
+@@ -113,7 +113,9 @@ static DEVICE_START( vrender0 )
+ 
+ 	VR0->stream = stream_create(device, 0, 2, 44100, VR0, VR0_Update);
+ 
+-	state_save_register_device_item_array(device, 0, VR0->SOUNDREGS);
++	/* only the first 0x2000 bytes can ever change: the CPU window is 0x1000 bytes
++       and the renderer touches at most 256 channels of 0x20 bytes */
++	state_save_register_device_item_pointer(device, 0, VR0->SOUNDREGS, 0x2000/4);
+ }
+ 
+ WRITE32_DEVICE_HANDLER(vr0_snd_write)
+diff --git a/src/emu/sound/ym2151.c b/src/emu/sound/ym2151.c
+index f7030ed..c4e879c 100644
+--- a/src/emu/sound/ym2151.c
++++ b/src/emu/sound/ym2151.c
+@@ -7,6 +7,7 @@
+ #include "emu.h"
+ #include "streams.h"
+ #include "ym2151.h"
++#include "2151intf.h"
+ 
+ 
+ /* undef this to not use MAME timer system */
+@@ -780,7 +781,7 @@ INLINE void envelope_KONKOFF(YM2151Operator * op, int v)
+ 
+ static TIMER_CALLBACK( irqAon_callback )
+ {
+-	YM2151 *chip = (YM2151 *)ptr;
++	YM2151 *chip = (YM2151 *)ym2151_get_chip((running_device *)ptr);	/* the device, so that the timer can go into a save state */
+ 	int oldstate = chip->irqlinestate;
+ 
+ 	chip->irqlinestate |= 1;
+@@ -790,7 +791,7 @@ static TIMER_CALLBACK( irqAon_callback )
+ 
+ static TIMER_CALLBACK( irqBon_callback )
+ {
+-	YM2151 *chip = (YM2151 *)ptr;
++	YM2151 *chip = (YM2151 *)ym2151_get_chip((running_device *)ptr);	/* the device, so that the timer can go into a save state */
+ 	int oldstate = chip->irqlinestate;
+ 
+ 	chip->irqlinestate |= 2;
+@@ -800,7 +801,7 @@ static TIMER_CALLBACK( irqBon_callback )
+ 
+ static TIMER_CALLBACK( irqAoff_callback )
+ {
+-	YM2151 *chip = (YM2151 *)ptr;
++	YM2151 *chip = (YM2151 *)ym2151_get_chip((running_device *)ptr);	/* the device, so that the timer can go into a save state */
+ 	int oldstate = chip->irqlinestate;
+ 
+ 	chip->irqlinestate &= ~1;
+@@ -810,7 +811,7 @@ static TIMER_CALLBACK( irqAoff_callback )
+ 
+ static TIMER_CALLBACK( irqBoff_callback )
+ {
+-	YM2151 *chip = (YM2151 *)ptr;
++	YM2151 *chip = (YM2151 *)ym2151_get_chip((running_device *)ptr);	/* the device, so that the timer can go into a save state */
+ 	int oldstate = chip->irqlinestate;
+ 
+ 	chip->irqlinestate &= ~2;
+@@ -826,7 +827,7 @@ static TIMER_CALLBACK( timer_callback_a )
+ 	if (chip->irq_enable & 0x04)
+ 	{
+ 		chip->status |= 1;
+-		timer_set(machine, attotime_zero,chip,0,irqAon_callback);
++		timer_set(machine, attotime_zero,chip->device,0,irqAon_callback);
+ 	}
+ 	if (chip->irq_enable & 0x80)
+ 		chip->csm_req = 2;		/* request KEY ON / KEY OFF sequence */
+@@ -839,7 +840,7 @@ static TIMER_CALLBACK( timer_callback_b )
+ 	if (chip->irq_enable & 0x08)
+ 	{
+ 		chip->status |= 2;
+-		timer_set(machine, attotime_zero,chip,0,irqBon_callback);
++		timer_set(machine, attotime_zero,chip->device,0,irqBon_callback);
+ 	}
+ }
+ #if 0
+@@ -1100,7 +1101,7 @@ void ym2151_write_reg(void *_chip, int r, int v)
+ 			{
+ #ifdef USE_MAME_TIMERS
+ 				chip->status &= ~1;
+-				timer_set(chip->device->machine, attotime_zero,chip,0,irqAoff_callback);
++				timer_set(chip->device->machine, attotime_zero,chip->device,0,irqAoff_callback);
+ #else
+ 				int oldstate = chip->status & 3;
+ 				chip->status &= ~1;
+@@ -1112,7 +1113,7 @@ void ym2151_write_reg(void *_chip, int r, int v)
+ 			{
+ #ifdef USE_MAME_TIMERS
+ 				chip->status &= ~2;
+-				timer_set(chip->device->machine, attotime_zero,chip,0,irqBoff_callback);
++				timer_set(chip->device->machine, attotime_zero,chip->device,0,irqBoff_callback);
+ #else
+ 				int oldstate = chip->status & 3;
+ 				chip->status &= ~2;

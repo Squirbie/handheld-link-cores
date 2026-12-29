@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # hb_dsperate.py - DSperate helper that runs before and after a game.
+#   2026-12-29: when copying the save before a game fails (card full), the newer DraStic save is kept after the game; the save
+#   of that session goes to the backup folder.
 """(2026-10-12): DSperate 켜기 전·끈 뒤 도우미
 기기: /userdata/system/configs/dsperate/hb_dsperate.py
 hb_dsperate_run.sh 가 부른다.
@@ -15,6 +17,8 @@ hb_dsperate_run.sh 가 부른다.
 
 바꾸기 전 파일은 /userdata/saves/nds/dsperate/backup/<롬이름>.<sav|dsv>.<시각> 에 남기고, 게임·종류마다 최근 5개만 둔다.
 0바이트 파일은 없는 것으로 본다(덮어쓰지도, 퍼뜨리지도 않음). 카드에 쓸 때마다 fsync(exFAT 카드는 해야 리셋에도 남음).
+(12/29) 켜기 전 맞추기가 실패해(카드가 꽉 참 등) .sav 가 옛것이거나 없는 채로 켜지면, 끈 뒤 그 .sav 가 더 나아간 .dsv 를 덮었음
+  → pre 가 3 을 돌려주고 post 가 그 값을 받으면 .dsv 는 그대로 두고 .sav 만 backup 으로 옮김. 꼬리만 있는 .dsv 도 없는 것으로 봄.
 """
 import glob
 import os
@@ -57,11 +61,18 @@ def has(p):
 
 def put(p, data):
     tmp = p + '.hbtmp'
-    with open(tmp, 'wb') as f:
-        f.write(data)
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(tmp, p)
+    try:
+        with open(tmp, 'wb') as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, p)
+    except OSError:                       # 쓰다 만 것이 카드 자리를 차지하지 않게
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
     try:
         fd = os.open(os.path.dirname(p), os.O_RDONLY)
         os.fsync(fd)
@@ -70,13 +81,18 @@ def put(p, data):
         pass
 
 
-def backup(p, kind, base):
+def backup(p, kind, base, move=False):
     if not has(p):
         return
     os.makedirs(BAK_DIR, exist_ok=True)
-    put(os.path.join(BAK_DIR, '%s.%s.%s' % (base, kind, time.strftime('%Y%m%d-%H%M%S'))), read(p))
+    new = os.path.join(BAK_DIR, '%s.%s.%s' % (base, kind, time.strftime('%Y%m%d-%H%M%S')))
+    if move:                              # 이름만 바꿈 — 카드가 꽉 차 있어도 됨
+        os.replace(p, new)
+    else:
+        put(new, read(p))
     old = sorted(glob.glob(os.path.join(BAK_DIR, glob.escape(base) + '.' + kind + '.*')))
-    for q in old[:-KEEP]:
+    old = [q for q in old if q != new]    # 시계가 뒤로 가 있어도 방금 남긴 것은 안 지움
+    for q in old[:-(KEEP - 1)]:
         try:
             os.remove(q)
         except OSError:
@@ -123,7 +139,18 @@ def ensure_mac():
     log('mac_suffix = %d (wlan0 %s)' % (want, mac))
 
 
-def sync(when, rom):
+def dsv_first(rom):
+    """(12/29) pre 가 실패했을 때: 지킬 진행이 .dsv 에 있나(.sav 가 없거나, 내용이 다르고 더 새것이 아님)"""
+    base = os.path.splitext(os.path.basename(rom))[0]
+    dsv = os.path.join(DSV_DIR, base + '.dsv')
+    sav = os.path.join(SAV_DIR, base + '.sav')
+    raw = raw_of(read(dsv)) if has(dsv) else b''
+    if not raw:
+        return False
+    return not has(sav) or (read(sav) != raw and os.path.getmtime(sav) <= os.path.getmtime(dsv))
+
+
+def sync(when, rom, stale=False):
     base = os.path.splitext(os.path.basename(rom))[0]
     if not base:
         return
@@ -131,8 +158,8 @@ def sync(when, rom):
     sav = os.path.join(SAV_DIR, base + '.sav')
     os.makedirs(SAV_DIR, exist_ok=True)
     if when == 'pre':
-        if has(dsv):
-            raw = raw_of(read(dsv))
+        raw = raw_of(read(dsv)) if has(dsv) else b''
+        if raw:
             if not has(sav):
                 put(sav, raw)
                 log('DraStic -> DSperate (first time) %s' % base)
@@ -152,15 +179,19 @@ def sync(when, rom):
         if has(sav):
             cur = read(sav)
             if not has(dsv) or raw_of(read(dsv)) != cur:
+                if stale and has(dsv):
+                    backup(sav, 'sav', base, move=True)
+                    log('save sync had failed before this run: DraStic save kept, this run is in backup %s' % base)
+                    return
                 backup(dsv, 'dsv', base)
                 put(dsv, dsv_of(cur))
                 log('DSperate -> DraStic %s' % base)
 
 
 def main():
-    when, rom = (sys.argv[1:] + ['', ''])[:2]
+    when, rom, code = (sys.argv[1:] + ['', '', ''])[:3]
     if when not in ('pre', 'post') or not rom:
-        print('usage: hb_dsperate.py pre|post ROM')
+        print('usage: hb_dsperate.py pre|post ROM [pre 가 돌려준 값]')
         return 2
     if when == 'pre':
         try:
@@ -168,9 +199,15 @@ def main():
         except Exception as e:  # 무선 주소를 못 맞춰도 게임은 켬
             log('mac: %r' % e)
     try:
-        sync(when, rom)
+        sync(when, rom, code == '3')
     except Exception as e:
         log('save sync failed: %r' % e)
+        if when == 'pre':
+            try:
+                if dsv_first(rom):
+                    return 3
+            except OSError as e2:
+                log('save check: %r' % e2)
     return 0
 
 

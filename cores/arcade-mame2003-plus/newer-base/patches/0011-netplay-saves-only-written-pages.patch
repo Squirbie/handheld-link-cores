@@ -1,0 +1,778 @@
+Netplay saves copy only the memory that was written
+
+Rollback netplay saves a state every frame, and with several MB of RAM the copy
+alone took 4ms of the 16.7 (gamshara, 8.4MB, Cortex-A55), though a frame writes
+less than 0.6MB. For a state of 2MB or more in the netplay context the large
+items are now write protected after a save; a fault handler notes the first
+write to each page, and the next save and load copy only the pages written since
+the state that the buffer holds. What a buffer holds is proved by a tag before
+and after the data; without both, everything is copied. See the comment in
+state.c. gamshara, two devices: 50 -> 60 frames a second (with 0010).
+
+Only aarch64 Linux (and Android) follows the pages; elsewhere the states have the
+same layout and are copied whole.
+
+- The palette of the PS1 boards never changes: its 384KB are left out of a state
+  with tags and nothing is rebuilt after a load. It stays in the signature.
+- The PS1 root counters are saved in the form that a load gives them, so a state
+  saved after a rollback is byte for byte the state of the first time.
+- States with tags have version 2: a core without this patch refuses them
+  instead of reading them 20 bytes off. Older states (version 1) still load; if
+  the host loads one of 2MB or more during netplay the other side is
+  disconnected, because its size differs. Load it alone and save it again.
+- state_save_track_stop() must come before memory in the states is freed
+  (end_resource_tracking, retro_unload_game and state_save_reset do it), and no
+  system call may write straight into such memory while a game runs (it would
+  fail with EFAULT): nvram and disk images are read elsewhere.
+
+Checked on the device with a small test frontend: random rollbacks over a ring of
+buffers, some of them replaced, against a full copy after every save and load.
+
+diff --git a/src/common.c b/src/common.c
+index f0af783..0946ac5 100644
+--- a/src/common.c
++++ b/src/common.c
+@@ -1068,6 +1068,8 @@ void begin_resource_tracking(void)
+ 
+ void end_resource_tracking(void)
+ {
++	state_save_track_stop();
++
+ 	/* call everyone who tracks resources to let them know */
+ 	auto_free();
+ 	timer_free();
+diff --git a/src/machine/psx_machine.c b/src/machine/psx_machine.c
+index 0cea0c9..bc0c2c1 100644
+--- a/src/machine/psx_machine.c
++++ b/src/machine/psx_machine.c
+@@ -672,6 +672,10 @@ static void root_presave( void )
+ 		}
+ 		m_p_n_root_saved[ n ] = root_current( n );
+ 		m_p_n_root_frac[ n ] = (UINT32)( ( root_ticks() - m_p_n_root_start[ n ] ) % root_divider( n ) );
++		/* count from here on, as root_postload() does: the same time, and the same state
++		   whether this side has loaded one or not */
++		m_p_n_root_count[ n ] = m_p_n_root_saved[ n ];
++		m_p_n_root_start[ n ] = root_ticks() - m_p_n_root_frac[ n ];
+ 	}
+ }
+ 
+diff --git a/src/mame2003/mame2003.c b/src/mame2003/mame2003.c
+index 7a61597..fe0345d 100644
+--- a/src/mame2003/mame2003.c
++++ b/src/mame2003/mame2003.c
+@@ -177,7 +177,7 @@ void retro_get_system_info(struct retro_system_info *info)
+ #ifndef GIT_VERSION
+ #define GIT_VERSION ""
+ #endif
+-  info->library_version = GIT_VERSION "-hb13";
++  info->library_version = GIT_VERSION "-hb14";
+   info->valid_extensions = "zip";
+   info->need_fullpath = true;
+   info->block_extract = true;
+@@ -497,6 +497,7 @@ void retro_run (void)
+ void retro_unload_game(void)
+ {
+     early_state_drop();
++    state_save_track_stop();
+     mame_done();
+     memset(applied_cpu_clock_scale, 0, sizeof(applied_cpu_clock_scale));
+     /* do we need to be freeing things here? */
+diff --git a/src/palette.c b/src/palette.c
+index f627afe..fbae304 100644
+--- a/src/palette.c
++++ b/src/palette.c
+@@ -8,6 +8,7 @@
+ 
+ #include "driver.h"
+ #include "state.h"
++#include "includes/psx.h"
+ #include <math.h>
+ 
+ #define VERBOSE 0
+@@ -138,6 +139,8 @@ static INLINE void mark_pen_dirty(int pen)
+ 
+ int palette_start(void)
+ {
++	int fixed;
++
+ 	/* init statics */
+ 	adjusted_palette_dirty = 1;
+ 	debug_palette_dirty = 1;
+@@ -185,10 +188,16 @@ int palette_start(void)
+ 	if (palette_alloc())
+ 		return 1;
+ 
+-	/* set up save/restore of the palette */
++	/* set up save/restore of the palette. The PS1 boards draw direct colours: their
++	   palette is what palette_init_psx made and nothing writes it, so 384KB less to
++	   copy each time netplay saves a frame, and no palette to rebuild after a load. */
++	fixed = colormode == DIRECT_15BIT && Machine->drv->init_palette == palette_init_psx;
++	state_save_constant(fixed);
+ 	state_save_register_UINT32("palette", 0, "colors", game_palette, total_colors);
+ 	state_save_register_UINT16("palette", 0, "brightness", pen_brightness, Machine->drv->total_colors);
+-	state_save_register_func_postload(palette_reset);
++	state_save_constant(0);
++	if (!fixed)
++		state_save_register_func_postload(palette_reset);
+ 
+ 	return 0;
+ }
+diff --git a/src/state.c b/src/state.c
+index 7a580ad..b1ca2d6 100644
+--- a/src/state.c
++++ b/src/state.c
+@@ -21,7 +21,8 @@
+ /* Available flags */
+ enum {
+ 	SS_NO_SOUND = 0x01,
+-	SS_MSB_FIRST = 0x02
++	SS_MSB_FIRST = 0x02,
++	SS_TAGGED = 0x04		/* a tag before and after the game data (see "Written pages") */
+ };
+ 
+ /*#define VERBOSE*/
+@@ -68,6 +69,8 @@ typedef struct ss_entry {
+ 	unsigned size;
+ 	int tag;
+ 	unsigned offset;
++	struct ss_track *track;		/* follows the pages written, or 0 */
++	int constant;				/* never changes: not in a tagged state */
+ } ss_entry;
+ 
+ typedef struct ss_module {
+@@ -91,6 +94,343 @@ static int ss_current_tag;
+ static unsigned char *ss_dump_array;
+ static unsigned int ss_dump_size;
+ 
++/*
++	Written pages
++
++	Rollback netplay saves a state every frame in one of its 62 buffers,
++	and with several MB of RAM the copy alone takes a quarter of a 60Hz
++	frame on a small ARM core, though a frame writes only a few hundred
++	KB. So the large items are write protected after a save: the first
++	write to a page faults, the handler notes the page and opens it, and
++	the next save copies only the pages written since the state that the
++	buffer already holds. A load restores only the pages written since
++	the state was made. No code that writes the memory has to help.
++	A page once written stays open and is copied every time: a game
++	writes mostly the same pages, and a fault costs more than the copy.
++	Now and then it is closed again, to see if it is still written.
++
++	What a buffer holds is told by a tag before and after the game data:
++	a number of this session and the count of the save. The frontend
++	replaces a buffer as a whole (a state from the other side, one loaded
++	by the user, zeros), so without both tags everything is copied. The
++	tags are 0 in every state that is not for netplay, and they end with
++	their own CRC, so that they do not change the CRC of the state that
++	netplay compares between the two sides.
++
++	A state with tags also leaves out the items registered as constant.
++	They stay in the signature, so older states with them still load.
++*/
++#define SS_TAG_SIZE		20				/* session, count, CRC */
++#define SS_BIG_STATE	( 2 * 1024 * 1024 )	/* states from this size on have the tags */
++
++#if defined( __linux__ ) && defined( __aarch64__ )
++#define SS_TRACK		1
++#include <errno.h>
++#include <signal.h>
++#include <stdint.h>
++#include <sys/mman.h>
++#include <time.h>
++#include <unistd.h>
++#else
++#define SS_TRACK		0
++#endif
++
++static int ss_tagged;					/* this game's states have the tags */
++static int ss_packed;					/* this state leaves out the constant items */
++static int ss_constant;					/* items registered now are constant */
++static int ss_delta;					/* this save or load uses the written pages */
++static UINT32 ss_from;					/* and the buffer holds the save of this count (0 = none) */
++
++#if SS_TRACK
++
++#define SS_TRACK_MAX	16
++#define SS_TRACK_ITEM	( 64 * 1024 )	/* items from this size on */
++#define SS_WRITTEN_SAVES	256			/* a written page is closed again after this many saves */
++
++enum {
++	SS_CLOSED = 0,						/* read only */
++	SS_OPEN,							/* not written by the game: closed at the next save */
++	SS_WRITTEN							/* written: stays open and is always copied */
++};
++
++typedef struct ss_track {
++	UINT8 *data;						/* the item */
++	size_t size;
++	UINT8 *base;						/* its whole pages */
++	size_t pages;
++	UINT32 *count;						/* the first save after the last write to each page */
++	UINT8 *page;						/* SS_CLOSED, SS_OPEN or SS_WRITTEN */
++	UINT32 next;						/* count of the next save of this item */
++} ss_track;
++
++static ss_track ss_tracks[SS_TRACK_MAX];
++static volatile int ss_track_count;
++static size_t ss_page_size;
++static UINT64 ss_session;
++static UINT32 ss_saves;					/* count of the last save */
++static struct sigaction ss_old_segv;
++
++static void ss_segv(int sig, siginfo_t *info, void *context)
++{
++	UINT8 *at = info->si_addr;
++	int i, found = 0, err = errno;
++
++	for(i=0; i<ss_track_count; i++) {
++		ss_track *t = &ss_tracks[i];
++		if(at >= t->base && at < t->base + t->pages * ss_page_size) {
++			size_t p = (at - t->base) / ss_page_size;
++			if(t->page[p] == SS_CLOSED) {
++				if(mprotect(t->base + p * ss_page_size, ss_page_size, PROT_READ | PROT_WRITE))
++					break;
++				t->count[p] = t->next;
++				t->page[p] = SS_WRITTEN;
++			}
++			/* else another thread that faulted at the same time has just opened it */
++			found = 1;
++			break;
++		}
++	}
++	errno = err;
++	if(found)
++		return;
++
++	/* a real fault: what would have happened without us */
++	if(ss_old_segv.sa_flags & SA_SIGINFO)
++		ss_old_segv.sa_sigaction(sig, info, context);
++	else if(ss_old_segv.sa_handler != SIG_DFL && ss_old_segv.sa_handler != SIG_IGN)
++		ss_old_segv.sa_handler(sig);
++	else
++		sigaction(SIGSEGV, &ss_old_segv, NULL);	/* it faults again, by default this time */
++}
++
++/* open count pages from p on, with one call */
++static void ss_open(ss_track *t, size_t p, size_t count)
++{
++	if(!mprotect(t->base + p * ss_page_size, count * ss_page_size, PROT_READ | PROT_WRITE)) {
++		size_t end = p + count;
++		for(; p<end; p++)
++			if(t->page[p] == SS_CLOSED)
++				t->page[p] = SS_OPEN;
++	}
++	/* else each of them faults: slower, the same result */
++}
++
++/* and close them */
++static void ss_close(ss_track *t, size_t p, size_t count)
++{
++	memset(t->page + p, SS_CLOSED, count);
++	if(mprotect(t->base + p * ss_page_size, count * ss_page_size, PROT_READ)) {
++		mprotect(t->base + p * ss_page_size, count * ss_page_size, PROT_READ | PROT_WRITE);
++		memset(t->page + p, SS_WRITTEN, count);
++	}
++}
++
++static void ss_track_free(void)
++{
++	ss_module *m;
++	int i;
++	for(m = ss_registry; m; m=m->next)
++		for(i=0; i<MAX_INSTANCES; i++) {
++			ss_entry *e;
++			for(e = m->instances[i]; e; e=e->next)
++				e->track = 0;
++		}
++	for(i=0; i<SS_TRACK_MAX; i++) {
++		free(ss_tracks[i].count);
++		free(ss_tracks[i].page);
++	}
++	memset(ss_tracks, 0, sizeof(ss_tracks));
++}
++
++/* before the memory of the items is freed or they change */
++void state_save_track_stop(void)
++{
++	int i;
++
++	ss_delta = 0;
++	if(!ss_track_count)
++		return;
++	for(i=0; i<ss_track_count; i++)
++		ss_open(&ss_tracks[i], 0, ss_tracks[i].pages);
++	ss_track_count = 0;
++	sigaction(SIGSEGV, &ss_old_segv, NULL);
++	ss_track_free();
++}
++
++static int ss_track_start(void)
++{
++	static UINT32 sessions;
++	struct sigaction action;
++	struct timespec now;
++	ss_module *m;
++	int i, k, n = 0;
++
++	if(ss_track_count)
++		return 1;
++	ss_page_size = sysconf(_SC_PAGESIZE);
++	for(m = ss_registry; m; m=m->next)
++		for(i=0; i<MAX_INSTANCES; i++) {
++			ss_entry *e;
++			for(e = m->instances[i]; e; e=e->next) {
++				size_t size = (size_t)ss_size[e->type] * e->size;
++				ss_track *t = &ss_tracks[n];
++				uintptr_t first, last;
++
++				if(n == SS_TRACK_MAX || size < SS_TRACK_ITEM || !e->data || e->type == SS_INT || e->constant)
++					continue;
++				first = ((uintptr_t)e->data + ss_page_size - 1) & ~(uintptr_t)(ss_page_size - 1);
++				last = ((uintptr_t)e->data + size) & ~(uintptr_t)(ss_page_size - 1);
++				if(last <= first)
++					continue;
++				/* memory registered twice: a page has one owner, the other copies it all */
++				for(k=0; k<n && ((UINT8 *)last <= ss_tracks[k].base || (UINT8 *)first >= ss_tracks[k].base + ss_tracks[k].pages * ss_page_size); k++) {}
++				if(k < n)
++					continue;
++				t->data = e->data;
++				t->size = size;
++				t->base = (UINT8 *)first;
++				t->pages = (last - first) / ss_page_size;
++				t->count = malloc(t->pages * sizeof(*t->count));
++				t->page = malloc(t->pages);
++				if(!t->count || !t->page) {
++					ss_track_free();
++					return 0;
++				}
++				e->track = t;
++				n++;
++			}
++		}
++	if(!n)
++		return 0;
++
++	memset(&action, 0, sizeof(action));
++	action.sa_sigaction = ss_segv;
++	action.sa_flags = SA_SIGINFO | SA_ONSTACK;
++	sigemptyset(&action.sa_mask);
++	if(sigaction(SIGSEGV, &action, &ss_old_segv)) {
++		ss_track_free();
++		return 0;
++	}
++
++	clock_gettime(CLOCK_REALTIME, &now);
++	ss_session = ((UINT64)now.tv_sec << 32) ^ ((UINT64)now.tv_nsec << 20) ^ ((UINT64)getpid() << 8) ^ (uintptr_t)&now ^ ++sessions;
++	ss_saves = 0;
++	for(i=0; i<n; i++) {
++		ss_track *t = &ss_tracks[i];
++		size_t p;
++		t->next = 1;
++		memset(t->page, SS_OPEN, t->pages);
++		for(p=0; p<t->pages; p++)
++			t->count[p] = 1;
++	}
++	ss_track_count = n;
++	return 1;
++}
++
++/* the parts of the item before and after its whole pages, which other memory shares */
++static void ss_track_edges(const ss_track *t, UINT8 *to, const UINT8 *from)
++{
++	size_t head = t->base - t->data, tail = head + t->pages * ss_page_size;
++	memcpy(to, from, head);
++	memcpy(to + tail, from + tail, t->size - tail);
++}
++
++static void ss_track_save(ss_track *t, UINT8 *to)
++{
++	UINT32 now = t->next;
++	size_t p, end;
++
++	/* close the pages first: a write from now on counts for the next save */
++	for(p=0; p<t->pages; p++)
++		if(t->page[p] == SS_WRITTEN) {
++			t->count[p] = now;
++			if((now + p) % SS_WRITTEN_SAVES == 0)
++				t->page[p] = SS_OPEN;
++		}
++	for(p=0; p<t->pages; p=end) {
++		for(end=p; end<t->pages && t->page[end] == SS_OPEN; end++) {}
++		if(end == p)
++			end++;
++		else
++			ss_close(t, p, end - p);
++	}
++	t->next = now + 1;
++
++	ss_track_edges(t, to, t->data);
++	to += t->base - t->data;
++	for(p=0; p<t->pages; p=end) {
++		for(end=p; end<t->pages && t->count[end] > ss_from; end++) {}
++		if(end == p)
++			end++;
++		else
++			memcpy(to + p * ss_page_size, t->base + p * ss_page_size, (end - p) * ss_page_size);
++	}
++}
++
++static void ss_track_load(ss_track *t, const UINT8 *from)
++{
++	size_t p, end;
++
++	ss_track_edges(t, t->data, from);
++	from += t->base - t->data;
++	for(p=0; p<t->pages; p=end) {
++		for(end=p; end<t->pages && (t->count[end] > ss_from || t->page[end] == SS_WRITTEN); end++)
++			t->count[end] = t->next;
++		if(end == p)
++			end++;
++		else {
++			size_t i;
++			for(i=p; i<end && t->page[i] != SS_CLOSED; i++) {}
++			if(i < end)
++				ss_open(t, p, end - p);
++			memcpy(t->base + p * ss_page_size, from + p * ss_page_size, (end - p) * ss_page_size);
++		}
++	}
++}
++
++/* fill in a tag, or read the count of one of this session (0 = not one) */
++static void ss_put_tag(UINT8 *tag, UINT32 count)
++{
++	UINT64 item[2];
++	UINT32 crc;
++	int i;
++
++	item[0] = ss_session;
++	item[1] = count;
++	memcpy(tag, item, 16);
++	crc = crc32(0xffffffff, tag, 16) ^ 0xffffffff;
++	for(i=0; i<4; i++)
++		tag[16+i] = crc >> (i * 8);
++}
++
++static UINT32 ss_get_tag(const UINT8 *tag)
++{
++	UINT64 item[2];
++	memcpy(item, tag, 16);
++	return ss_track_count && item[0] == ss_session && item[1] <= ss_saves ? item[1] : 0;
++}
++
++/* the save that a buffer holds, 0 if it is not known */
++static UINT32 ss_get_tags(const UINT8 *array, unsigned size)
++{
++	UINT32 count = ss_get_tag(array + 0x18);
++	return count && count == ss_get_tag(array + size - SS_TAG_SIZE) ? count : 0;
++}
++
++static int ss_for_netplay(void)
++{
++	int context = RETRO_SAVESTATE_CONTEXT_NORMAL;
++	return environ_cb && environ_cb(RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT, &context) && context == RETRO_SAVESTATE_CONTEXT_ROLLBACK_NETPLAY;
++}
++
++#else
++
++void state_save_track_stop(void)
++{
++}
++
++#endif
++
+ 
+ /* Items that were added to every game after states had already been in use.
+  * A state without them still loads; they just keep their current values. */
+@@ -180,6 +520,7 @@ void state_save_reset(void)
+ {
+ 	ss_func *f;
+ 	ss_module *m = ss_registry;
++	state_save_track_stop();
+ 	extra_pointers = extra_dirties = 0;
+ 	while(m) {
+ 		ss_module *mn = m->next;
+@@ -248,6 +589,7 @@ static ss_entry *ss_register_entry(const char *module, int instance, const char
+ 	ss_module *m = ss_get_module(module);
+ 	ss_entry **ep = &(m->instances[instance]);
+ 	ss_entry *e = *ep;
++	state_save_track_stop();
+ 	while((e = *ep) != 0) {
+ 		int pos = strcmp(e->name, name);
+ 		if(!pos) {
+@@ -272,9 +614,16 @@ static ss_entry *ss_register_entry(const char *module, int instance, const char
+ 	(*ep)->size   = size;
+ 	(*ep)->offset = 0;
+ 	(*ep)->tag	  = ss_current_tag;
++	(*ep)->track  = 0;
++	(*ep)->constant = ss_constant;
+ 	return *ep;
+ }
+ 
++void state_save_constant(int constant)
++{
++	ss_constant = constant;
++}
++
+ void state_save_register_UINT8 (const char *module, int instance,
+ 								const char *name, UINT8 *val, unsigned size)
+ {
+@@ -673,6 +1022,36 @@ static void ss_c8(unsigned char *data, unsigned size)
+ 	}
+ }
+ 
++/* give the items their offsets in the state, from start on, and return the end */
++static unsigned ss_place(unsigned start, int skip_late, int packed)
++{
++	ss_module *m;
++	unsigned offset = start;
++	ss_packed = packed;
++	for(m = ss_registry; m; m=m->next) {
++		int i;
++		for(i=0; i<MAX_INSTANCES; i++) {
++			ss_entry *e;
++			for(e = m->instances[i]; e; e=e->next) {
++				if((skip_late && ss_is_late(m, e)) || (packed && e->constant))
++					continue;
++				e->offset = offset;
++				offset += ss_size[e->type]*e->size;
++			}
++		}
++	}
++	return offset;
++}
++
++static unsigned ss_place_all(void)
++{
++	unsigned end = ss_place(0x18, 0, 0);
++	ss_tagged = end >= SS_BIG_STATE;
++	if(ss_tagged)
++		end = ss_place(0x18 + SS_TAG_SIZE, 0, 1) + SS_TAG_SIZE;
++	return end;
++}
++
+ /* __LIBRETRO__: Serialize helper*/
+ size_t state_get_dump_size(void)
+ {
+@@ -685,46 +1064,43 @@ size_t state_get_dump_size(void)
+   }
+   
+ 	log_cb(RETRO_LOG_DEBUG, LOGPRE "Beginning save\n");
+-	ss_dump_size = 0x18;
+ 	for(m = ss_registry; m; m=m->next) {
+ 		int i;
+ 		for(i=0; i<MAX_INSTANCES; i++) {
+ 			ss_entry *e;
+-			for(e = m->instances[i]; e; e=e->next) {
++			for(e = m->instances[i]; e; e=e->next)
+ 			    if(!e->data)
+-			    {
+ 			        return 0;
+-			    }
+-				e->offset = ss_dump_size;
+-				ss_dump_size += ss_size[e->type]*e->size;
+-			}
+ 		}
+ 	}
++	ss_dump_size = ss_place_all();
+ 
+     return ss_dump_size;
+ }
+ 
+ void state_save_save_begin(void *array)
+ {
+-	ss_module *m;
+ 	log_cb(RETRO_LOG_DEBUG, LOGPRE "Beginning save\n");
+-	ss_dump_size = 0x18;
+-	for(m = ss_registry; m; m=m->next) {
+-		int i;
+-		for(i=0; i<MAX_INSTANCES; i++) {
+-			ss_entry *e;
+-			for(e = m->instances[i]; e; e=e->next) {
+-				e->offset = ss_dump_size;
+-				ss_dump_size += ss_size[e->type]*e->size;
+-			}
+-		}
+-	}
++	ss_dump_size = ss_place_all();
+ 
+ 	log_cb(RETRO_LOG_DEBUG, LOGPRE "   total size %u\n", ss_dump_size);
+ 	ss_dump_array = array;
+ 	if (ss_dump_array == NULL)
+ 	{
+ 		log_cb(RETRO_LOG_DEBUG, LOGPRE  "malloc failed in state_save_save_begin\n");
++		return;
++	}
++	ss_delta = 0;
++	if(ss_tagged) {
++#if SS_TRACK
++		if(ss_for_netplay() && ss_track_start()) {
++			ss_delta = 1;
++			ss_from = ss_get_tags(ss_dump_array, ss_dump_size);
++		}
++#endif
++		/* no tags until the state is complete */
++		memset(ss_dump_array + 0x18, 0, SS_TAG_SIZE);
++		memset(ss_dump_array + ss_dump_size - SS_TAG_SIZE, 0, SS_TAG_SIZE);
+ 	}
+ }
+ 
+@@ -750,7 +1126,7 @@ int state_save_save_continue(void)
+ 		for(i=0; i<MAX_INSTANCES; i++) {
+ 			ss_entry *e;
+ 			for(e = m->instances[i]; e; e=e->next)
+-				if(e->tag == ss_current_tag) {
++				if(e->tag == ss_current_tag && !(ss_packed && e->constant)) {
+ 				    if(!e->data) {
+ 				    	ss_dump_array = 0;
+                     	ss_dump_size = 0;
+@@ -764,8 +1140,14 @@ int state_save_save_continue(void)
+ 						ss_dump_array[e->offset+3] = v >> 24;
+ 						log_cb(RETRO_LOG_DEBUG, LOGPRE "    %s.%d.%s: %x..%x\n", m->name, i, e->name, e->offset, e->offset+3);
+ 					} else {
++#if SS_TRACK
++						if(ss_delta && e->track)
++							ss_track_save(e->track, ss_dump_array + e->offset);
++						else
++#endif
+ 						memcpy(ss_dump_array + e->offset, e->data, ss_size[e->type]*e->size);
+-						log_cb(RETRO_LOG_DEBUG, LOGPRE "    %s.%d.%s: %x..%x\n", m->name, i, e->name, e->offset, e->offset+ss_size[e->type]*e->size-1);
++						if(!ss_delta)
++							log_cb(RETRO_LOG_DEBUG, LOGPRE "    %s.%d.%s: %x..%x\n", m->name, i, e->name, e->offset, e->offset+ss_size[e->type]*e->size-1);
+ 					}
+ 				}
+ 		}
+@@ -789,8 +1171,11 @@ void state_save_save_finish(void)
+ 	flags |= SS_MSB_FIRST;
+ #endif
+ 
++	if(ss_tagged)
++		flags |= SS_TAGGED;
++
+ 	memcpy(ss_dump_array, "MAMESAVE", 8);
+-	ss_dump_array[8] = 1;
++	ss_dump_array[8] = ss_tagged ? 2 : 1;	/* a core that does not know the tags refuses version 2 */
+ 	ss_dump_array[9] = flags;
+ 	memset(ss_dump_array+0xa, 0, 10);
+ 	strcpy((char *)ss_dump_array+0xa, Machine->gamedrv->name);
+@@ -800,14 +1185,22 @@ void state_save_save_finish(void)
+ 	ss_dump_array[0x16] = signature >> 16;
+ 	ss_dump_array[0x17] = signature >> 24;
+ 
++#if SS_TRACK
++	if(ss_delta) {
++		ss_saves++;
++		ss_put_tag(ss_dump_array + 0x18, ss_saves);
++		ss_put_tag(ss_dump_array + ss_dump_size - SS_TAG_SIZE, ss_saves);
++		ss_delta = 0;
++	}
++#endif
++
+ 	ss_dump_array = 0;
+ 	ss_dump_size = 0;
+ }
+ 
+ int state_save_load_begin(void *array, size_t size)
+ {
+-	ss_module *m;
+-	unsigned int offset = 0;
++	unsigned int tagged, end;
+ 	UINT32 signature, file_sig;
+ 
+ 	log_cb(RETRO_LOG_DEBUG, LOGPRE "Beginning load\n");
+@@ -823,8 +1216,8 @@ int state_save_load_begin(void *array, size_t size)
+ 		goto bad;
+ 	}
+ 
+-	if(ss_dump_array[8] != 1) {
+-		usrintf_showmessage("Error: Wrong version in save file (%d, 1 expected)",
++	if(ss_dump_array[8] != ((ss_dump_array[9] & SS_TAGGED) ? 2 : 1)) {
++		usrintf_showmessage("Error: Wrong version in save file (%d, 1 or 2 expected)",
+ 							ss_dump_array[8]);
+ 		goto bad;
+ 	}
+@@ -853,19 +1246,18 @@ int state_save_load_begin(void *array, size_t size)
+ 			usrintf_showmessage("Warning: Game was saved with sound on, but sound is off.  Result may be interesting.");
+ 	}
+ 
+-	offset = 0x18;
+-	for(m = ss_registry; m; m=m->next) {
+-		int i;
+-		for(i=0; i<MAX_INSTANCES; i++) {
+-			ss_entry *e;
+-			for(e = m->instances[i]; e; e=e->next) {
+-				if(ss_skip_late && ss_is_late(m, e))
+-					continue;
+-				e->offset = offset;
+-				offset += ss_size[e->type]*e->size;
+-			}
+-		}
++	tagged = (ss_dump_array[9] & SS_TAGGED) ? SS_TAG_SIZE : 0;
++	end = ss_place(0x18 + tagged, ss_skip_late, tagged != 0) + tagged;
++	ss_delta = 0;
++	ss_from = 0;
++#if SS_TRACK
++	if(ss_track_count) {
++		/* the pages stay followed, with everything loaded from a state that is not known */
++		ss_delta = 1;
++		if(tagged && !ss_skip_late && end <= size)
++			ss_from = ss_get_tags(ss_dump_array, end);
+ 	}
++#endif
+ 	return 0;
+ 
+  bad:
+@@ -898,7 +1290,7 @@ int state_save_load_continue(void)
+ 		for(i=0; i<MAX_INSTANCES; i++) {
+ 			ss_entry *e;
+ 			for(e = m->instances[i]; e; e=e->next)
+-				if(e->tag == ss_current_tag && !(ss_skip_late && ss_is_late(m, e))) {
++				if(e->tag == ss_current_tag && !(ss_skip_late && ss_is_late(m, e)) && !(ss_packed && e->constant)) {
+ 					if(!e->data) {
+ 				    	ss_dump_array = 0;
+                     	ss_dump_size = 0;
+@@ -914,10 +1306,16 @@ int state_save_load_continue(void)
+ 						log_cb(RETRO_LOG_DEBUG, LOGPRE "    %s.%d.%s: %x..%x\n", m->name, i, e->name, e->offset, e->offset+3);
+ 						*(int *)(e->data) = v;
+ 					} else {
++#if SS_TRACK
++						if(ss_delta && e->track)
++							ss_track_load(e->track, ss_dump_array + e->offset);
++						else
++#endif
+ 						memcpy(e->data, ss_dump_array + e->offset, ss_size[e->type]*e->size);
+ 						if (need_convert && ss_conv[e->type])
+ 							ss_conv[e->type](e->data, e->size);
+-						log_cb(RETRO_LOG_DEBUG, LOGPRE "    %s.%d.%s: %x..%x\n", m->name, i, e->name, e->offset, e->offset+ss_size[e->type]*e->size-1);
++						if(!ss_delta)
++							log_cb(RETRO_LOG_DEBUG, LOGPRE "    %s.%d.%s: %x..%x\n", m->name, i, e->name, e->offset, e->offset+ss_size[e->type]*e->size-1);
+ 					}
+ 				}
+ 		}
+@@ -941,6 +1339,7 @@ int state_save_load_continue(void)
+ void state_save_load_finish(void)
+ {
+ 	log_cb(RETRO_LOG_DEBUG, LOGPRE "Finishing load\n");
++	ss_delta = 0;
+ 	ss_dump_array = 0;
+ 	ss_dump_size = 0;
+ }
+diff --git a/src/state.h b/src/state.h
+index d1b83ff..af7e4d0 100644
+--- a/src/state.h
++++ b/src/state.h
+@@ -7,6 +7,14 @@
+ /* Initializes the save state registrations */
+ void state_save_reset(void);
+ 
++/* Netplay saves follow the pages written (state.c): stop it before memory that is
++   in the states is freed. It starts again by itself. */
++void state_save_track_stop(void);
++
++/* Items registered between state_save_constant(1) and (0) never change after the start:
++   a large state leaves them out, and the ones made when they were saved still load. */
++void state_save_constant(int constant);
++
+ /* Registering functions */
+ void state_save_register_UINT8 (const char *module, int instance,
+ 								const char *name, UINT8 *val, unsigned size);

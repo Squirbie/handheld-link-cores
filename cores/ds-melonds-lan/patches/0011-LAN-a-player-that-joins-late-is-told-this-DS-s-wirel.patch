@@ -1,0 +1,83 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hanbang <hanbang@localhost>
+Date: Fri, 25 Dec 2026 03:19:59 +0900
+Subject: [PATCH 11/12] LAN: a player that joins late is told this DS's
+ wireless is on
+
+As DSperate's LanMp does. LAN::Begin tells the players in the session at that moment; with wifi.local=auto a second
+handheld's game can start after the first one has a room open, and it was never told: at the first CMD it took the
+host for gone (RecvHostPacket) and its DS dropped out. The host now says so once the player's info is in, a client when
+another client links to it. A new session also starts with nobody's wireless on: this DS's bit under its old number (a
+client whose host quit, now hosting) was kept and made every reply wait look one player short.
+---
+ src/net/LAN.cpp | 16 ++++++++++++++++
+ src/net/LAN.h   |  1 +
+ 2 files changed, 17 insertions(+)
+
+diff --git a/src/net/LAN.cpp b/src/net/LAN.cpp
+index 33ca209..f91d99b 100644
+--- a/src/net/LAN.cpp
++++ b/src/net/LAN.cpp
+@@ -274,6 +274,8 @@ bool LAN::StartHost(const char* playername, int numplayers)
+     HostAddress = kLocalhost;
+     LastHostID = -1;
+     LastHostPeer = nullptr;
++    ConnectedBitmask = 0;  // (BananaDS) nobody's wireless is on yet, this one's old number's neither (LAN::Begin says)
++    RadioOffMask = 0;
+ 
+     Active = true;
+     IsHost = true;
+@@ -388,6 +390,8 @@ bool LAN::StartClient(const char* playername, const char* host)
+     HostAddress = addr.host;
+     LastHostID = -1;
+     LastHostPeer = nullptr;
++    ConnectedBitmask = 0;  // (BananaDS) as in StartHost: the host says when its wireless is on (SendRadioOn)
++    RadioOffMask = 0;
+     RemotePeers[0] = peer;
+     peer->data = &Players[0];
+     KeepAll(peer);
+@@ -666,6 +670,7 @@ void LAN::ProcessHostEvent(ENetEvent& event)
+                     // broadcast updated player list
+                     HostUpdatePlayerList();
+                     SendHello(event.peer);  // (BananaDS) the horizon, when on
++                    SendRadioOn(event.peer);
+                 }
+                 break;
+ 
+@@ -737,6 +742,7 @@ void LAN::ProcessClientEvent(ENetEvent& event)
+             KeepAll(event.peer);
+             RadioOffMask &= ~(1 << playerid);
+             SendHello(event.peer);  // (BananaDS) the horizon between clients too (either can be the DS's MP host)
++            SendRadioOn(event.peer);
+         }
+         break;
+ 
+@@ -1057,6 +1063,16 @@ void LAN::Begin(int inst)
+     enet_host_broadcast(Host, Chan_Cmd, pkt);
+ }
+ 
++// (BananaDS, after DSperate's LanMp) Begin tells the players in the session at that moment: one that joins later (its
++// game started after this DS turned its wireless on: a room already open) is told here. Untold, it took this DS for
++// gone at the first CMD (RecvHostPacket) and its DS dropped out of the room
++void LAN::SendRadioOn(ENetPeer* peer)
++{
++    if (!peer || !(ConnectedBitmask & (1 << MyPlayer.ID))) return;
++    u8 cmd = Cmd_PlayerConnect;
++    enet_peer_send(peer, Chan_Cmd, enet_packet_create(&cmd, 1, ENET_PACKET_FLAG_RELIABLE));
++}
++
+ void LAN::End(int inst)
+ {
+     if (!Host) return;
+diff --git a/src/net/LAN.h b/src/net/LAN.h
+index 66371f2..b27ba9d 100644
+--- a/src/net/LAN.h
++++ b/src/net/LAN.h
+@@ -217,6 +217,7 @@ private:
+     int HorizonFrom;
+     bool HorizonWake, HorizonWoke;  // a client's wait for the host's frame ends on a newer promise too
+     void SendHello(ENetPeer* peer);
++    void SendRadioOn(ENetPeer* peer);  // (BananaDS)
+     void HorizonHello(ENetEvent& event);
+     void HorizonForget(int id);
+     void HorizonReset();

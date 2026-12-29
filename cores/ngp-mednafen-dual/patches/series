@@ -1,0 +1,12 @@
+# Apply on libretro/beetle-ngp-libretro 139fe34c8dfc5585d6ee1793a7902bca79d544de in this order (git apply)
+0001-NGP-save-the-Z80-IRQ-line-in-savestates.patch
+0002-NGP-Dual-link-cable-for-two-consoles-in-one-core.patch
+0003-NGP-deterministic-flash-state-rollback-netplay.patch
+0004-NGP-Dual-refuse-states-made-with-other-ROMs.patch
+0005-NGP-Dual-option-descriptions-use-instead-of.patch
+0006-NGP-Dual-BIOS-default-serial-handlers-at-COMINIT.patch
+0007-NGP-Dual-1.1-os4-guest-own-save-kind-3-and-NGP-partner-pairs.patch
+0008-NGP-Dual-1.2-os5-INTTX0-when-the-transmit-buffer-emp.patch
+0009-NGP-Dual-1.2-os5-COMRECIVESTART-asserts-RTS.patch
+0010-NGP-Dual-1.2-os5-COMCREATEDATA-returns-FF-when-the-s.patch
+0011-os5rtc-p2-rtc-skew.patch

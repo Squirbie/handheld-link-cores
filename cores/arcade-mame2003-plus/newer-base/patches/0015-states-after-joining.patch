@@ -1,0 +1,1188 @@
+A guest that joins a running game goes on exactly like the host
+
+Netplay: the guest starts the core, loads the host's state and both go on from
+there, going back a few frames with picture and sound off whenever an input
+arrives late. With 0009 the state itself was right, but 27 of our 252 games
+still went apart within 300 frames of joining (900 frames into the game):
+
+- timers and the clock of the chips went on from the guest's own time
+- values kept outside the states: coin lockout, pia callbacks, streams' filter
+  and first channel, the F3 sprite list and alpha tables, dirty tiles, z buffer
+- bank pointers were saved as "unknown" when they pointed into another block;
+  they are named now (where the memory map put the bank, memory region + offset,
+  n-th registered block). Every region is followed by 16 unused bytes, so that
+  the address of its end is never the start of another block
+- what was drawn depended on the frames before: edge columns, sprites drawn over
+  the frame that is skipped, uninitialised stack
+
+Now 0 of 252 differ (joining after 900, 1600, 2300 and 3100 frames, with
+rollback every 8 frames). New values sit in modules "x:+"; states of the older
+cores still load.
+
+diff --git a/src/common.c b/src/common.c
+index 0946ac5..e0a831b 100644
+--- a/src/common.c
++++ b/src/common.c
+@@ -621,6 +621,17 @@ size_t memory_region_length(int num)
+ }
+ 
+ 
++/* a little more than asked for: a pointer to the end of a region must not be the start of some
++   other memory, or a state cannot tell which of the two it means (extra_presave in state.c) */
++static UINT8 *region_alloc(size_t length)
++{
++	UINT8 *base = malloc(length + 16);
++
++	if (base)
++		memset(base + length, 0, 16);
++	return base;
++}
++
+ /*-------------------------------------------------
+ 	new_memory_region - allocates memory for a
+ 	region
+@@ -633,7 +644,7 @@ int new_memory_region(int num, size_t length, UINT32 flags)
+     if (num < MAX_MEMORY_REGIONS)
+     {
+         Machine->memory_region[num].length = length;
+-        Machine->memory_region[num].base = malloc(length);
++        Machine->memory_region[num].base = region_alloc(length);
+         return (Machine->memory_region[num].base == NULL) ? 1 : 0;
+     }
+     else
+@@ -645,7 +656,7 @@ int new_memory_region(int num, size_t length, UINT32 flags)
+                 Machine->memory_region[i].length = length;
+                 Machine->memory_region[i].type = num;
+                 Machine->memory_region[i].flags = flags;
+-                Machine->memory_region[i].base = malloc(length);
++                Machine->memory_region[i].base = region_alloc(length);
+                 return (Machine->memory_region[i].base == NULL) ? 1 : 0;
+             }
+         }
+diff --git a/src/cpu/nec/nec.c b/src/cpu/nec/nec.c
+index 1a3c067..87be9ba 100644
+--- a/src/cpu/nec/nec.c
++++ b/src/cpu/nec/nec.c
+@@ -1087,6 +1087,7 @@ static void nec_init(int type)
+ 	state_save_register_UINT32(names[type], cpu, "ZV", &I.ZeroVal, 1);
+ 	state_save_register_UINT32(names[type], cpu, "CV", &I.CarryVal, 1);
+ 	state_save_register_UINT32(names[type], cpu, "PV", &I.ParityVal, 1);
++	state_save_register_int("x:+cpu/nec", cpu, "no_interrupt", &no_interrupt);
+ }
+ 
+ /* Wrappers for the different CPU types */
+diff --git a/src/cpuexec.c b/src/cpuexec.c
+index cf706cd..94c0c6f 100644
+--- a/src/cpuexec.c
++++ b/src/cpuexec.c
+@@ -225,9 +225,41 @@ static void cpu_suspend_presave(void)
+ 	}
+ }
+ 
++static void *vblank_timer;
++static double vblank_period;
++static void *timeslice_timer;
++static double timeslice_period;
++static int vblank_multiplier;
++
++/* A state from another build brings the permanent timers only. Its beat (the timers of the
++   frame, and what they count) is taken when it is the one of this build; otherwise, or when
++   the beat had not started yet, this build's own goes on. */
++static int cpu_foreign_beat(void)
++{
++	int cpunum, same;
++
++	for (cpunum = 0; cpunum < cpu_gettotalcpu(); cpunum++)
++		if (cpu[cpunum].timedint_timer && !timer_runs_at(cpu[cpunum].timedint_timer, cpu[cpunum].timedint_period))
++			timer_adjust(cpu[cpunum].timedint_timer, cpu[cpunum].timedint_period, cpunum, cpu[cpunum].timedint_period);
++	if (!timer_runs_at(timeslice_timer, timeslice_period))
++		timer_adjust(timeslice_timer, timeslice_period, 0, timeslice_period);
++
++	same = timer_runs_at(vblank_timer, vblank_period) && saved_exact_globals[2] >= 1 && saved_exact_globals[2] <= vblank_multiplier;
++	for (cpunum = 0; cpunum < cpu_gettotalcpu(); cpunum++)
++	{
++		INT32 countdown = saved_exact[cpunum * EXACT_PER_CPU + 6], most = cpu[cpunum].vblankint_multiplier;
++		if (most < 0 ? countdown != most : (countdown < 1 || countdown > most))
++			same = 0;
++	}
++	if (!same)
++		timer_adjust(vblank_timer, vblank_period, 0, vblank_period);
++	return same;
++}
++
+ static void cpu_suspend_postload(void)
+ {
+ 	int cpunum;
++	int beat = timer_state_loaded() || (timer_state_permanent_loaded() && cpu_foreign_beat());
+ 
+ 	for (cpunum = 0; cpunum < cpu_gettotalcpu(); cpunum++)
+ 	{
+@@ -245,12 +277,16 @@ static void cpu_suspend_postload(void)
+ 			cpu[cpunum].eatcycles = e[2];
+ 			cpu[cpunum].nexteatcycles = e[3];
+ 			cpu[cpunum].trigger = e[4];
++		}
++		if (beat)
++		{
++			INT32 *e = &saved_exact[cpunum * EXACT_PER_CPU];
+ 			cpu[cpunum].iloops = e[5];
+ 			cpu[cpunum].vblankint_countdown = e[6];
+ 		}
+ 	}
+ 
+-	if (timer_state_loaded())
++	if (beat)
+ 	{
+ 		vblank = saved_exact_globals[0];
+ 		current_frame = saved_exact_globals[1];
+diff --git a/src/drivers/40love.c b/src/drivers/40love.c
+index bbff7d8..becdc1e 100644
+--- a/src/drivers/40love.c
++++ b/src/drivers/40love.c
+@@ -621,7 +621,8 @@ static void fortyl_postload(void)
+ {
+ 	if (banknum >= 0)
+ 		cpu_setbank( 1, memory_region(REGION_CPU1) + (banknum * 0x2000) + 0x10000 );
+-	set_volumes();
++	if (!state_save_has_late())	/* else the mixer was in the state */
++		set_volumes();
+ }
+ 
+ static void fortyl_state_register(void)
+diff --git a/src/drivers/aburner.c b/src/drivers/aburner.c
+index 0bee64f..d0d36a7 100644
+--- a/src/drivers/aburner.c
++++ b/src/drivers/aburner.c
+@@ -920,5 +920,6 @@ void state_extra_drivers_aburner(void)
+ 	STATE_EXTRA(aburner_unknown);
+ 	STATE_EXTRA(aburner_lamp);
+ 	STATE_EXTRA(math1_context);
++	state_extra_data("x:+drivers/aburner", "math0_context", &math0_context, sizeof(math0_context));
+ }
+ /* --- end of generated save state block --- */
+diff --git a/src/drivers/hal21.c b/src/drivers/hal21.c
+index 07c3194..e1ae6af 100644
+--- a/src/drivers/hal21.c
++++ b/src/drivers/hal21.c
+@@ -750,7 +750,7 @@ MEMORY_END
+ 
+ DRIVER_INIT( aso )
+ {
+-	hal21_vreg = auto_malloc(16);
++	hal21_vreg = auto_malloc(24);
+ 	snk_gamegroup = 0;
+ }
+ 
+@@ -971,5 +971,6 @@ void state_extra_drivers_hal21(void)
+ 	STATE_EXTRA(hal21_sound_scheduler_ffhead_hold);
+ 	STATE_EXTRA(hal21_sound_scheduler_fftail_hold);
+ 	STATE_EXTRA(hal21_draw_background_color_hold);
++	state_extra_data("x:+drivers/hal21", "snk_sound_busy_bit", &snk_sound_busy_bit, sizeof(snk_sound_busy_bit));
+ }
+ /* --- end of generated save state block --- */
+diff --git a/src/drivers/ninjakd2.c b/src/drivers/ninjakd2.c
+index 2fe8992..254f6c5 100644
+--- a/src/drivers/ninjakd2.c
++++ b/src/drivers/ninjakd2.c
+@@ -232,6 +232,7 @@ extern WRITE_HANDLER( ninjakd2_sprite_overdraw_w );
+ extern WRITE_HANDLER( ninjakd2_background_enable_w );
+ extern VIDEO_START( ninjakd2 );
+ extern VIDEO_UPDATE( ninjakd2 );
++extern VIDEO_EOF( ninjakd2 );
+ extern UINT8 *ninjakd2_bg_videoram, *ninjakd2_fg_videoram;
+ 
+ static int ninjakd2_bank_latch = 255;
+@@ -543,6 +544,7 @@ static MACHINE_DRIVER_START( ninjakd2 )
+ 
+ 	MDRV_VIDEO_START(ninjakd2)
+ 	MDRV_VIDEO_UPDATE(ninjakd2)
++	MDRV_VIDEO_EOF(ninjakd2)
+ 
+ 	/* sound hardware */
+ 	MDRV_SOUND_ADD(YM2203, ym2203_interface)
+diff --git a/src/machine/6821pia.c b/src/machine/6821pia.c
+index 9572540..c8769df 100644
+--- a/src/machine/6821pia.c
++++ b/src/machine/6821pia.c
+@@ -12,6 +12,7 @@
+ #include "driver.h"
+ #include "6821pia.h"
+ #include "state.h"
++#include "state_extra.h"
+ 
+ 
+ /******************* internal PIA data structure *******************/
+@@ -92,6 +93,14 @@ static void update_6821_interrupts(struct pia6821 *p);
+ static void pia_postload(int which)
+ {
+ 	struct pia6821 *p = pia + which;
++
++	if (state_save_has_late())
++	{
++		/* what the outputs drive was in the state too: sending them again starts sounds and timers */
++		p->irq_a_state = ((p->irq_a1 && IRQ1_ENABLED(p->ctl_a)) || (p->irq_a2 && IRQ2_ENABLED(p->ctl_a))) ? 1 : 0;
++		p->irq_b_state = ((p->irq_b1 && IRQ1_ENABLED(p->ctl_b)) || (p->irq_b2 && IRQ2_ENABLED(p->ctl_b))) ? 1 : 0;
++		return;
++	}
+ 	update_6821_interrupts(p);
+ 	if (p->intf->out_a_func && p->ddr_a) p->intf->out_a_func(0, p->out_a & p->ddr_a);
+ 	if (p->intf->out_b_func && p->ddr_b) p->intf->out_b_func(0, p->out_b & p->ddr_b);
+@@ -181,6 +190,21 @@ void pia_init(int count)
+ 
+ /******************* un-configuration *******************/
+ 
++/* the chips of the games that never call pia_init, which only one does */
++void pia_state_register(void)
++{
++	char name[16];
++	int i;
++
++	for (i = 0; i < MAX_PIA; i++)
++		if (pia[i].intf)
++		{
++			sprintf(name, "pia %d", i);
++			state_extra_ram("x:+machine/6821pia", name, &pia[i].in_a, &pia[i].in_set + 1 - &pia[i].in_a);
++		}
++}
++
++
+ void pia_unconfig(void)
+ {
+ 	memset(&pia, 0, sizeof(pia));
+diff --git a/src/mame-memory.c b/src/mame-memory.c
+index 96f7ca5..85a40b9 100644
+--- a/src/mame-memory.c
++++ b/src/mame-memory.c
+@@ -756,6 +756,14 @@ void install_port_write32_handler(int cpunum, offs_t start, offs_t end, port_wri
+ 	and offset
+ -------------------------------------------------*/
+ 
++static UINT8 *bank_mapped[STATIC_COUNT];
++UINT8 cpu_bank_moved[STATIC_COUNT];
++
++void *memory_bank_mapped(int bank)
++{
++	return bank_mapped[bank];
++}
++
+ void *memory_find_base(int cpunum, offs_t offset)
+ {
+ 	int ext_entry;
+@@ -1088,7 +1096,14 @@ void install_mem_handler(struct memport_data *memport, int iswrite, offs_t start
+ 
+ 	/* if this is a bank, set the bankbase as well */
+ 	if (HANDLER_IS_BANK(handler))
+-		cpu_bankbase[HANDLER_TO_BANK(handler)] = memory_find_base(memport->cpunum, start);
++	{
++		int bank = HANDLER_TO_BANK(handler);
++		UINT8 *base = memory_find_base(memport->cpunum, start);
++
++		cpu_bankbase[bank] = base;
++		bank_mapped[bank] = base;
++		cpu_bank_moved[bank] = 0;
++	}
+ }
+ 
+ 
+diff --git a/src/memory.h b/src/memory.h
+index 498c2d0..f2a8157 100644
+--- a/src/memory.h
++++ b/src/memory.h
+@@ -860,6 +860,8 @@ extern UINT8 *			OP_RAM;				/* opcode RAM base */
+ extern offs_t			OP_MEM_MIN;			/* opcode memory minimum */
+ extern offs_t			OP_MEM_MAX;			/* opcode memory maximum */
+ extern UINT8 *			cpu_bankbase[];		/* array of bank bases */
++extern UINT8			cpu_bank_moved[];		/* set once cpu_setbank has moved a bank from there */
++void *		memory_bank_mapped(int bank);	/* where the memory map put a bank */
+ extern UINT8 *			readmem_lookup;		/* pointer to the readmem lookup table */
+ extern offs_t			mem_amask;			/* memory address mask */
+ extern struct ExtMemory	ext_memory[];		/* externally-allocated memory */
+@@ -940,6 +942,7 @@ do {																					\
+ 	if (bank >= STATIC_BANK1 && bank <= STATIC_BANKMAX)									\
+ 	{																					\
+ 		cpu_bankbase[bank] = (UINT8 *)(base);											\
++		cpu_bank_moved[bank] = 1;														\
+ 		if (opcode_entry == bank && cpu_getactivecpu() >= 0)							\
+ 		{																				\
+ 			opcode_entry = 0xff;														\
+diff --git a/src/sound/rf5c68.c b/src/sound/rf5c68.c
+index c865279..54d6dd2 100644
+--- a/src/sound/rf5c68.c
++++ b/src/sound/rf5c68.c
+@@ -169,6 +169,8 @@ int RF5C68_sh_start( const struct MachineSound *msound )
+ 	state_save_register_UINT8("rf5c68", 0, "cbank",  &chip->cbank, 1);
+ 	state_save_register_UINT8("rf5c68", 0, "wbank",  &chip->wbank, 1);
+ 	state_save_register_UINT8("rf5c68", 0, "enable", &chip->enable, 1);
++	/* the first channel has the same name as the chip above, which left it out of the states */
++	state_save_register_UINT8("x:+sound/rf5c68", 0, "channel enable", &chip->chan[0].enable, 1);
+ 	state_save_register_UINT8("rf5c68", 0, "data",   chip->data, 0x10000);
+ 
+ 	return 0;
+diff --git a/src/sound/streams.c b/src/sound/streams.c
+index 6d02dab..8f725ce 100644
+--- a/src/sound/streams.c
++++ b/src/sound/streams.c
+@@ -59,6 +59,7 @@ void apply_RC_filter(int channel,INT16 *buf,int len,int sample_rate)
+ 	//stream_update(channel, 0);
+ 
+ 	if (c[channel] == 0) return;	/* filter disabled */
++	if (len <= 0) return;	/* the frame was filled already: buf[-1] is not ours */
+ 
+ 	R1 = r1[channel];
+ 	R2 = r2[channel];
+diff --git a/src/state.c b/src/state.c
+index b1ca2d6..4c98c94 100644
+--- a/src/state.c
++++ b/src/state.c
+@@ -6,6 +6,8 @@
+ #include <stdarg.h>
+ #include "driver.h"
+ #include "state_extra.h"
++
++extern unsigned int coinlockedout[COIN_COUNTERS];	/* common.c */
+ #include <compat/zlib.h>
+ 
+ /* Save state file format:
+@@ -432,15 +434,28 @@ void state_save_track_stop(void)
+ #endif
+ 
+ 
+-/* Items that were added to every game after states had already been in use.
+- * A state without them still loads; they just keep their current values. */
+-static int ss_is_late(const ss_module *m, const ss_entry *e)
++/* Items that were added after states had already been in use: a state without them still loads,
++ * they just keep their current values. SS_LATE is what 0009 added to every game, SS_NEWEST
++ * (the modules "x:+...") came after that. A state lacks nothing, the newest items or all of them. */
++#define SS_NEWEST 1
++#define SS_LATE   2
++
++static int ss_module_late(const ss_module *m)
++{
++	if (m->name[0] != 'x' || m->name[1] != ':')
++		return 0;
++	return m->name[2] == '+' ? SS_NEWEST : SS_LATE;
++}
++
++static int ss_is_late(const ss_module *m, const ss_entry *e, int skip)
+ {
+ 	static const char *const late[] = { "analog last", "analog now", "coin frames", "toggled" };
+ 	unsigned i;
+ 
+-	if (m->name[0] == 'x' && m->name[1] == ':')
+-		return 1;
++	if (ss_module_late(m))
++		return ss_module_late(m) <= skip;
++	if (skip < SS_LATE)
++		return 0;
+ 	if (strcmp(m->name, "input"))
+ 		return 0;
+ 	for (i = 0; i < sizeof(late) / sizeof(late[0]); i++)
+@@ -452,9 +467,15 @@ static int ss_is_late(const ss_module *m, const ss_entry *e)
+ static int ss_skip_late;
+ int state_save_in_postload;	/* the post-load functions are running */
+ 
++/* true while loading a state that holds the values of modules "x:+" */
++int state_save_has_newest(void)
++{
++	return ss_skip_late == 0;
++}
++
+ int state_save_has_late(void)
+ {
+-	return !ss_skip_late;
++	return ss_skip_late < SS_LATE;
+ }
+ 
+ static UINT32 ss_get_signature(int skip_late)
+@@ -468,14 +489,14 @@ static UINT32 ss_get_signature(int skip_late)
+ 
+ 	for(m = ss_registry; m; m=m->next) {
+ 		int i;
+-		if(skip_late && m->name[0] == 'x' && m->name[1] == ':')
++		if(ss_module_late(m) && ss_module_late(m) <= skip_late)
+ 			continue;	/* the whole module is new */
+ 		size += strlen(m->name) + 1;
+ 		for(i=0; i<MAX_INSTANCES; i++) {
+ 			ss_entry *e;
+ 			size++;
+ 			for(e = m->instances[i]; e; e=e->next)
+-				if(!skip_late || !ss_is_late(m, e))
++				if(!ss_is_late(m, e, skip_late))
+ 					size += strlen(e->name) + 1 + 1 + 4;
+ 		}
+ 	}
+@@ -486,7 +507,7 @@ static UINT32 ss_get_signature(int skip_late)
+ 
+ 	for(m = ss_registry; m; m=m->next) {
+ 		int i;
+-		if(skip_late && m->name[0] == 'x' && m->name[1] == ':')
++		if(ss_module_late(m) && ss_module_late(m) <= skip_late)
+ 			continue;	/* the whole module is new */
+ 		strcpy(info+pos, m->name);
+ 		pos += strlen(m->name) + 1;
+@@ -494,7 +515,7 @@ static UINT32 ss_get_signature(int skip_late)
+ 			ss_entry *e;
+ 			info[pos++] = i;
+ 			for(e = m->instances[i]; e; e=e->next) {
+-				if(skip_late && ss_is_late(m, e))
++				if(ss_is_late(m, e, skip_late))
+ 					continue;
+ 				strcpy(info+pos, e->name);
+ 				pos += strlen(e->name) + 1;
+@@ -719,8 +740,8 @@ void state_save_register_func_postload(void (*func)(void))
+ #define MAX_EXTRA_POINTERS	256
+ #define MAX_EXTRA_DIRTY		128
+ 
+-/* a pointer in the state: 0 = unknown, 1 = NULL, 0x100+n = memory region n, 0x10000+n = n-th registered block */
+-static struct { void **pointer; UINT32 code[2]; } extra_pointer[MAX_EXTRA_POINTERS];
++/* a pointer in the state: 0 = unknown, 1 = NULL, 2 = where the memory map put it, 0x100+n = memory region n, 0x10000+n = n-th registered block */
++static struct { void **pointer; void *mapped; UINT8 *moved; UINT32 code[2]; } extra_pointer[MAX_EXTRA_POINTERS];
+ static struct { void *data; size_t size; } extra_dirty[MAX_EXTRA_DIRTY];
+ 
+ static ss_entry *extra_find_block(const UINT8 *p, UINT32 *number, int want)
+@@ -731,6 +752,10 @@ static ss_entry *extra_find_block(const UINT8 *p, UINT32 *number, int want)
+ 	UINT32 n = 0;
+ 
+ 	for (m = ss_registry; m; m = m->next)
++	{
++		/* the numbers in a state from before the newest items do not count them */
++		if (want && ss_skip_late == SS_NEWEST && ss_module_late(m) == SS_NEWEST)
++			continue;
+ 		for (i = 0; i < MAX_INSTANCES; i++)
+ 			for (e = m->instances[i]; e; e = e->next, n++)
+ 			{
+@@ -740,6 +765,7 @@ static ss_entry *extra_find_block(const UINT8 *p, UINT32 *number, int want)
+ 					return e;
+ 				}
+ 			}
++	}
+ 	return NULL;
+ }
+ 
+@@ -759,10 +785,20 @@ static void extra_presave(void)
+ 			code[0] = 1;
+ 			continue;
+ 		}
++		/* a bank that is where the memory map put it: say just that. Many of these are ram of its
++		   own or lie outside every region, and would be named after whatever the heap has there.
++		   Comparing addresses is not enough: a bank the game has moved can be there by accident */
++		if (extra_pointer[i].moved && !*extra_pointer[i].moved && p == extra_pointer[i].mapped)
++		{
++			code[0] = 2;
++			continue;
++		}
+ 		for (r = 0; r < MAX_MEMORY_REGIONS; r++)
+ 		{
+ 			const UINT8 *base = Machine->memory_region[r].base;
+-			if (base && p >= base && p < base + Machine->memory_region[r].length)
++			/* the very end counts too: most Taito F3 games set a sound bank there, and nothing else
++			   starts at that address (region_alloc in common.c) */
++			if (base && p >= base && p <= base + Machine->memory_region[r].length)
+ 			{
+ 				code[0] = 0x100 + r;
+ 				code[1] = p - base;
+@@ -833,19 +869,28 @@ static void bank_copy_postload(void)
+ 	}
+ }
+ 
+-static void extra_postload(void)
++static void extra_pointers_postload(void)
+ {
+ 	int i;
+ 
+-	memory_ramrom_postload();
+-
+ 	for (i = 0; i < extra_pointers; i++)
+ 	{
+ 		UINT32 *code = extra_pointer[i].code, n;
+ 		ss_entry *e;
+ 
++		if (code[0] && code[0] != 2 && extra_pointer[i].moved)
++			*extra_pointer[i].moved = 1;
+ 		if (code[0] == 1)
+ 			*extra_pointer[i].pointer = NULL;
++		else if (code[0] == 2)
++		{
++			if (extra_pointer[i].moved)
++			{
++				*extra_pointer[i].pointer = extra_pointer[i].mapped;
++				*extra_pointer[i].moved = 0;
++			}
++			continue;
++		}
+ 		else if (code[0] >= 0x10000)
+ 		{
+ 			n = code[0] - 0x10000;
+@@ -855,10 +900,18 @@ static void extra_postload(void)
+ 		else if (code[0] >= 0x100 && code[0] < 0x100 + MAX_MEMORY_REGIONS)
+ 		{
+ 			n = code[0] - 0x100;
+-			if (Machine->memory_region[n].base && code[1] < Machine->memory_region[n].length)
++			if (Machine->memory_region[n].base && code[1] <= Machine->memory_region[n].length)
+ 				*extra_pointer[i].pointer = Machine->memory_region[n].base + code[1];
+ 		}
+ 	}
++}
++
++static void extra_postload(void)
++{
++	int i;
++
++	memory_ramrom_postload();
++	extra_pointers_postload();
+ 	for (i = 0; i < extra_dirties; i++)
+ 		memset(extra_dirty[i].data, 1, extra_dirty[i].size);
+ }
+@@ -880,6 +933,7 @@ void state_extra_ram(const char *module, const char *name, void *data, size_t si
+ {
+ 	UINT32 n;
+ 	int r;
++	size_t left;
+ 
+ 	if (!data || extra_find_block(data, &n, 0))
+ 		return;
+@@ -897,6 +951,10 @@ void state_extra_ram(const char *module, const char *name, void *data, size_t si
+ 			return;
+ 		}
+ 	}
++	/* no more than the driver allocated */
++	left = auto_malloc_left(data);
++	if (left && size > left)
++		size = left;
+ 	state_save_register_UINT8(module, 0, name, data, size);
+ }
+ 
+@@ -918,6 +976,8 @@ void state_extra_pointer(const char *module, const char *name, void **pointer)
+ 	if (extra_pointers == MAX_EXTRA_POINTERS)
+ 		return;
+ 	extra_pointer[extra_pointers].pointer = pointer;
++	extra_pointer[extra_pointers].mapped = NULL;
++	extra_pointer[extra_pointers].moved = NULL;
+ 	state_save_register_UINT32(module, 1, name, extra_pointer[extra_pointers].code, 2);
+ 	extra_pointers++;
+ }
+@@ -960,10 +1020,17 @@ void state_extra_register(void)
+ 	soundlatch_state_register();
+ 	sound_state_register();
+ 	mixer_state_register();
++	pia_state_register();
++	state_extra_data("x:+common", "coinlockedout", coinlockedout, sizeof(coinlockedout));
+ 	for (i = STATIC_BANK1; i <= STATIC_BANKMAX; i++)
+ 	{
+ 		sprintf(name, "bank %02d", i);
+ 		state_extra_pointer("x:bank", name, (void **)&cpu_bankbase[i]);
++		if (extra_pointers && extra_pointer[extra_pointers - 1].pointer == (void **)&cpu_bankbase[i])
++		{
++			extra_pointer[extra_pointers - 1].mapped = memory_bank_mapped(i);
++			extra_pointer[extra_pointers - 1].moved = &cpu_bank_moved[i];
++		}
+ 	}
+ 	state_save_register_func_presave(extra_presave);
+ 	state_save_register_func_postload(extra_postload);
+@@ -1033,7 +1100,7 @@ static unsigned ss_place(unsigned start, int skip_late, int packed)
+ 		for(i=0; i<MAX_INSTANCES; i++) {
+ 			ss_entry *e;
+ 			for(e = m->instances[i]; e; e=e->next) {
+-				if((skip_late && ss_is_late(m, e)) || (packed && e->constant))
++				if(ss_is_late(m, e, skip_late) || (packed && e->constant))
+ 					continue;
+ 				e->offset = offset;
+ 				offset += ss_size[e->type]*e->size;
+@@ -1211,7 +1278,7 @@ int state_save_load_begin(void *array, size_t size)
+ 	ss_dump_size = size;
+ 	ss_dump_array = array;
+ 
+-	if(memcmp(ss_dump_array, "MAMESAVE", 8)) {
++	if(size < 0x18 || memcmp(ss_dump_array, "MAMESAVE", 8)) {
+ 		usrintf_showmessage("Error: This is not a mame save file");
+ 		goto bad;
+ 	}
+@@ -1227,8 +1294,10 @@ int state_save_load_begin(void *array, size_t size)
+ 		| (ss_dump_array[0x16] << 16)
+ 		| (ss_dump_array[0x17] << 24);
+ 
+-	if(file_sig != signature && file_sig == ss_get_signature(1))
+-		ss_skip_late = 1;
++	if(file_sig != signature && file_sig == ss_get_signature(SS_NEWEST))
++		ss_skip_late = SS_NEWEST;
++	else if(file_sig != signature && file_sig == ss_get_signature(SS_LATE))
++		ss_skip_late = SS_LATE;
+ 	else if(file_sig != signature) {
+ 		usrintf_showmessage("Error: Incompatible save file (signature %08x, expected %08x)",
+ 							file_sig, signature);
+@@ -1248,6 +1317,10 @@ int state_save_load_begin(void *array, size_t size)
+ 
+ 	tagged = (ss_dump_array[9] & SS_TAGGED) ? SS_TAG_SIZE : 0;
+ 	end = ss_place(0x18 + tagged, ss_skip_late, tagged != 0) + tagged;
++	if(end > size) {
++		usrintf_showmessage("Error: This save file is cut short");
++		goto bad;
++	}
+ 	ss_delta = 0;
+ 	ss_from = 0;
+ #if SS_TRACK
+@@ -1261,6 +1334,7 @@ int state_save_load_begin(void *array, size_t size)
+ 	return 0;
+ 
+  bad:
++	ss_skip_late = 0;
+ 	return 1;
+ }
+ 
+@@ -1290,7 +1364,7 @@ int state_save_load_continue(void)
+ 		for(i=0; i<MAX_INSTANCES; i++) {
+ 			ss_entry *e;
+ 			for(e = m->instances[i]; e; e=e->next)
+-				if(e->tag == ss_current_tag && !(ss_skip_late && ss_is_late(m, e)) && !(ss_packed && e->constant)) {
++				if(e->tag == ss_current_tag && !ss_is_late(m, e, ss_skip_late) && !(ss_packed && e->constant)) {
+ 					if(!e->data) {
+ 				    	ss_dump_array = 0;
+                     	ss_dump_size = 0;
+@@ -1331,6 +1405,9 @@ int state_save_load_continue(void)
+ 		f = f->next;
+ 	}
+ 	state_save_in_postload = 0;
++	/* a driver may have pointed its banks somewhere again: what the state says goes last */
++	if(ss_current_tag == 0 && state_save_has_late())
++		extra_pointers_postload();
+ 	log_cb(RETRO_LOG_DEBUG, LOGPRE "    %d functions called\n", count);
+ 	
+ 	return 0;
+@@ -1340,6 +1417,7 @@ void state_save_load_finish(void)
+ {
+ 	log_cb(RETRO_LOG_DEBUG, LOGPRE "Finishing load\n");
+ 	ss_delta = 0;
++	ss_skip_late = 0;	/* it only means something while a state is loading */
+ 	ss_dump_array = 0;
+ 	ss_dump_size = 0;
+ }
+diff --git a/src/state.h b/src/state.h
+index af7e4d0..9f2cf58 100644
+--- a/src/state.h
++++ b/src/state.h
+@@ -49,6 +49,7 @@ int state_save_save_continue(void);
+ int state_save_load_continue(void);
+ /* in a post-load function: did the state have the modules whose name starts with "x:"? */
+ int state_save_has_late(void);
++int state_save_has_newest(void);
+ extern int state_save_in_postload;
+ 
+ void state_save_save_finish(void);
+diff --git a/src/state_extra.h b/src/state_extra.h
+index 15f8161..99371d3 100644
+--- a/src/state_extra.h
++++ b/src/state_extra.h
+@@ -41,6 +41,7 @@ void state_bank_copy(void *dest, const void *source, size_t size);
+ void state_extra_dirty(void *data, size_t size);
+ 
+ void state_extra_register(void);
++void pia_state_register(void);	/* machine/6821pia.c */
+ void state_extra_register_driver(void);
+ void tilemap_state_register(void);
+ void timer_state_register(void);
+diff --git a/src/timer.c b/src/timer.c
+index 59a39fb..e851239 100644
+--- a/src/timer.c
++++ b/src/timer.c
+@@ -627,6 +627,7 @@ static double ss_global_offset;
+ #define SS_FINGERPRINT 8
+ static INT32 ss_fingerprint[SS_FINGERPRINT];
+ static int ss_timers_loaded;
++static int ss_permanent_loaded;
+ 
+ #define SS_FLAG_ENABLED		0x01
+ #define SS_FLAG_TEMPORARY	0x02
+@@ -696,6 +697,57 @@ static void timer_presave(void)
+ 	timer_fingerprint(ss_fingerprint);
+ }
+ 
++/* A state from another build: its callbacks are not known here. But a permanent
++   timer is allocated at start-up, always in the same order, so the one in the
++   same slot is the same timer: it keeps its own callback and takes its times from
++   the state. Without them a game whose interrupts come from such a timer (Skull
++   Fang, Avengers in Galactic Storm) stands still after loading. The temporary
++   timers of the state are lost. */
++static void timer_load_permanent(void)
++{
++	UINT8 seen[MAX_TIMERS];
++	mame_timer *timer;
++	int i, live = 0, saved = 0;
++
++	/* only when both sides have the same ones */
++	for (timer = timer_head; timer; timer = timer->next)
++		if (!timer->temporary)
++		{
++			live++;
++			if (ss_tag[timer - timers] != timer->tag || (ss_flags[timer - timers] & SS_FLAG_TEMPORARY))
++				return;
++		}
++	memset(seen, 0, sizeof(seen));
++	for (i = ss_heads[0]; i >= 0 && i < MAX_TIMERS && !seen[i]; i = ss_next[i])
++	{
++		seen[i] = 1;
++		if (ss_flags[i] & SS_FLAG_TEMPORARY)
++			continue;
++		saved++;
++		if (timers[i].tag != ss_tag[i] || timers[i].temporary)
++			return;
++	}
++	if (live != saved)
++		return;
++
++	memset(seen, 0, sizeof(seen));
++	for (i = ss_heads[0]; i >= 0 && i < MAX_TIMERS && !seen[i]; i = ss_next[i])
++	{
++		seen[i] = 1;
++		if (ss_flags[i] & SS_FLAG_TEMPORARY)
++			continue;
++		timer = &timers[i];
++		timer_list_remove(timer);
++		timer->callback_param = ss_param[i];
++		timer->enabled = (ss_flags[i] & SS_FLAG_ENABLED) ? 1 : 0;
++		timer->period = ss_period[i];
++		timer->start = ss_start[i];
++		timer->expire = ss_expire[i];
++		timer_list_insert(timer);
++	}
++	ss_permanent_loaded = 1;
++}
++
+ static void timer_postload(void)
+ {
+ 	UINT8 live_permanent[MAX_TIMERS];
+@@ -711,6 +763,10 @@ static void timer_postload(void)
+ 	{
+ 		log_cb(RETRO_LOG_WARN, LOGPRE "timer: the save state is from another build, the timers are not loaded\n");
+ 		ss_timers_loaded = 0;
++		ss_permanent_loaded = 0;
++		/* the chips keep absolute times (a YM2203 is busy until ...): the clock goes on from the state */
++		global_offset = ss_global_offset;
++		timer_load_permanent();
+ 		return;
+ 	}
+ 
+@@ -749,6 +805,7 @@ static void timer_postload(void)
+ 	callback_timer = NULL;
+ 	callback_timer_modified = 0;
+ 	ss_timers_loaded = 1;
++	ss_permanent_loaded = 1;
+ 
+ 	/* a permanent timer allocated after the save is still held by its driver:
+ 	   it stays allocated and disabled */
+@@ -777,9 +834,24 @@ int timer_state_loaded(void)
+ 	return ss_timers_loaded;
+ }
+ 
++/* the same for the permanent timers only: they also come from a state of another build */
++int timer_state_permanent_loaded(void)
++{
++	return ss_permanent_loaded;
++}
++
++/* true when the timer runs with this period */
++int timer_runs_at(mame_timer *which, double period)
++{
++	double difference = which->period - period;
++
++	return which->enabled && difference < period * 1e-6 && difference > -period * 1e-6;
++}
++
+ void timer_save_init(void)
+ {
+ 	ss_timers_loaded = 0;
++	ss_permanent_loaded = 0;
+ 	state_save_register_INT32 ("timer", 0, "next",          ss_next,     MAX_TIMERS);
+ 	state_save_register_INT32 ("timer", 0, "prev",          ss_prev,     MAX_TIMERS);
+ 	state_save_register_INT32 ("timer", 0, "callback",      ss_callback, MAX_TIMERS);
+diff --git a/src/timer.h b/src/timer.h
+index 7f29576..51243b8 100644
+--- a/src/timer.h
++++ b/src/timer.h
+@@ -36,6 +36,8 @@ void timer_init(void);
+ void timer_free(void);
+ void timer_save_init(void);
+ int timer_state_loaded(void);
++int timer_state_permanent_loaded(void);
++int timer_runs_at(mame_timer *which, double period);
+ double timer_time_until_next_timer(void);
+ void timer_adjust_global_time(double delta);
+ mame_timer *timer_alloc(void (*callback)(int));
+diff --git a/src/vidhrdw/balsente_vidhrdw.c b/src/vidhrdw/balsente_vidhrdw.c
+index 3f02b06..86799e0 100644
+--- a/src/vidhrdw/balsente_vidhrdw.c
++++ b/src/vidhrdw/balsente_vidhrdw.c
+@@ -40,6 +40,7 @@ static UINT8 palettebank_vis;
+ static void balsente_video_postload(void)
+ {
+ 	int i;
++	if (!state_save_has_late())	/* else it was in the state */
+ 	for (i = 0; i < 0x8000; i++)
+ 	{
+ 		local_videoram[i * 2] = videoram[i] >> 4;
+diff --git a/src/vidhrdw/cave_vidhrdw.c b/src/vidhrdw/cave_vidhrdw.c
+index 24514c2..c9305f9 100644
+--- a/src/vidhrdw/cave_vidhrdw.c
++++ b/src/vidhrdw/cave_vidhrdw.c
+@@ -1564,6 +1564,12 @@ void cave_get_sprite_info(void)
+ /* --- save state: values that the driver did not register (generated) --- */
+ #include "state_extra.h"
+ 
++/* what the z buffer holds is only valid with the base value it was drawn with */
++static void cave_zbuf_postload(void)
++{
++	fillbitmap(sprite_zbuf, 0, NULL);
++}
++
+ void state_extra_vidhrdw_cave_vidhrdw(void)
+ {
+ 	STATE_EXTRA_MODULE("x:vidhrdw/cave_vidhrdw");
+@@ -1592,5 +1598,6 @@ void state_extra_vidhrdw_cave_vidhrdw(void)
+ 	STATE_EXTRA(background_color);
+ 	STATE_EXTRA(cave_rasflag_hold);
+ 	STATE_EXTRA(cave_old_rasflag_hold);
++	state_save_register_func_postload(cave_zbuf_postload);
+ }
+ /* --- end of generated save state block --- */
+diff --git a/src/vidhrdw/finalizr_vidhrdw.c b/src/vidhrdw/finalizr_vidhrdw.c
+index a15de23..581fba8 100644
+--- a/src/vidhrdw/finalizr_vidhrdw.c
++++ b/src/vidhrdw/finalizr_vidhrdw.c
+@@ -155,6 +155,8 @@ VIDEO_UPDATE( finalizr )
+ 		scroll = -*finalizr_scroll + 16;
+ 
+ 		copyscrollbitmap(bitmap,tmpbitmap,1,&scroll,0,0,&Machine->visible_area,TRANSPARENCY_NONE,0);
++		/* the screen is wider than the bitmap: go around once more, or the columns behind it keep what an earlier frame left there */
++		copybitmap(bitmap,tmpbitmap,0,0,((scroll % 256) + 256) % 256 + 256,0,&Machine->visible_area,TRANSPARENCY_NONE,0);
+ 	}
+ 
+ 
+diff --git a/src/vidhrdw/generic.c b/src/vidhrdw/generic.c
+index bfc68fd..cd30ecf 100644
+--- a/src/vidhrdw/generic.c
++++ b/src/vidhrdw/generic.c
+@@ -378,7 +378,8 @@ static void video_state_postload(void)
+ 
+ 	/* bitmaps that are only drawn when something changes */
+ 	global_attribute_changed = 1;
+-	schedule_full_refresh();
++	/* now, not at the next update: some drivers draw from an interrupt, before the update */
++	fillbitmap(Machine->scrbitmap, get_black_pen(), NULL);
+ }
+ 
+ void video_generic_state_register(void)
+diff --git a/src/vidhrdw/ninjakd2_vidhrdw.c b/src/vidhrdw/ninjakd2_vidhrdw.c
+index 99b90be..004d7fe 100644
+--- a/src/vidhrdw/ninjakd2_vidhrdw.c
++++ b/src/vidhrdw/ninjakd2_vidhrdw.c
+@@ -8,6 +8,7 @@ static UINT8  ninjakd2_bg_enable = 1, sprite_overdraw_enabled = 0;
+ static UINT16 ninjakd2_scrollx, ninjakd2_scrolly;
+ static struct tilemap *fg_tilemap, *bg_tilemap;
+ static struct mame_bitmap *bitmap_sp;	/* for sprite overdraw */
++static int overdraw_done;	/* bitmap_sp has the sprites of this frame */
+ 
+ static void get_bg_tile_info(int tile_index)
+ {
+@@ -77,6 +78,7 @@ WRITE_HANDLER( ninjakd2_sprite_overdraw_w )
+ 		fillbitmap(bitmap_sp,15,&Machine->visible_area);
+ }
+ 
++/* bitmap is NULL in a frame that is not drawn: the "static" sprites still go on from it */
+ void ninjakd2_draw_sprites(struct mame_bitmap *bitmap, const struct rectangle *cliprect)
+ {
+ 	int offs;
+@@ -110,7 +112,7 @@ void ninjakd2_draw_sprites(struct mame_bitmap *bitmap, const struct rectangle *c
+ 			}
+ 			else
+ 			{
+-				drawgfx(bitmap,Machine->gfx[1],
++				if(bitmap) drawgfx(bitmap,Machine->gfx[1],
+ 						tile,
+ 						color,
+ 						flipx,flipy,
+@@ -142,7 +144,9 @@ void ninjakd2_draw_sprites(struct mame_bitmap *bitmap, const struct rectangle *c
+ 		}
+ 	}
+ 
+-	if(sprite_overdraw_enabled)
++	overdraw_done = 1;
++
++	if(sprite_overdraw_enabled && bitmap)
+ 		copybitmap(bitmap, bitmap_sp, 0, 0, 0, 0, cliprect, TRANSPARENCY_PEN, 15);
+ }
+ 
+@@ -161,6 +165,13 @@ VIDEO_UPDATE( ninjakd2 )
+ 
+ }
+ 
++VIDEO_EOF( ninjakd2 )
++{
++	if(sprite_overdraw_enabled && !overdraw_done)
++		ninjakd2_draw_sprites(NULL, &Machine->visible_area);
++	overdraw_done = 0;
++}
++
+ /* --- save state: values that the driver did not register (generated) --- */
+ #include "state_extra.h"
+ 
+diff --git a/src/vidhrdw/ppu2c03b.c b/src/vidhrdw/ppu2c03b.c
+index a5270ca..c572c23 100644
+--- a/src/vidhrdw/ppu2c03b.c
++++ b/src/vidhrdw/ppu2c03b.c
+@@ -662,7 +662,9 @@ static void draw_sprites( const int num, UINT8 *line_priority )
+  *************************************/
+ static void render_scanline( int num )
+ {
+-	UINT8	line_priority[VISIBLE_SCREEN_WIDTH];
++	/* a sprite at the right edge looks up to 7 pixels further: what is there must not depend on the stack,
++	   it decides which sprites are among the 8 of the line */
++	UINT8	line_priority[VISIBLE_SCREEN_WIDTH + 8];
+ 	int		*ppu_regs = &chips[num].regs[0];
+ 	int 	i;
+ 	int		refresh_data = chips[num].refresh_data;
+@@ -671,7 +673,7 @@ static void render_scanline( int num )
+ 	profiler_mark(PROFILER_USER1+num);
+ 
+ 	/* clear the line priority for this scanline */
+-	memset( line_priority, 0, VISIBLE_SCREEN_WIDTH );
++	memset( line_priority, 0, sizeof( line_priority ) );
+ 
+ 	/* clear the sprite count for this line */
+ 	ppu_regs[PPU_STATUS] &= ~PPU_STATUS_8SPRITES;
+diff --git a/src/vidhrdw/punchout_vidhrdw.c b/src/vidhrdw/punchout_vidhrdw.c
+index 07b7b38..97acd9f 100644
+--- a/src/vidhrdw/punchout_vidhrdw.c
++++ b/src/vidhrdw/punchout_vidhrdw.c
+@@ -350,6 +350,7 @@ WRITE_HANDLER( punchout_palettebank_w )
+ 	{
+ 		top_palette_bank = (data >> 1) & 0x01;
+ 		memset(dirtybuffer,1,videoram_size);
++		memset(dirtybuffer2,1,punchout_videoram2_size);	/* Arm Wrestling draws its top screen from this one */
+ 	}
+ 	if (bottom_palette_bank != ((data >> 0) & 0x01))
+ 	{
+diff --git a/src/vidhrdw/segaic24.c b/src/vidhrdw/segaic24.c
+index 1b566fd..d716f64 100644
+--- a/src/vidhrdw/segaic24.c
++++ b/src/vidhrdw/segaic24.c
+@@ -80,6 +80,7 @@ static UINT16 *sys24_char_ram, *sys24_tile_ram;
+ static UINT16 sys24_tile_mask;
+ static unsigned char *sys24_char_dirtymap;
+ static int sys24_char_dirty, sys24_char_gfx_index;
++static UINT16 *sys24_char_decoded;	/* what the decoded tiles were made from, so that a loaded state only decodes the ones that differ */
+ static struct tilemap *sys24_tile_layer[4];
+ 
+ #ifdef MSB_FIRST
+@@ -135,7 +136,9 @@ static void sys24_tile_info_1w(int tile_index)
+ 
+ static void sys24_tile_dirtyall(void)
+ {
+-	memset(sys24_char_dirtymap, 1, SYS24_TILES);
++	int i;
++	for(i=0; i<SYS24_TILES; i++)
++		sys24_char_dirtymap[i] = memcmp(sys24_char_ram + 16*i, sys24_char_decoded + 16*i, 32) != 0;
+ 	sys24_char_dirty = 1;
+ }
+ 
+@@ -153,6 +156,11 @@ int sys24_tile_vh_start(UINT16 tile_mask)
+ 	if(!sys24_char_ram)
+ 		return 1;
+ 
++	sys24_char_decoded = auto_malloc(0x80000);
++	if(!sys24_char_decoded)
++		return 1;
++	memset(sys24_char_decoded, 0, 0x80000);
++
+ 	sys24_tile_ram = auto_malloc(0x10000);
+ 	if(!sys24_tile_ram) {
+ 		free(sys24_char_ram);
+@@ -222,6 +230,7 @@ void sys24_tile_update(void)
+ 			if(sys24_char_dirtymap[i]) {
+ 				sys24_char_dirtymap[i] = 0;
+ 				decodechar(Machine->gfx[sys24_char_gfx_index], i, (unsigned char *)sys24_char_ram, &sys24_char_layout);
++				memcpy(sys24_char_decoded + 16*i, sys24_char_ram + 16*i, 32);
+ 			}
+ 		}
+ 		tilemap_mark_all_tiles_dirty(sys24_tile_layer[0]);
+@@ -1033,7 +1042,6 @@ void state_extra_vidhrdw_segaic24(void)
+ 	STATE_EXTRA_MODULE("x:vidhrdw/segaic24");
+ 
+ 	STATE_EXTRA(sys24_tile_mask);
+-	STATE_DIRTY_RAM(sys24_char_dirtymap, SYS24_TILES);
+ 	STATE_DIRTY(sys24_char_dirty);
+ 	STATE_EXTRA(sys24_char_gfx_index);
+ 	STATE_EXTRA(sys24_mixer_reg);
+diff --git a/src/vidhrdw/system16_vidhrdw.c b/src/vidhrdw/system16_vidhrdw.c
+index 9ec38a1..63062d5 100644
+--- a/src/vidhrdw/system16_vidhrdw.c
++++ b/src/vidhrdw/system16_vidhrdw.c
+@@ -730,6 +730,13 @@ static void update_page( void ){
+ 			tilemap_mark_all_tiles_dirty( background2 );
+ 			tilemap_mark_all_tiles_dirty( foreground2 );
+ 		}
++		/* the tiles are fetched from these pages now: going back to the ones before is a change too */
++		for(i=0;i<4;i++){
++			old_bg_page[i] = sys16_bg_page[i];
++			old_fg_page[i] = sys16_fg_page[i];
++			old_bg2_page[i] = sys16_bg2_page[i];
++			old_fg2_page[i] = sys16_fg2_page[i];
++		}
+ 	}
+ 	else {
+ 		for(i=0;i<4;i++){
+@@ -1222,7 +1229,8 @@ static void sys16_vh_refresh_helper( void ){
+ 			tilemap_set_scroll_cols( background , 128 );
+ 			offset = 127-((sys16_bg_scrollx&0x3f8) >> 3)-40+2;
+ 
+-			for( i=0;i<41;i++ ){
++			/* also the ones at both edges: a column there kept what an earlier frame had set */
++			for( i=-2; i<43; i++ ){
+ 				scroll = sys18_splittab_bg_y[(i+24)>>1];
+ 				tilemap_set_scrolly( background , (i+offset)&0x7f, -256+(scroll&0x3ff) );
+ 			}
+@@ -1264,7 +1272,7 @@ static void sys16_vh_refresh_helper( void ){
+ 			tilemap_set_scroll_cols( foreground , 128 );
+ 			offset = 127-((sys16_fg_scrollx&0x3f8) >> 3)-40+2;
+ 
+-			for( i=0; i<41; i++ ){
++			for( i=-2; i<43; i++ ){
+ 				scroll = sys18_splittab_fg_y[(i+24)>>1];
+ 				tilemap_set_scrolly( foreground , (i+offset)&0x7f, -256+(scroll&0x3ff) );
+ 			}
+diff --git a/src/vidhrdw/taito_f3_vidhrdw.c b/src/vidhrdw/taito_f3_vidhrdw.c
+index cb9aeb7..f0b0269 100644
+--- a/src/vidhrdw/taito_f3_vidhrdw.c
++++ b/src/vidhrdw/taito_f3_vidhrdw.c
+@@ -185,6 +185,9 @@ Line ram memory map:
+ static struct tilemap *pf1_tilemap,*pf2_tilemap,*pf3_tilemap,*pf4_tilemap;
+ static struct tilemap *pixel_layer;
+ static data32_t *spriteram32_buffered;
++static data32_t *spriteram32_drawn;	/* what the sprite list on the screen was made from (sprite_lag 2) */
++static int f3_decode_all;	/* set by loading a state; not saved */
++static int f3_flags_saved[2];
+ static int vram_dirty[256];
+ static int pivot_changed,vram_changed,scroll_kludge_y,scroll_kludge_x;
+ static data32_t f3_control_0[8];
+@@ -544,18 +547,14 @@ VIDEO_EOF( f3 )
+ {
+ 	if (sprite_lag==2)
+ 	{
+-		if (osd_skip_this_frame() == 0)
+-		{
+-			get_sprite_info(spriteram32_buffered);
+-		}
++		/* also after a frame without picture: the next one may be drawn */
++		get_sprite_info(spriteram32_buffered);
++		memcpy(spriteram32_drawn,spriteram32_buffered,spriteram_size);
+ 		memcpy(spriteram32_buffered,spriteram32,spriteram_size);
+ 	}
+ 	else if (sprite_lag==1)
+ 	{
+-		if (osd_skip_this_frame() == 0)
+-		{
+-			get_sprite_info(spriteram32);
+-		}
++		get_sprite_info(spriteram32);
+ 	}
+ }
+ 
+@@ -664,6 +663,7 @@ VIDEO_START( f3 )
+ 	}
+ 
+ 	spriteram32_buffered = (UINT32 *)auto_malloc(0x10000);
++	spriteram32_drawn = (UINT32 *)auto_malloc(0x10000);
+ 	spritelist = auto_malloc(0x400 * sizeof(*spritelist));
+ 	sprite_end = spritelist;
+ 	pixel_layer = tilemap_create(get_tile_info_pixel,tilemap_scan_cols,TILEMAP_TRANSPARENT,8,8,64,32);
+@@ -674,7 +674,7 @@ VIDEO_START( f3 )
+ 	tile_opaque_pf = (UINT8 *)auto_malloc(Machine->gfx[1]->total_elements);
+ 
+ 	if (!pf1_tilemap || !pf2_tilemap || !pf3_tilemap || !pf4_tilemap || !line_inf || !pri_alp_bitmap
+-		 || !spritelist || !pixel_layer || !spriteram32_buffered || !pivot_dirty || !tile_opaque_sp || !tile_opaque_pf)
++		 || !spritelist || !pixel_layer || !spriteram32_buffered || !spriteram32_drawn || !pivot_dirty || !tile_opaque_sp || !tile_opaque_pf)
+ 		return 1;
+ 
+ 	tilemap_set_transparent_pen(pf1_tilemap,0);
+@@ -698,6 +698,8 @@ VIDEO_START( f3 )
+ 
+ 	flipscreen = 0;
+ 	memset(spriteram32_buffered,0,spriteram_size);
++	memset(spriteram32_drawn,0,0x10000);
++	f3_decode_all=0;
+ 	memset(spriteram32,0,spriteram_size);
+ 
+ 	state_save_register_UINT32("f3", 0, "vcontrol0", f3_control_0, 8);
+@@ -2507,7 +2509,7 @@ static void f3_update_pivot_layer(void)
+ 		pixel_layer_clip = pivot_clip;
+ 
+ 	/* Decode chars & mark tilemap dirty */
+-	if (pivot_changed)
++	if (pivot_changed || (f3_decode_all & 2))
+ 		for (tile = 0;tile < 2048;tile++)
+ 			if (pivot_dirty[tile]) {
+ 				decodechar(Machine->gfx[3],tile,(UINT8 *)f3_pivot_ram,Machine->drv->gfxdecodeinfo[3].gfxlayout);
+@@ -2515,6 +2517,7 @@ static void f3_update_pivot_layer(void)
+ 				pivot_dirty[tile]=0;
+ 			}
+ 	pivot_changed=0;
++	f3_decode_all&=~2;
+ }
+ 
+ /******************************************************************************/
+@@ -3214,13 +3217,14 @@ VIDEO_UPDATE( f3 )
+ 	tilemap_set_flip(ALL_TILEMAPS,flipscreen ? (TILEMAP_FLIPY | TILEMAP_FLIPX) : 0);
+ 
+ 	/* Dynamically decode VRAM chars if dirty */
+-	if (vram_changed)
++	if (vram_changed || (f3_decode_all & 1))
+ 		for (tile = 0;tile < 256;tile++)
+ 			if (vram_dirty[tile]) {
+ 				decodechar(Machine->gfx[0],tile,(UINT8 *)f3_vram,Machine->drv->gfxdecodeinfo[0].gfxlayout);
+ 				vram_dirty[tile]=0;
+ 			}
+ 	vram_changed=0;
++	f3_decode_all&=~1;
+ 
+ /*	if (scroll_dirty)*/
+ 	{
+@@ -3529,14 +3533,30 @@ if (!deb_enable || !keyboard_pressed(KEYCODE_M))
+ /* --- save state: values that the driver did not register (generated) --- */
+ #include "state_extra.h"
+ 
++/* the sprite list is made at the end of a frame and drawn in the next one */
++static void f3_sprite_postload(void)
++{
++	if (sprite_lag==2)
++	{
++		if (!state_save_has_newest()) memcpy(spriteram32_drawn,spriteram32_buffered,spriteram_size);
++		get_sprite_info(spriteram32_drawn);
++	}
++	else if (sprite_lag==1) get_sprite_info(spriteram32);
++	f3_decode_all=3;	/* everything is marked dirty: decode it whatever the two flags say */
++	f3_tilemap_draw_alpha_level_last_hold=-1;	/* the f3_alpha_level_* tables are in the state, the level they were made for is not */
++	f3_flags_saved[0]=f3_flags_saved[1]=0;
++}
++
+ void state_extra_vidhrdw_taito_f3_vidhrdw(void)
+ {
+ 	STATE_EXTRA_MODULE("x:vidhrdw/taito_f3_vidhrdw");
+ 
+ 	STATE_EXTRA_RAM(spriteram32_buffered, 0x10000);
+ 	STATE_DIRTY(vram_dirty);
+-	STATE_EXTRA(pivot_changed);
+-	STATE_EXTRA(vram_changed);
++	/* only the drawing clears these, so they differ after a frame without picture: keep the places, save nothing */
++	state_extra_data("x:vidhrdw/taito_f3_vidhrdw","pivot_changed",&f3_flags_saved[0],sizeof(int));
++	state_extra_data("x:vidhrdw/taito_f3_vidhrdw","vram_changed",&f3_flags_saved[1],sizeof(int));
++	state_extra_data("x:+vidhrdw/taito_f3_vidhrdw","spriteram32_drawn",spriteram32_drawn,0x10000);
+ 	STATE_EXTRA(f3_control_0);
+ 	STATE_EXTRA(f3_control_1);
+ 	STATE_EXTRA(flipscreen);
+@@ -3575,7 +3595,6 @@ void state_extra_vidhrdw_taito_f3_vidhrdw(void)
+ 	STATE_EXTRA(f3_cz_pos_hold);
+ 	STATE_EXTRA(f3_cz_line_hold);
+ 	STATE_EXTRA(pixel_layer_clip);
+-	STATE_DIRTY(vram_changed);
+-	STATE_DIRTY(pivot_changed);
++	state_save_register_func_postload(f3_sprite_postload);
+ }
+ /* --- end of generated save state block --- */

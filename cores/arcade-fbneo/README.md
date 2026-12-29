@@ -1,32 +1,54 @@
 <p align="center"><a href="README.md"><img src="../../docs/images/lang-en-on.svg" height="44" alt="English (selected)"></a><a href="README.ko.md"><img src="../../docs/images/lang-ko-off.svg" height="44" alt="한국어"></a></p>
 
-# FBNeo — leaner netplay states and a fixed input table
+# FBNeo — netplay that stays together, and faster on small handhelds
 
-> A byte-patched FBNeo libretro core: smaller, steadier Taito F3 netplay states, and a corrected player-2 input table for one arcade game.
+> Two builds of the FBNeo libretro core: a newer one built from source with every patch in this folder, and the stock core of the device with 9 bytes changed.
 
-[![Download](https://img.shields.io/badge/download-linux%20aarch64-2f81f7?style=for-the-badge&logo=github)](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/arcade-fbneo-linux-aarch64.zip) &nbsp; [← All cores](../../README.md)
+[![Download the new build](https://img.shields.io/badge/new%20build-linux%20aarch64-2f81f7?style=for-the-badge&logo=github)](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/arcade-fbneo2026-linux-aarch64.zip) &nbsp; [![Download the old build](https://img.shields.io/badge/old%20build-linux%20aarch64-6e7781?style=for-the-badge&logo=github)](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/arcade-fbneo-linux-aarch64.zip) &nbsp; [← All cores](../../README.md)
 
-| | |
-|---|---|
-| Core file | `fbneo_libretro.so`, 77,036,704 bytes, aarch64 Linux (in the release zip `arcade-fbneo-linux-aarch64.zip`) |
-| Version | Version string `v1.0.0.03 74a979724`, unchanged from the stock core (only 9 bytes differ). The stock core `fa5feb62b5d8c4f9a71786bc649409cd` was patched in two steps, via `9e31af9441611566af6d61cee10a1e7b`, into this file (internal build name: "FBNeo c942499f") |
-| md5 | `c942499fc72a61400d4e6a486841fb37`<br>sha256 `49dba24f3742618a8849deffd1ced19f6f4706154dc7df3fce837b54eb1f4d0b` |
-| Upstream | [libretro/FBNeo](https://github.com/libretro/FBNeo) at commit `74a9797` ("(libretro) update files", 2025-03-01); the same commit also exists in [finalburnneo/FBNeo](https://github.com/finalburnneo/FBNeo), where the drivers live. Full hash: `74a979724da9a3c4c8986076123c3293861614c5` |
-| License | FBNeo non-commercial license. Free to use, but you may not sell it. See [License](#license) |
-| Tested on | Anbernic RG35XX Pro (H700, aarch64, 1 GB RAM) · KNULLI · RetroArch 1.22 |
+| | New build | Old build |
+|---|---|---|
+| Core file | `fbneo2026_libretro.so`, 87,804,168 bytes | `fbneo_libretro.so`, 77,036,704 bytes |
+| Release zip | `arcade-fbneo2026-linux-aarch64.zip` (with `fbneo2026_libretro.info`) | `arcade-fbneo-linux-aarch64.zip` |
+| What it is | Built from source with the 41 patches listed in [`patches/series-a559778`](patches/series-a559778) | The stock core of the device with 9 bytes changed by two scripts ([`patches/series`](patches/series)) |
+| Version shown | `v1.0.0.03 261225 GITa559778-hlc1` | `v1.0.0.03 74a979724`, the same as the stock core |
+| md5 | `e200f17ef3b892dd79c1f46c40b730fb` | `c942499fc72a61400d4e6a486841fb37` |
+| sha256 | `fdcaf21c92aeacbc33b14e6b828fa6035bba6f5440c2092cedb172c2d14db386` | `49dba24f3742618a8849deffd1ced19f6f4706154dc7df3fce837b54eb1f4d0b` |
+| Upstream | [libretro/FBNeo](https://github.com/libretro/FBNeo) at `a559778` (2026-12-25), full hash `a559778bdc4566fe6fa6c27947a320200faf7778` | libretro/FBNeo at `74a9797` (2025-03-01), full hash `74a979724da9a3c4c8986076123c3293861614c5`. The same commit exists in [finalburnneo/FBNeo](https://github.com/finalburnneo/FBNeo), where the drivers live |
+| Complete source | [`source-arcade-fbneo.tar.xz`](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/source-arcade-fbneo.tar.xz) in the same release, with the 41 patches applied | The commit above and the two scripts in [`patches/`](patches/) |
+| Needs | aarch64 Linux, glibc 2.17 or newer | aarch64 Linux, glibc 2.17 or newer |
+| Tested on | Compared with our own build in a virtual machine (see [below](#how-the-new-build-was-checked)). Our own build runs on an Anbernic RG35XX Pro with KNULLI and RetroArch 1.22. This file ran there too: two of them played Gunbird 2 over netplay (2026-12-29) | Anbernic RG35XX Pro (H700, aarch64, 1 GB RAM) · KNULLI · RetroArch 1.22 |
+
+Both are under the FBNeo non-commercial license. Free to use, but you may not sell them. See [License](#license).
 
 > **Unofficial modified build.** Please do not ask the FBNeo developers about problems with this build. No ROMs, BIOS files or saves are included in this repository; use only ROMs you own.
 
-## What it does
+## Which file do I use?
 
-FBNeo is the all-in-one arcade core in RetroArch. We did not rebuild it: we changed 9 bytes in the stock binary that came with the device, to fix two problems.
+**Take the new build, `fbneo2026_libretro.so`, unless one of the points below applies to you.** It has all the netplay, save state and speed patches described on this page. The old one has only the four small fixes under [The old build: what we changed](#the-old-build-what-we-changed).
+
+Stay with the old `fbneo_libretro.so` if
+
+- **you have save states you still need.** The new build is based on a source that is 22 months newer, and many games store their state differently now. We tried 249 games with the build on our own handhelds, which stores its states the same way as this one: the states of the old core did not open in the new one in **174**, opened and went on the same in 66, and opened with a different picture in 9 (`ddayjlc`, `battlex`, `sraider` and `tsamurai` among them). A state that does not fit is refused, so nothing breaks, but you cannot continue from it. Finish those games on the old core first.
+- **a game does not start any more.** FBNeo changes its ROM lists from time to time, so the new build can ask for a newer version of a zip that the old one accepts.
+
+The two files have different names, so you can keep both and choose per game. Two things to know when you do:
+
+- **Everybody in a netplay session needs the same file.** The two builds do not work together.
+- Both cores call themselves "FinalBurn Neo", so RetroArch keeps their save states and per-game settings in the same place. When you save with one core, it replaces the state that the other one had in that slot.
+
+The rest of this page first describes the old build, then the source patches that make up the new one.
+
+## The old build: what it does
+
+FBNeo is the all-in-one arcade core in RetroArch. For the old build we did not compile anything: we changed 9 bytes in the stock binary that came with the device, to fix two problems.
 
 - **Taito F3 netplay drifted apart, and it was heavy.** In netplay the host sends its state to the guest. The small save chip that holds a game's settings and high scores (the EEPROM) was not part of that state, so the two sides disagreed and the picture and progress soon diverged. The state itself was also needlessly big (4.8 MB, because it included 4 MB of DSP delay memory that FBNeo's F3 emulation never uses), and since rewind copies a state every frame, the host needed about 710 MB of RAM (measured in a virtual machine), which is a lot for a handheld with 1 GB. On top of that, a coin could vanish or shift after a rewind, or when a guest loaded the host's state.
 - **Player 2's up and down did nothing in one arcade game** (`grainbow`). Up (jump) and down (crouch) for player 2 never worked, because the game's input table pointed other buttons at the same bits.
 
 The changes are so small that the "patches" are two Python scripts instead of source patches.
 
-## What we changed
+## The old build: what we changed
 
 The stock core came with the device image: md5 `fa5feb62b5d8c4f9a71786bc649409cd`, version string `v1.0.0.03 74a979724`, built with GCC `Ubuntu/Linaro 7.5.0`. We did not build it, and we could not find out which build server or command produced it. **So the byte patches fit only this exact file.**
 
@@ -56,7 +78,7 @@ Both scripts have safety checks. `patch_fbneo.py` writes only if the input file'
 - The `coin` fix changes how the coin signal works. We confirmed that the credit count matches on both devices, but there is no record of checking that one press gives exactly one credit.
 - After the `dram` fix, **old F3 state files cannot be loaded** (before installing, we confirmed there were 0 F3 save-state files on both devices).
 - The input-table fix does not make that game a three-player game. The original is a two-player game, and P3 and P4 START only show up in the service-menu input test.
-- This is a prebuilt file that was patched, not a source rebuild. If you build from source, use [`patches/fixes/0003-taito-f3-netplay-state.patch`](patches/fixes/0003-taito-f3-netplay-state.patch) for `dram` and `coin`: that patch is compiled and tested. The other source changes under [Build from source](#build-from-source) mean the same as our byte patches, but we have not compiled them ourselves.
+- The old build is a prebuilt file that was patched, not a source rebuild. If you build from source, use [`patches/fixes/0003-taito-f3-netplay-state.patch`](patches/fixes/0003-taito-f3-netplay-state.patch) for `dram` and `coin`: that patch is compiled and tested. The other source changes under [Build from source](#build-from-source) mean the same as our byte patches, but we have not compiled them ourselves.
 
 ## Source patch: faster Hyperstone games
 
@@ -83,14 +105,10 @@ Milliseconds per frame on an H700 at 1.5 GHz (16.7 is full speed), attract mode,
 
 **How it was checked:** the same source was built with and without the patch, and 39 Hyperstone games were run for 1,200 frames with scripted input, with "Speed Hacks" on and off. Picture, sound and the save state at the end were identical in all 78 runs. So were 900 frames each of 132 other games that use the 8051 or its relatives. On the same computer the patched build needed 56% of the time.
 
-```sh
-git clone https://github.com/libretro/FBNeo && cd FBNeo && git checkout a559778bdc4566fe6fa6c27947a320200faf7778
-git apply <this folder>/patches/hyperstone/0001-faster-hyperstone-mcs51-qs1000.patch
-cd src/burner/libretro && make generate-files && make platform=unix CC=aarch64-linux-gnu-gcc CXX=aarch64-linux-gnu-g++ -j8
-```
+To build with these patches, see [Build the new core](#build-the-new-core).
 
 - With Clang, add `-mllvm -enable-tail-merge=0 -mllvm -tail-dup-indirect-size=400 -mllvm -tail-dup-pred-size=40000 -mllvm -tail-dup-succ-size=40000 -mllvm -simplifycfg-sink-common=0` for `cpu/e132xs/e132xs.o`. Otherwise it folds all the jumps into one and part of the gain is lost.
-- There is no ready-made file for this patch in the releases. We have not sent it upstream: the maintainers prefer to keep speed work for small boards in separate builds.
+- It is in the new build. We have not sent it upstream: the maintainers prefer to keep speed work for small boards in separate builds.
 
 **A second patch**, [`0002-hyperstone-copy-loops-powerdown-masked-writes.patch`](patches/hyperstone/0002-hyperstone-copy-loops-powerdown-masked-writes.patch), goes on top of it. Apply it after `0001`.
 
@@ -140,11 +158,7 @@ Milliseconds per frame on an H700 at 1.5 GHz (16.7 is full speed), the heavier o
 
 **How it was checked:** built with and without the patch (with the random seed fixed, because the core seeds itself from the clock and two runs of the same build already differ), every MS32, SPI, NA-1, NB-1/2 and TC0480SCP game in our set was run for 2,400 frames with scripted input. Picture and sound were identical in every game. Save states were identical too, except in games with a clock chip, where two runs of the unpatched core differ in the same place.
 
-```sh
-git apply <this folder>/patches/speed/0001-faster-ymf271-m37710-tc0480scp-namco.patch
-```
-
-Made against libretro/FBNeo `a559778`, and it applies with or without the Hyperstone patch. On an older tree the M37710 part may need `m37710.cpp` and `m37710.h` from that commit first. Like that one, it is not in the releases as a ready-made file and has not been sent upstream.
+Made against libretro/FBNeo `a559778`, and it applies with or without the Hyperstone patch. On an older tree the M37710 part may need `m37710.cpp` and `m37710.h` from that commit first. Like that one, it is in the new build and has not been sent upstream.
 
 ## Source patch: Taito F3, Kaneko, Sega System 24/32, Namco C45/C169, and games that only wait
 
@@ -221,9 +235,9 @@ Four more patches in [`patches/speed/`](patches/speed/), `0012` to `0015`. Apply
 
 One more, `0016`, goes on top of `0015`. It keeps the tilemap layers of Kaneko's Super Nova boards and redraws only what changed, copies the zoomed sprites of Seta 2 in runs, and keeps the registers of the ARM7 in locals. Average milliseconds per frame, before and after this patch alone: `crysking` 26.5 and 14.8 over the first 700 frames, `sengekis` 16.9 and 14.0, `mj4simai` 11.4 and 10.5.
 
-## Source patch: nineteen fixes
+## Source patches: fixes
 
-In [`patches/fixes/`](patches/fixes/). Apply them after the speed patches, in order: `0007` touches some of the same files.
+Twenty-two patches in [`patches/fixes/`](patches/fixes/). Apply them after the speed patches, in order, because they touch some of the same files.
 
 | Patch | What it fixes |
 |---|---|
@@ -247,6 +261,8 @@ In [`patches/fixes/`](patches/fixes/). Apply them after the speed patches, in or
 | `0018-cps3-join-in-progress-raiden2-palette.patch` | **Joining a CPS-3 game that is already running** (`sfiii3`, `jojo` and the other four). The guest saw broken characters until the next scene, up to 50 seconds later. The characters that the game unpacks into graphics memory were not unpacked again after loading a state. This also works when the host had loaded a saved state before the guest came in, if that state was made with this patch. `r2dx` kept old colors after loading. |
 | `0019-netplay-frames-replayed-exactly-2.patch` | **More netplay that drifts apart or flickers**, on top of `0016`. See below. |
 | `0020-ganbare-medal-hopper.patch` | `ganbare`: asking for your medals back stopped the game with "HOPPER JAM ERROR", because no medal ever passed the sensor. The hopper is emulated now and the game pays out. |
+| `0021-states-coin-counter-sizes-cps3-transfer-list.patch` | **Three smaller things about netplay states.** The counter for a held coin button (`0002`) was cleared at the first frame, even when the state of the host had already arrived, so a guest who joined while the coin button was held could count one coin more. The sizes that `0017` remembers are forgotten when a game is closed. And on CPS-3 the list of character transfers in the state (`0018`) could keep entries that later ones had replaced. That one is only a precaution: in 12 minutes each of `sfiii` and `redearth` at most 1,559 of the 16,384 entries were needed, with or without the change. If the list ever fills up, there is a line in the log now. |
+| `0022-makefile-links-with-lld.patch` | Not a fix for a game: the makefile spelled a linker option in a way that LLD, the linker of Clang and Zig, does not accept. |
 
 Six frames is a tested number. We ran about 2,200 games with it, each with a single coin at eight different moments. With 12 frames `btoads`, `lordgun`, `sbubsm` and `popper` still refuse the coin, with exactly 8 `hoccer` and `mirax` do, and in MAME 2003-Plus `mario` and `vssoccer` already do at 10.
 
@@ -286,20 +302,41 @@ In the last run we joined 653 multi-player games 1,100 frames after power-on and
 
 On Taito F3 the size of the netplay state no longer changes when a game turns sprite trails on, because RetroArch cannot send a state that has grown. In the System Multi 32 games the state is the same again for two players who look at different screens.
 
-Except for the sound chips of those three games, and the CPS-3 and Taito F3 drivers, the values are only added to the state that netplay and run-ahead use. **Save states you made before still load**, those of CPS-3 and Taito F3 too: the core knows the old layout. Use `0016` together with `0017`, which keeps the two kinds of state apart. Both sides of a netplay session need this patch.
+Except for the sound chips of those three games, and the CPS-3 and Taito F3 drivers, the values are only added to the state that netplay and run-ahead use. **Save states made with the same FBNeo source (`a559778`) before `0016` still load**, those of CPS-3 and Taito F3 too: the core knows the old layout. States of the old build are another matter, see [Which file do I use?](#which-file-do-i-use). Use `0016` together with `0017`, which keeps the two kinds of state apart. Both sides of a netplay session need this patch.
 
-```sh
-git clone https://github.com/libretro/FBNeo && cd FBNeo && git checkout a559778bdc4566fe6fa6c27947a320200faf7778
-for p in <this folder>/patches/hyperstone/*.patch <this folder>/patches/speed/*.patch <this folder>/patches/fixes/*.patch; do git apply "$p"; done
-```
+All 41 patches are in the new build, `fbneo2026_libretro.so`. We sent some of them to FBNeo on 2026-12-27 and closed those pull requests again: they were too many at once and not checked well enough for a project that has to maintain them. Please report problems with these patches here, not to the FBNeo team. One known gap: `0006` stops the crash of the Neo Geo mahjong games, but their DIP switch list still does not match the hardware.
 
-There is no ready-made file with these patches in the releases. They are only here. We sent some of them to FBNeo on 2026-12-27 and closed those pull requests again: they were too many at once and not checked well enough for a project that has to maintain them. Please report problems with these patches here, not to the FBNeo team. One known gap: `0006` stops the crash of the Neo Geo mahjong games, but their DIP switch list still does not match the hardware.
+### How the new build was checked
+
+We compared it with the build we use on our own handhelds. That one has the same patches up to `0020`, plus a few ROM sets and a helper for the start button that are not in this repository. Everything in the table was done on 2026-12-29 in an aarch64 virtual machine. After that we put this file on two RG35XX Pro and played Gunbird 2 with two players over netplay: both screens showed the same game.
+
+- **Same picture, same sound.** 43 games from CPS-1, CPS-2, CPS-3, Neo Geo, Taito, Sega, Konami, Psikyo, Kaneko, PGM and other boards ran in both builds with the same buttons. We compared 2,100 frames of each, and the state at the end. 42 were identical. The other one, `f1gp2`, is a game that our start button helper changes. Without pressing START it was identical too.
+- **Joining a running game.** A second copy of the core took the state of the first one after 1,200 frames and went back up to six frames every eight, the way netplay does. The picture was the same for 600 frames in all 43 games. The sound was the same too, except for one frame in `altbeast` and `goldnaxe` and the last 97 frames of `hotgmck`. Our own build shows the same difference in `hotgmck` and `goldnaxe`.
+- **Joining while the host holds the coin button (`0021`).** Five games, with the state arriving before the first frame of the guest. Without the patch the picture differed in all five, with it in none.
+- **Not done:** running this file on a handheld, real netplay with it over Wi-Fi, and comparing its speed with our own build.
 
 ## Core options
 
-None added or changed. The per-game RetroArch settings we used with it are in step 4 of the install notes below.
+- **Old build:** none added or changed. The per-game RetroArch settings we used with it are in step 4 of the install notes below.
+- **New build:** one is added, "Shown Screens", in the four System Multi 32 games (`orunners`, `scross`, `titlef`, `harddunk`). It is one of the DIP switches in the core options of the game. See `0014` above.
 
 ## Install on KNULLI
+
+### The new build
+
+Download `arcade-fbneo2026-linux-aarch64.zip` from the [latest release](https://github.com/Squirbie/handheld-link-cores/releases/latest) and unzip it. It goes next to the FBNeo that is already there and replaces nothing.
+
+1. Put `fbneo2026_libretro.so` in `/userdata/system/hanbang_cores/` on the SD card and check the md5. Make a symlink with the same name in `/usr/lib/libretro/`.
+2. Put `fbneo2026_libretro.info` in `/usr/share/libretro/info/`.
+3. The symlink and the `.info` file are in KNULLI's overlay, so save them with `knulli-save-overlay`.
+4. Choose it per game in `/userdata/system/knulli.conf`. Keep a copy of that file before you edit it:
+   ```
+   arcade["<ROM name>.zip"].core=fbneo2026
+   arcade["<ROM name>.zip"].emulator=libretro
+   ```
+5. Do the same on every device you play with. To go back, delete the two lines of the game.
+
+### The old build
 
 Download `arcade-fbneo-linux-aarch64.zip` from the [latest release](https://github.com/Squirbie/handheld-link-cores/releases/latest) and unzip it. This is how we installed it:
 
@@ -312,12 +349,12 @@ Download `arcade-fbneo-linux-aarch64.zip` from the [latest release](https://gith
 
 ### Other devices and systems
 
+- The new build needs nothing from KNULLI. Any aarch64 Linux with RetroArch and glibc 2.17 or newer should do, but we have only used RetroArch 1.22 on KNULLI.
 - **`patch_fbneo.py` fits only the stock core `fa5feb62b5d8c4f9a71786bc649409cd`.** Other FBNeo builds (a different version, compiler or RetroArch build server) have different offsets and the script stops. Please do not force the values. `patch_grainbow.py` finds the input table by itself, so it may work on other aarch64 FBNeo builds with the same structure, but we only confirmed it on this build.
-- The file is for aarch64 Linux only (glibc 2.17 or newer is enough). For other CPUs or operating systems, build the source for that device.
+- Both files are for aarch64 Linux only (glibc 2.17 or newer is enough). For other CPUs or operating systems, build the source for that device.
 - We only tested with the same file on both devices. Because of `dram`, the F3 state layout differs from upstream's.
 - Because of `eeprom`, **the guest's save files get overwritten with the host's values.** If every player has to keep their own saves on their own handheld, you need the hook (or something that does the same job).
 - `eeprom` affects every FBNeo game that uses an EEPROM (1 KB more goes into the state), while `dram` and `coin` only affect Taito F3. Neo Geo does not call `EEPROMScan` and is not F3, so by our analysis the changed code does not run for it (we did not test Neo Geo games separately).
-- The devices also carry a second, newer FBNeo core under another name, built from source with the patches described above.
 
 ### Companion scripts
 
@@ -326,13 +363,54 @@ Both are in [`knulli-scripts/`](../../knulli-scripts/).
 - [`nds_save_sync.sh`](../../knulli-scripts/nds_save_sync.sh) is the game start / stop hook. Its section 23 (protecting the `.nv` and `.fs` files of an FBNeo netplay guest) is the partner of the `eeprom` fix. Install the hook as `/userdata/system/scripts/nds_save_sync.sh` (default path used by the prebuilt files) and the other scripts in `/userdata/system/claude/` (default path used by the prebuilt files).
 - [`netplay_sram_flush.py`](../../knulli-scripts/netplay_sram_flush.py) writes in-game saves to a file right away during netplay (the hook passes the guest marker on to this file).
 
+RetroArch 1.22.2 already keeps the save files of a netplay guest in a folder of its own (`.netplay`), so there the guest's files are safe with either build. The hook is for versions that do not do that, and it looks after `fbneo`, `fbneo2026` and the mahjong wrapper.
+
+The hook also helps with three two-monitor games in the new build (`orunners`, `scross`, `titlef`): when you join as a guest it switches the game to the right-hand screen, and back to both screens when you play alone or host. It does this only if the game already has its own option file (`config/FinalBurn Neo/<game>.opt`; RetroArch makes one with *Manage Core Options › Save Game Options*).
+
 ## Build from source
 
-There is nothing to compile. The shipped file is the stock binary with 9 bytes changed, so the "patches" are two Python scripts. You only need Python 3 (run with `python3 -I`).
+### Build the new core
+
+The order matters: `hyperstone`, then `speed`, then `fixes`. [`patches/series-a559778`](patches/series-a559778) lists all 41 files in that order. Save this as a script and run it in an empty folder. It stops at the first error.
 
 ```sh
-python3 -I patches/patch_fbneo.py    <stock fbneo_libretro.so, md5 fa5feb62b5d8c4f9a71786bc649409cd>  step1.so            # md5 9e31af9441611566af6d61cee10a1e7b
-python3 -I patches/patch_grainbow.py step1.so                                                          fbneo_libretro.so   # md5 c942499fc72a61400d4e6a486841fb37
+#!/bin/sh
+set -eu
+git clone https://github.com/Squirbie/handheld-link-cores.git
+git clone https://github.com/libretro/FBNeo.git
+P="$PWD/handheld-link-cores/cores/arcade-fbneo/patches"
+cd FBNeo
+git checkout a559778bdc4566fe6fa6c27947a320200faf7778
+while IFS= read -r p; do
+  git apply --check "$P/$p"
+  git apply "$P/$p"
+done < "$P/series-a559778"
+cd src/burner/libretro
+make platform=unix CC=aarch64-linux-gnu-gcc CXX=aarch64-linux-gnu-g++ -j4
+```
+
+The result is called `fbneo_libretro.so`. Rename it to `fbneo2026_libretro.so` if you want to keep the old build too.
+
+Our file was made with Zig 0.15.2 (Clang 20.1.2) on a Mac. The last line was this one, followed by `llvm-strip --strip-unneeded`:
+
+```sh
+make platform=unix CC="zig cc -target aarch64-linux-gnu.2.17 -mcpu=cortex_a53" \
+     CXX="zig c++ -target aarch64-linux-gnu.2.17 -mcpu=cortex_a53" \
+     LD="zig c++ -target aarch64-linux-gnu.2.17" \
+     GIT_DATE=261225 GIT_VERSION=" a559778-hlc1" -j2
+```
+
+- With Zig, the finished file also needs the `NODELETE` flag (`DF_1_NODELETE` in the dynamic section). Without it RetroArch can crash when a game is closed. We set it afterwards in the finished file; linking with `-Wl,-z,nodelete` is the usual way to get the same flag.
+- The special flags for `cpu/e132xs/e132xs.o` that are mentioned under the Hyperstone patch are optional. This file was built without them.
+
+### Make the old core
+
+There is nothing to compile. The file is the stock binary with 9 bytes changed, so the "patches" are two Python scripts. You only need Python 3 (run with `python3 -I`).
+
+```sh
+# stock_fbneo.so is the core that came with the device, md5 fa5feb62b5d8c4f9a71786bc649409cd
+python3 -I patches/patch_fbneo.py    stock_fbneo.so step1.so           # md5 9e31af9441611566af6d61cee10a1e7b
+python3 -I patches/patch_grainbow.py step1.so       fbneo_libretro.so  # md5 c942499fc72a61400d4e6a486841fb37
 ```
 
 - `patch_fbneo.py` installs all three fixes (`eeprom`, `dram`, `coin`) at once. A third argument, a comma-separated choice from `eeprom,dram,coin`, installs only some of them.
@@ -349,7 +427,14 @@ If a byte patch is not possible for your build, these source changes mean the sa
 
 ## Patches
 
-Run them in the order of [`patches/series`](patches/series). The header comments inside the scripts are in Korean.
+There is one list for each build, because they start from different things:
+
+| For | List | What is in it |
+|---|---|---|
+| New build, on the source at `a559778` | [`patches/series-a559778`](patches/series-a559778) | 41 source patches for `git apply`: `hyperstone/` (3), `speed/` (16), `fixes/` (22) |
+| Old build, on the stock core of the device | [`patches/series`](patches/series) | Two Python scripts |
+
+The source patches are described in the sections above. These are the two scripts. The header comments inside them are in Korean.
 
 | Order | File | What it does |
 |---|---|---|
@@ -358,8 +443,9 @@ Run them in the order of [`patches/series`](patches/series). The header comments
 
 ### What is verified, and what is not
 
-- **Verified:** running the two scripts in order on the stock core gives a file that is byte-identical to the one on the devices. On 2026-10-29 all four issues were still present on upstream `master`; for the state today see [Upstream status](#upstream-status). The commit hash is the same in both repositories, libretro/FBNeo and finalburnneo/FBNeo (checked through their APIs on 2026-10-29). The evidence for the input-table fix is the service-menu test screen and the 40-frame input test.
-- **Not verified:** where the stock core came from (build server, command line); rebuilding this exact file from source (the newer core with the source patches is built and tested); whether one press of the `coin` fix gives exactly one credit; and F3 netplay with only `dram` or only `coin` installed (we did try `eeprom` alone, `eeprom` plus `dram`, and all three).
+- **Verified (new build):** all 41 patches apply in the listed order to a fresh checkout of `a559778` (checked on 2026-12-29), and the released file was built from that tree.
+- **Verified (old build):** running the two scripts in order on the stock core gives a file that is byte-identical to the one on the devices. On 2026-10-29 all four issues were still present on upstream `master`; for the state today see [Upstream status](#upstream-status). The commit hash is the same in both repositories, libretro/FBNeo and finalburnneo/FBNeo (checked through their APIs on 2026-10-29). The evidence for the input-table fix is the service-menu test screen and the 40-frame input test.
+- **Not verified:** the new file on a real device; that a second build of the new core gives the same md5; where the stock core came from (build server, command line); whether one press of the `coin` fix gives exactly one credit; and F3 netplay with only `dram` or only `coin` installed (we did try `eeprom` alone, `eeprom` plus `dram`, and all three).
 
 ## Upstream status
 
@@ -372,15 +458,22 @@ Checked against upstream (libretro/FBNeo at `a559778`) on 2026-12-25: **two of t
 | `dram` | The "All Ram" range in F3 `DrvScan` still runs from `TaitoRamStart` to `TaitoRamEnd`, ES5510 DRAM included. |
 | `coin` | `previous_coin` is still a `static UINT8` outside the state and is not saved with `SCAN_VAR`. |
 
-- **The two that are left concern F3 netplay only.** Since 2026-12-27 there is a source version of both: [`patches/fixes/0003-taito-f3-netplay-state.patch`](patches/fixes/0003-taito-f3-netplay-state.patch). The `coin` part is in [FBNeo PR 3000](https://github.com/finalburnneo/FBNeo/pull/3000); `dram` has not been sent.
+- **The two that are left concern F3 netplay only.** Since 2026-12-27 there is a source version of both: [`patches/fixes/0003-taito-f3-netplay-state.patch`](patches/fixes/0003-taito-f3-netplay-state.patch). We sent the `coin` part as [FBNeo PR 3000](https://github.com/finalburnneo/FBNeo/pull/3000) and closed it again with the others, so it is not in FBNeo. `dram` has not been sent.
 
 ## License
 
-FBNeo is under the **FBNeo non-commercial license** (upstream `src/license.txt`; this repository keeps a copy at [`LICENSES/FBNeo_src_license.txt`](../../LICENSES/FBNeo_src_license.txt)). The scripts and the patched core follow the same terms. In short:
+FBNeo is under the **FBNeo non-commercial license** (upstream `src/license.txt`). The text differs a little between the two sources, so this folder keeps an exact copy of each:
+
+| Build | License text | sha256 |
+|---|---|---|
+| New, `a559778` | [`licenses/a559778_license.txt`](licenses/a559778_license.txt) | `96fca694dfe45cd8cc5cb68ab2c6e10efa1ec3d6d1660205a8be30d5dbce81ab` |
+| Old, `74a9797` | [`licenses/74a9797_license.txt`](licenses/74a9797_license.txt) | `967f1775d23e773975c8a27a9a70c86778e7f031666f5a45304bd163f6d894dd` |
+
+The patches, the scripts and both cores follow the same terms. In short:
 
 - You may not sell, lease or rent it, or use it to make money, in source or binary form. **Selling a device or memory card with this core on it is not allowed either.**
-- Changes to the source must be made public. The scripts here and the description above are our changes.
-- When you distribute it, you must include the full license text verbatim. This repository keeps a copy in `LICENSES/`, so ship that along with any binary you pass on.
+- Changes to the source must be made public. All of ours are in this folder: the 41 patches for the new build, the two scripts for the old one. The complete source of the new build is [`source-arcade-fbneo.tar.xz`](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/source-arcade-fbneo.tar.xz) in the same release. If you pass the core on, pass the source on with it.
+- When you distribute it, you must include the full license text verbatim. Use the one that belongs to the build, as `license.txt` in its release zip.
 - You may not distribute it with ROM images unless you have the right to distribute them. You may not ask for donations to support work on a project that uses the FBNeo source.
 - The original Final Burn terms (non-commercial, keep the copyright notices, publish the source or link to it) and MAME's license (for the parts that use MAME code) apply as well.
-- The scripts in this folder contain no FBNeo source, but the patched binary is a derivative of FBNeo and follows the terms above.
+- The two scripts contain no FBNeo source, but the patched binary is a derivative of FBNeo and follows the terms above.

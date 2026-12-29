@@ -4,3 +4,6 @@
 0003-rfu-bounds-and-disconnect-hb5.patch
 0004-serial-poke-slave-queue-hb6.patch
 0005-bios-restore-r3-after-swi-hb6.patch
+0006-sound-do-not-hang-if-a-timer-overflows-in-each-cycle.patch
+0007-rfu-remember-the-host-while-connecting.patch
+0008-states-and-code-cache-from-upstream.patch

@@ -1,0 +1,6 @@
+# Apply on libretro/pcsx_rearmed 9aefd427e47e1cdf94578e1913054bc14a44bab6 in this order (git apply)
+# With patch, use: patch -p1 --binary
+0001-one-entry-per-block-in-netplay.patch
+0002-complete-states.patch
+0003-picture-after-replays.patch
+0004-states-size-check-and-pending-reset.patch

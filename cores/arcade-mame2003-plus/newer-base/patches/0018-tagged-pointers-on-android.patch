@@ -1,0 +1,48 @@
+Netplay saves on Android: the written pages are found with tagged pointers
+
+Android (11 and later, arm64) puts a tag into the top byte of heap pointers. si_addr comes without
+it, so the SIGSEGV handler of patch 0011 did not know its own pages and the game crashed at the first
+write after a netplay save (Gamshara, Virtua Fighter and the other games with states of 2 MB or more).
+The addresses are now compared without the tag. Nothing changes on Linux.
+
+diff --git a/src/mame2003/mame2003.c b/src/mame2003/mame2003.c
+index fe0345d..2f7621f 100644
+--- a/src/mame2003/mame2003.c
++++ b/src/mame2003/mame2003.c
+@@ -177,7 +177,7 @@ void retro_get_system_info(struct retro_system_info *info)
+ #ifndef GIT_VERSION
+ #define GIT_VERSION ""
+ #endif
+-  info->library_version = GIT_VERSION "-hb14";
++  info->library_version = GIT_VERSION "-hb15";
+   info->valid_extensions = "zip";
+   info->need_fullpath = true;
+   info->block_extract = true;
+diff --git a/src/state.c b/src/state.c
+index 4c98c94..e9b75a7 100644
+--- a/src/state.c
++++ b/src/state.c
+@@ -172,15 +172,20 @@ static UINT64 ss_session;
+ static UINT32 ss_saves;					/* count of the last save */
+ static struct sigaction ss_old_segv;
+ 
++/* Android gives heap pointers a tag in the top byte (the CPU ignores it), and
++   the address that a signal reports comes without it */
++#define ss_untagged(address)	( (uintptr_t)(address) & 0x00ffffffffffffffUL )
++
+ static void ss_segv(int sig, siginfo_t *info, void *context)
+ {
+-	UINT8 *at = info->si_addr;
++	uintptr_t at = ss_untagged(info->si_addr);
+ 	int i, found = 0, err = errno;
+ 
+ 	for(i=0; i<ss_track_count; i++) {
+ 		ss_track *t = &ss_tracks[i];
+-		if(at >= t->base && at < t->base + t->pages * ss_page_size) {
+-			size_t p = (at - t->base) / ss_page_size;
++		uintptr_t base = ss_untagged(t->base);
++		if(at >= base && at < base + t->pages * ss_page_size) {
++			size_t p = (at - base) / ss_page_size;
+ 			if(t->page[p] == SS_CLOSED) {
+ 				if(mprotect(t->base + p * ss_page_size, ss_page_size, PROT_READ | PROT_WRITE))
+ 					break;

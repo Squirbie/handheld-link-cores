@@ -1,0 +1,72 @@
+Subject: [PATCH 06/15] BananaDS: wifi.local_queue_fix, waits of 400 ms and a
+ stale age of 500 ms
+
+The wait is only used up when a frame doesn't come: at 150 ms a handheld that stopped for 0.25 s (a save written, a
+Wi-Fi scan) made the other one drop its CMD as stale, and the game's link failed. 400 and 500 ms are the values
+our DSperate patches settled on. wifi.local_queue_fix (on) turns on the melonDS patch "every queued MP frame
+taken at a poll"; the log line ends with drained and gated.
+---
+ bananads/docs/SETTINGS.md |  5 +++--
+ bananads/src/emu.cpp      | 13 +++++++++----
+ 2 files changed, 12 insertions(+), 6 deletions(-)
+
+diff --git a/bananads/docs/SETTINGS.md b/bananads/docs/SETTINGS.md
+index 2fcf196..6b8c0a5 100644
+--- a/bananads/docs/SETTINGS.md
++++ b/bananads/docs/SETTINGS.md
+@@ -128,12 +128,13 @@ key can also come from the environment as `BANANADS_<KEY>` (dots become undersco
+ | `wifi.local` | `off` | `host`, or `join:<the host's address>`: local wireless with another handheld (builds with `BANANADS_LAN`). `auto` on both handhelds: each finds the other on the network by itself (melonDS LAN's discovery beacons, UDP 7063 broadcast): the first game started hosts (ENet, UDP 7064), the other joins it; two that host at once settle on the lower address; a handheld whose host quits looks again |
+ | `wifi.local_players` | `4` | how many can join a host |
+ | `wifi.local_wait_ms` | `3000` | `auto`: how long a game looks for another handheld's session before hosting one (plus up to 1 s from the DS's MAC) |
+-| `wifi.local_timeout_ms` | `100` | how long the host waits for a client's reply, and a client for the host's next frame, in the DS's wireless exchange (melonDS's own: 25, too short for a home Wi-Fi's slowest round trips: Mario Kart's races ended at the entry's close) |
++| `wifi.local_timeout_ms` | `400` | how long the host waits for a client's replies to a CMD (one wait for them all), and a client for the host's next frame, in the DS's wireless exchange (melonDS's own: 25, too short for a home Wi-Fi's slowest round trips: Mario Kart's races ended at the entry's close; 400 and the stale 500 are what DSperate's hanbang patches settled on: at 150 a handheld's 0.25 s stall ended a battle). Only a frame that doesn't come waits it out |
+ | `wifi.local_timeout_max_ms` | `0` | above `wifi.local_timeout_ms`: the wait follows the round trip ENet measures to the other handheld (+ 20 ms), up to this |
+-| `wifi.local_stale_ms` | `100` | a received wireless frame older than this is thrown away (melonDS's own: 16, which threw away the host's frames a client got during its own frame at under 60 fps) |
++| `wifi.local_stale_ms` | `500` | a received wireless frame older than this is thrown away (melonDS's own: 16, which threw away the host's frames a client got during its own frame at under 60 fps) |
+ | `wifi.local_keep_all` | `on` | ENet (the network library under the local wireless) throws away unreliable packets -- the DS's wireless frames are -- while its throttle is down, which it lowers when a round trip comes in late: on a Wi-Fi whose round trip jumps, a frame now and then never left and the other side waited out the whole `wifi.local_timeout_ms`. `on`: the throttle never lowers. `off`: ENet's own |
+ | `wifi.local_stats` | `on` | a log line every 10 s while the wireless exchanges frames: fps, the exchanges and their waits, the round trip |
+ | `wifi.local_horizon` | `off` | the DS's MP host promises its clients how far it has got ("nothing more from me before this time"), so a client runs on meanwhile instead of standing at the end of what the host's last frame let it run (from DSperate's hanbang patches). The game sees the same frames at the same times. Both handhelds have it on (they tell each other); with another build nothing changes |
++| `wifi.local_queue_fix` | `on` | the local wireless's queue and sends (from DSperate's hanbang patches): every wireless frame the network library has taken in one go (one a call left a backlog: a Download Play guest's link timed out), one wait for a CMD's replies (a late reply to an earlier one no longer starts it over), each frame once to each handheld and none to one whose DS wireless is off. `off`: melonDS's own |
+ | `wifi.local_horizon_us` | `512` | `wifi.local_horizon`: a promise at most this often, of the DS's clock (us) |
+ | `wifi.local_cpu` | `top` | while this handheld's DS wireless and another's are both on (linked): `top` the CPU at its top clock (`cpugov.max_khz`) and those frames not counted against any clock (they wait on the network: a strike would cost the game played alone). `auto`: the governor as always |
+ | `wifi.local_latency_us` | `100` | while linked: the cores held out of idle states slower than this to leave (PM QoS, as `power.cpu_latency_us`; the A55s' deepest takes 220 us, and each exchange wakes both handhelds). `0`: off |
+diff --git a/bananads/src/emu.cpp b/bananads/src/emu.cpp
+index 903b610..5fab144 100644
+--- a/bananads/src/emu.cpp
++++ b/bananads/src/emu.cpp
+@@ -185,14 +185,19 @@ void Emu::setup_local() {
+     // the MP exchange's waits (melonDS LAN.cpp, "MP timing"): how long the host waits for the replies and a client
+     // for the host's frames (wifi.local_timeout_ms; wifi.local_timeout_max_ms above it: the measured round trip + a
+     // frame, up to that), and the age at which a received frame is stale (wifi.local_stale_ms)
+-    lan.SetMPTiming((int)cfg_.num("wifi.local_timeout_ms", 100), (int)cfg_.num("wifi.local_timeout_max_ms", 0),
+-                    (int)cfg_.num("wifi.local_stale_ms", 100));
++    // (400 and 500, DSperate hanbang's after weeks of B/W battles and races: at 150 a handheld's 0.25 s stall
++    // ended a battle; 400 was never reached. They only matter when a frame doesn't come)
++    lan.SetMPTiming((int)cfg_.num("wifi.local_timeout_ms", 400), (int)cfg_.num("wifi.local_timeout_max_ms", 0),
++                    (int)cfg_.num("wifi.local_stale_ms", 500));
+     // wifi.local_keep_all (on): ENet's throttle never throws away the DS's wireless frames (melonDS LAN.cpp)
+     lan.SetKeepAll(cfg_.flag("wifi.local_keep_all", true));
+     // wifi.local_horizon: the DS's MP host promises its clients how far it has got, so a client runs on meanwhile
+     // instead of standing at its sync point (melonDS LAN.cpp, "the horizon"); both handhelds have it on, or nothing
+     // changes. wifi.local_horizon_us: its promises at most this often (of the DS's clock)
+     lan.SetHorizon(cfg_.flag("wifi.local_horizon", false), (int)cfg_.num("wifi.local_horizon_us", 512));
++    // wifi.local_queue_fix (on): every MP frame ENet has taken in one go, one wait for a CMD's replies, each frame once
++    // to each player and none to one whose wireless is off (melonDS LAN.cpp; DSperate hanbang's 'lanfix'/'hbguest2')
++    lan.SetQueueFix(cfg_.flag("wifi.local_queue_fix", true));
+     local_stats_on_ = cfg_.flag("wifi.local_stats", true);
+     std::string nick = cfg_.str("firmware.nickname", "BananaDS");
+     bool ok = false;
+@@ -334,11 +339,11 @@ void Emu::local_stats() {
+     if (s.Exchanges || s.ClientWaits)
+         Log(LogLevel::Info, "[wifi] local wireless %.0f s: %.1f fps, host %u exchanges (waited %.1f ms each, longest %u, "
+             "%u missed), client %u waits (%.1f ms each, %u timed out), %u stale, ping %u ms, wait %d ms, "
+-            "horizon %s %u sent %u heard %u taken %u given %u woke %u ran, late %u (%llu us)\n", secs,
++            "horizon %s %u sent %u heard %u taken %u given %u woke %u ran, late %u (%llu us), drained %u, gated %u\n", secs,
+             local_stats_frames_ / secs, s.Exchanges, s.Exchanges ? (double)s.WaitMS / s.Exchanges : 0.0,
+             s.LongestWaitMS, s.Missed, s.ClientWaits, s.ClientWaits ? (double)s.ClientWaitMS / s.ClientWaits : 0.0,
+             s.ClientTimeouts, s.Stale, s.PingMS, s.WaitNow, s.HzPeers ? "on" : "off", s.HzSent, s.HzHeard, s.HzTaken,
+-            s.HzUsed, s.HzWoke, runs, late, late_us);
++            s.HzUsed, s.HzWoke, runs, late, late_us, s.Drained, s.Gated);
+     local_stats_ms_ = now;
+     local_stats_frames_ = 0;
+ }

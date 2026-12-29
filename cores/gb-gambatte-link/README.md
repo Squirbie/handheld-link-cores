@@ -103,9 +103,13 @@ This is how we set it up on the RG35XX Pro. Adjust paths and names if your setup
 
 This is exactly how it was built. The build machine was Debian 12 (aarch64, gcc 12.2, glibc 2.36). The resulting `.so` uses glibc symbol versions up to GLIBC_2.33 only, which is older than the device's 2.40, so it runs as is.
 
+Save the commands as a file, for example `build.sh`, and run it with `sh build.sh`. It stops at the first command that fails, so nothing is built when a patch doesn't apply.
+
 ```sh
+set -e        # stop at the first command that fails
+
 # the patches (this repository)
-git clone https://github.com/Squirbie/handheld-link-cores.git
+git clone --depth 1 https://github.com/Squirbie/handheld-link-cores.git
 CORE="$PWD/handheld-link-cores/cores/gb-gambatte-link"
 
 # upstream at the base commit
@@ -114,7 +118,10 @@ cd gambatte-libretro
 git checkout 4041d5a6c474d2d01b4cb1e81324b06b51d0147b
 
 # (a) apply the patches one by one, in order
-for p in $(grep -v '^#' "$CORE/patches/series"); do git apply "$CORE/patches/$p"; done
+while read -r p; do
+  case "$p" in ''|'#'*) continue ;; esac
+  git apply "$CORE/patches/$p" || exit 1
+done < "$CORE/patches/series" || exit 1
 # (b) or apply the single combined patch instead (never both)
 # git apply "$CORE/patches/all-in-one/gambatte-link-v5irh4-vs-4041d5a.patch"
 

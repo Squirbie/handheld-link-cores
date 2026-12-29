@@ -1,0 +1,60 @@
+Subject: [PATCH 13/15] BananaDS: wifi.local=auto and wifi.home_wfc=on by
+ default
+
+Nobody has to edit a settings file: two handhelds on one home network play together over local wireless and over WFC
+from the start. A game that uses neither gets the same frames, sound and memory as with both off (checked on a Mac,
+frame by frame). wifi.local=off and wifi.home_wfc=off as before.
+---
+ bananads/docs/SETTINGS.md | 4 ++--
+ bananads/src/emu.cpp      | 8 ++++++--
+ 2 files changed, 8 insertions(+), 4 deletions(-)
+
+diff --git a/bananads/docs/SETTINGS.md b/bananads/docs/SETTINGS.md
+index e852972..f59f53b 100644
+--- a/bananads/docs/SETTINGS.md
++++ b/bananads/docs/SETTINGS.md
+@@ -125,7 +125,7 @@ key can also come from the environment as `BANANADS_<KEY>` (dots become undersco
+ | `rtc.fixed` | none | the DS clock's start, `YYYY-MM-DD HH:MM:SS` (or `T` or `_` for the space), instead of the current time: two runs of a game that seeds its random numbers from the clock then go the same way (for tests) |
+ | `wifi.dns` | `kaeru` | `kaeru`, `altwfc`, `wiilink`, an IPv4 address, `system` (the handheld's own DNS) or `off` (no Wi-Fi at all) |
+ | `wifi.wfc_settings` | `wfcsettings.bin` | where the Nintendo WFC settings the game writes (its WFC ID) are kept between sessions, melonDS's 2304-byte file (under `BANANADS_DATA`; `off`: not kept, a new WFC ID every session). Copied from another handheld, the file brings that handheld's WFC ID (its friend code) along; two handhelds using one file share one ID |
+-| `wifi.local` | `off` | `host`, or `join:<the host's address>`: local wireless with another handheld (builds with `BANANADS_LAN`). `auto` on both handhelds: each finds the other on the network by itself (melonDS LAN's discovery beacons, UDP 7063 broadcast): the first game started hosts (ENet, UDP 7064), the other joins it; two that host at once settle on the lower address; a handheld whose host quits looks again |
++| `wifi.local` | `auto` | `host`, or `join:<the host's address>`: local wireless with another handheld (builds with `BANANADS_LAN`). `auto` on both handhelds: each finds the other on the network by itself (melonDS LAN's discovery beacons, UDP 7063 broadcast): the first game started hosts (ENet, UDP 7064), the other joins it; two that host at once settle on the lower address; a handheld whose host quits looks again. `off`: no local wireless (no UDP 7063/7064) |
+ | `wifi.local_players` | `4` | how many can join a host |
+ | `wifi.local_wait_ms` | `3000` | `auto`: how long a game looks for another handheld's session before hosting one (plus up to 1 s from the DS's MAC) |
+ | `wifi.local_timeout_ms` | `400` | how long the host waits for a client's replies to a CMD (one wait for them all), and a client for the host's next frame, in the DS's wireless exchange (melonDS's own: 25, too short for a home Wi-Fi's slowest round trips: Mario Kart's races ended at the entry's close; 400 and the stale 500 are what DSperate's hanbang patches settled on: at 150 a handheld's 0.25 s stall ended a battle). Only a frame that doesn't come waits it out |
+@@ -140,7 +140,7 @@ key can also come from the environment as `BANANADS_<KEY>` (dots become undersco
+ | `wifi.local_cpu` | `top` | while this handheld's DS wireless and another's are both on (linked): `top` the CPU at its top clock (`cpugov.max_khz`) and those frames not counted against any clock (they wait on the network: a strike would cost the game played alone). `auto`: the governor as always |
+ | `wifi.local_latency_us` | `100` | while linked: the cores held out of idle states slower than this to leave (PM QoS, as `power.cpu_latency_us`; the A55s' deepest takes 220 us, and each exchange wakes both handhelds). `0`: off |
+ | `wifi.local_tos` | `on` | the local wireless's packets to the other handheld (UDP 7064: the DS's wireless frames, the session's commands) marked as voice, DSCP EF (IPv4 TOS 0xB8, and priority 6): the Wi-Fi sends them in its voice queue (802.11 AC_VO), ahead of other traffic and with shorter waits for the air, and a router that honours the mark (WMM) does the same on the way to the other handheld. Small packets, tens to a couple of hundred a second; the discovery broadcast (UDP 7063) is not marked. The log says `LAN: the session's socket (UDP …) marked as voice: TOS 0xB8 (read back 0xB8)` at each session. `off`: not marked |
+-| `wifi.home_wfc` | `off` | `on` on two handhelds behind one router: they can meet over Nintendo WFC (a Pokémon Wi-Fi Club, Mario Kart's races with friends), where the games' WFC library connects straight to the other DS's own address when both have the same public one. Each DS gets an address of its own (10.64.0.32-231 from its MAC, not melonDS's 10.64.0.16), the handhelds greet each other on the network (UDP 7065, a broadcast every 2 s while the DS is on the access point), and frames to the other handheld's DS go to it as they are (`src/homewfc.h`). Everything else as with `off` |
++| `wifi.home_wfc` | `on` | `on` on two handhelds behind one router: they can meet over Nintendo WFC (a Pokémon Wi-Fi Club, Mario Kart's races with friends), where the games' WFC library connects straight to the other DS's own address when both have the same public one. Each DS gets an address of its own (10.64.0.32-231 from its MAC, not melonDS's 10.64.0.16), the handhelds greet each other on the network (UDP 7065, a broadcast every 2 s while the DS is on the access point), and frames to the other handheld's DS go to it as they are (`src/homewfc.h`). Everything else as with `off`; with no other handheld found, nothing but the DS's address changes. `off`: melonDS's 10.64.0.16 and no UDP 7065 |
+ | `wifi.home_wfc_port` | `7065` | `wifi.home_wfc`: the UDP port the handhelds greet each other and pass the DSes' packets on. The packets to the other handheld go marked as voice (DSCP EF) when `wifi.local_tos` is on (its default), as the local wireless's do; the broadcast hellos never |
+ | `wifi.home_wfc_peers` | none | `wifi.home_wfc`: addresses (`a.b.c.d` or `a.b.c.d:port`, comma-separated) greeted directly as well as by the broadcast, for a network that drops broadcasts |
+ | `mic.source` | `device` | `device` (ALSA or SDL capture) or `none` (only the menu's Blow) |
+diff --git a/bananads/src/emu.cpp b/bananads/src/emu.cpp
+index 20d8705..72ac2f8 100644
+--- a/bananads/src/emu.cpp
++++ b/bananads/src/emu.cpp
+@@ -169,7 +169,9 @@ void Emu::setup_wifi() {
+     net_->RegisterInstance(0);
+     Net* net = net_.get();
+     auto to_ds = [net](const u8* data, int len) { net->RXEnqueue(data, len); };
+-    if (cfg_.flag("wifi.home_wfc", false)) {
++    // (on by default -- two handhelds meet over WFC with nothing set; off: as before, melonDS's
++    // 10.64.0.16 and no UDP 7065. With no other handheld found it changes nothing but the DS's address)
++    if (cfg_.flag("wifi.home_wfc", true)) {
+         // wifi.home_wfc = on (homewfc.h): two handhelds behind one router meet over Nintendo WFC. This DS gets an
+         // address of its own (from its MAC, not melonDS's 10.64.0.16), and its frames to the other handheld's DS go
+         // to that handheld as they are. Everything else goes to WfcDns and slirp as below.
+@@ -195,8 +197,10 @@ void Emu::setup_wifi() {
+ // Local wireless with another handheld (Pokémon trades and battles, Mario Kart's local races, PictoChat):
+ // wifi.local = host on one, join:<the host's address> on the other. Both on the same network.
+ // wifi.local = auto on both: each finds the other by itself (local_auto_step), whichever game starts first.
++// (auto by default -- two handhelds find each other with nothing set. A game that never turns its
++// DS wireless on sees nothing of it; off: none of it, as before)
+ void Emu::setup_local() {
+-    std::string mode = cfg_.str("wifi.local", "off");
++    std::string mode = cfg_.str("wifi.local", "auto");
+     if (mode == "off") return;
+ #ifdef BANANADS_LAN
+     MPInterface::Set(MPInterface_LAN);

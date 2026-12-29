@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # hb_ownsave.py - Per-player saves for the dual-console link cores: the guest's own save plays in the host's P2 slot and goes back to the guest afterwards.
+#   2026-12-29: when the card is full, the result of the last session stays in RAM and is finished at the next game start.
+#   Before, starting the next game cleared it.
 """hb_ownsave.py — '각자 자기 세이브'(GBA Dual · 원더스완 Dual 같이하기) 4판 (10/21)
 기기: /userdata/system/claude/hb_ownsave.py
 
@@ -678,12 +680,32 @@ def core_running():
         return False
 
 
+def ram_result():
+    """램 export 가 아직 마무리 안 된 거래의 결과면(카드가 꽉 차 못 옮긴 것) 그 거래의 sent, 아니면 None."""
+    try:
+        token = EXPORT.unpack_from(read_regular(ROOT / "export", LIMIT + EXPORT.size + 32))[4].hex()
+    except (OSError, ValueError, struct.error):
+        return None
+    for system in KINDS:
+        for tx in (SAVES / system / ".hb_ownsave").glob("*/" + token):
+            if tx_status(tx) == "open":
+                try:
+                    return json_read(tx / "sent.json")
+                except (OSError, ValueError):
+                    return {}
+    return None
+
+
 def clear():
-    """램 파일만 정리(카드 거래는 그대로). 레트로아크가 돌고 있으면 아무것도 안 함."""
+    """램 파일만 정리(카드 거래는 그대로). 레트로아크가 돌고 있으면 아무것도 안 함.
+    (12/29) 카드에 아직 못 옮긴 이번 판 결과(ram_result)는 남겨 둠 — 지우면 그 판 진행이 사라짐."""
     ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
     if core_running():
         return False
+    keep = ram_result() is not None
     for path in ROOT.iterdir():
+        if keep and path.name == "export":
+            continue
         if path.is_file() and (path.name in ("core", "request", "ack", "guest", "sent.json", "intent",
                                              "export", "receipt.json", "pair", "reject")
                                or path.name.endswith((".tmp", ".hbtmp"))):
@@ -701,6 +723,13 @@ def prepare_start(system, rom):
         result = recover(system, rom)
     except (OSError, ValueError, KeyError, TypeError) as error:
         result = dict(ok=False, reason=str(error), retained=True)
+    left = ram_result()
+    if left and left.get("rom") != str(rom):
+        # (12/29) 다른 게임의 결과가 램에만 남아 있으면 그것부터 마무리(그새 카드에 자리가 났으면 여기서 살아남)
+        try:
+            result["left"] = recover(left["system"], left["rom"])
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            result["left"] = dict(ok=False, reason=str(error), retained=True)
     result["ram_cleared"] = clear()
     return result
 

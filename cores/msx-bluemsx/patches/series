@@ -1,0 +1,7 @@
+# Apply on libretro/blueMSX-libretro 572c91856a5288b7433c619af651e31f00f3ce7e in this order (git apply)
+01-sramflush-disk.patch
+02-flashsave.patch
+03-hbnp1-netplay-sync.patch
+04-hbnp2-state-loading.patch
+05-hbnp3-keys-on-buttons.patch
+06-hbnp4-on-screen-keyboard.patch

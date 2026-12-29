@@ -8,13 +8,13 @@
 
 | | |
 |---|---|
-| Core file | `fceumm_libretro.so` (linux aarch64, 4,261,968 bytes, not stripped) |
-| Version | `(SVN)-63643ba-hb5` as reported by the core (core name `FCEUmm`) |
-| md5 | `f753d98ce2e3d75142c4fe0d5eda1d79` |
-| sha256 | `79bb10c6ad2c6131688483cfd4d9d5bec872a9e454a2fde58fac009bdf156670` |
+| Core file | `fceumm_libretro.so` (linux aarch64, 4,262,168 bytes, not stripped) |
+| Version | `(SVN)-63643ba-hb6` as reported by the core (core name `FCEUmm`) |
+| md5 | `43fb3729cbae0d9b6f533c890b9ccb5c` |
+| sha256 | `88ecc5107edbfad9904b4389c0a39526b1816eae61c2c044ab5477a6b51cee70` |
 | Upstream | [libretro/libretro-fceumm](https://github.com/libretro/libretro-fceumm) at `63643ba` ("Remove FCEUD_SoundToggle", 2024-01-25); the stock FCEUmm on the tested device is the same commit |
 | License | GPL-2.0-or-later |
-| Tested on | Anbernic RG35XX Pro · KNULLI |
+| Tested on | Anbernic RG35XX Pro · KNULLI, with `hb5`. `hb6` adds one check for save states and has only been tested on a PC so far (see below) |
 
 ## What it does
 
@@ -50,9 +50,16 @@ Work RAM is extra memory on the cartridge board that a game can use as scratch s
 - **The fix.** The state now also holds the page that each window really shows.
 - **The result.** We loaded a state of that game at three moments and compared the next 300 frames. Before, all 300 differed at the first moment; now none do. The other three mapper 19 games we have and the 105 two-player games give the same result as before. A state saved by an older version still loads, but it does not hold the missing page, so its letters stay broken until the game draws them again.
 
+### Damaged states are refused (hb6, 2026-12-29)
+
+- **What was wrong.** The core said "loaded" to whatever it was given. With one byte missing at the end of a 13,726-byte state it still reported success, and 16 zero bytes counted as a state too. A state that arrives incomplete could leave the game half in one moment and half in another, and RetroArch had no way to notice.
+- **The fix.** The core now looks through the whole state before it changes anything: the header, the length of every part, and every field it saves. If something is missing or the lengths don't fit, it says "failed" and the running game stays as it was. It does not notice a wrong value inside a field of the right length.
+- **The result.** We ran 84 games, at least one for each mapper in our collection and all the Disk System games, for 900 frames next to `hb5`, saving and loading every five frames. Picture and sound were the same in every frame. States cut off at 14 different places were refused at three moments in every game, and the game went on unharmed. States made by `hb3` still load.
+- This test ran on aarch64 Linux in a virtual machine. On two RG35XX Pro we played one two-player game over netplay with `hb6` (2026-12-29); the full game list ran only in the virtual machine. Of the 322 object files only the two with the check differ from `hb5` (`src/state.o` and `libretro/libretro.o`). The state format is the same, so `hb5` and `hb6` can load each other's states.
+
 ## What we changed
 
-There are four patches. The first is [`patches/mapper14_wram.patch`](patches/mapper14_wram.patch), two places in `src/mappers/mapper014.c`. The comments we added start with `hanbang:`; that is only our marker for "changed here".
+There are five patches. The first is [`patches/mapper14_wram.patch`](patches/mapper14_wram.patch), two places in `src/mappers/mapper014.c`. The comments we added start with `hanbang:`; that is only our marker for "changed here".
 
 1. In `UNLSL1632_Init`, `GenMMC3_Init(info, 256, 512, 0, 0)` becomes `GenMMC3_Init(info, 512, 512, 8, info->battery)`: the program size goes from 256 to 512 KB, the work RAM from 0 to 8 KB, and the battery flag comes from the ROM header.
 2. In `UNLSL1632Power`, the write handler `SetWriteHandler(0x4100, 0xFFFF, UNLSL1632CMDWrite)` is split in two, `0x4100`–`0x5FFF` and `0x8000`–`0xFFFF`, which leaves `$6000`–`$7FFF` to the work-RAM handlers that `GenMMC3Power` sets up.
@@ -184,6 +191,8 @@ The third is [`patches/vrc4_512k_prg.patch`](patches/vrc4_512k_prg.patch), in `s
  void UNLT230_Init(CartInfo *info) {
 ```
 
+The other two, [`patches/netplay_states.patch`](patches/netplay_states.patch) and [`patches/state_checks.patch`](patches/state_checks.patch), are described above and in the [table below](#patches).
+
 ## Install on KNULLI
 
 This is how we install it. Download `nes-fceumm-mapper14-linux-aarch64.zip` from [Releases](https://github.com/Squirbie/handheld-link-cores/releases) and unzip it.
@@ -193,7 +202,7 @@ This is how we install it. Download `nes-fceumm-mapper14-linux-aarch64.zip` from
 ```sh
 HB=/userdata/system/hanbang_cores/fceumm_libretro.so
 mkdir -p /userdata/system/hanbang_cores
-cat > $HB.new < fceumm_libretro.so       # check that its md5 is f753d98c… first
+cat > $HB.new < fceumm_libretro.so       # check that its md5 is 43fb3729… first
 chmod 755 $HB.new && mv -f $HB.new $HB && sync
 mount -o remount,rw /
 ln -sfn $HB /usr/lib/libretro/fceumm_libretro.so
@@ -206,26 +215,39 @@ knulli-save-overlay
 
 ### Other devices and operating systems
 
-- The `.so` is for **aarch64 Linux** (symbols from glibc 2.33 or older; it needs `libm` and `libc`). Other CPUs and operating systems need a rebuild from the patch.
+- The `.so` is for **aarch64 Linux** (it requires glibc 2.33 or later, `libc` and `libm`). Other CPUs and operating systems need a rebuild from the patch.
 - **The patch does not apply to the latest upstream as it is.** Upstream later moved `src/mappers/` to `src/boards/` and rewrote mapper 14 on top of `asic_mmc3.h` (`src/boards/14.c`; seen at `ac0d00a` on 2026-10-11). We have not checked whether this ROM runs on the new implementation.
 - Known limits (unrelated to this patch): the Korean translation of Megami Tensei II shows a broken title picture on all three cores we tried, because it expands the graphics RAM to 256 KB with an unusual patch. Its Korean text only displays correctly in FCEUmm, so we keep it on FCEUmm. Light-gun games such as Duck Hunt (Zapper) only accept a mouse, so they can't be used on this handheld.
 
 ## Build from source
 
+Save the commands as a file, for example `build.sh`, and run it with `sh build.sh`. It stops at the first command that fails, so nothing is built when a patch doesn't apply.
+
 ```sh
-git clone https://github.com/libretro/libretro-fceumm
+set -e        # stop at the first command that fails
+
+# the patches (this repository)
+git clone --depth 1 https://github.com/Squirbie/handheld-link-cores.git
+CORE="$PWD/handheld-link-cores/cores/nes-fceumm-mapper14"
+
+# upstream at the base commit
+git clone https://github.com/libretro/libretro-fceumm.git
 cd libretro-fceumm
 git checkout 63643ba02c8eaea15dbe167ef907f3da7a3e6fd7
-patch -p1 < /path/to/patches/mapper14_wram.patch
-patch -p1 < /path/to/patches/mapper176_fs005_wram.patch
-patch -p1 < /path/to/patches/vrc4_512k_prg.patch
-patch -p1 --binary < /path/to/patches/netplay_states.patch
-make -f Makefile.libretro platform=unix GIT_VERSION="-63643ba-hb5"      # Debian 12 aarch64, gcc 12, -O2
+
+# apply the patches in order
+while read -r p; do
+  case "$p" in ''|'#'*) continue ;; esac
+  git apply "$CORE/patches/$p" || exit 1
+done < "$CORE/patches/series" || exit 1
+
+make -f Makefile.libretro platform=unix GIT_VERSION="-63643ba-hb6"      # Debian 12 aarch64, gcc 12, -O2
 # → fceumm_libretro.so
 ```
 
-- The version text the core reports, `(SVN)-63643ba-hb5`, comes from `GIT_VERSION`. RetroArch netplay connects as long as the core **name** (`FCEUmm`) matches, and only warns when the version text differs (checked in RetroArch's source), so a device that still has the stock core can connect as well.
-- During development we built in a VM (Debian 12, gcc 12.2.0, `-O2`) without any extra CPU flags. On 2026-12-25 the command above, run with only the first patch and the `hb1` name, reproduced the previous release's file byte for byte.
+- The version text the core reports, `(SVN)-63643ba-hb6`, comes from `GIT_VERSION`. RetroArch netplay connects as long as the core **name** (`FCEUmm`) matches, and only warns when the version text differs (checked in RetroArch's source), so a device that still has the stock core can connect as well.
+- During development we built in a VM (Debian 12, gcc 12.2.0, `-O2`) without any extra CPU flags. On 2026-12-25 the command above, run with only the first patch and the `hb1` name, reproduced the previous release's file byte for byte. On 2026-12-29 the first three patches gave `hb3` and the first four gave `hb5` byte for byte again.
+- `netplay_states.patch` changes files with Windows line endings. If you use `patch` instead of `git apply`, run it as `patch -p1 --binary`.
 
 ## Patches
 
@@ -234,7 +256,8 @@ make -f Makefile.libretro platform=unix GIT_VERSION="-63643ba-hb5"      # Debian
 | 1 | [`mapper14_wram.patch`](patches/mapper14_wram.patch) | Gives mapper 14 8 KB of work RAM and splits the register write range so `$6000`–`$7FFF` reaches it (two places in `src/mappers/mapper014.c`); the build with only this patch was `hb1`, md5 `d944c5c6451efea1aaab950317886426` |
 | 2 | [`mapper176_fs005_wram.patch`](patches/mapper176_fs005_wram.patch) | Lets mapper 176 submapper 2 read its extended work RAM at `$5000`–`$5FFF` (`src/mappers/mapper176.c`); the build with the first two is `hb2`, md5 `086d17747d3922b1939ea85b5279fe53` |
 | 3 | [`vrc4_512k_prg.patch`](patches/vrc4_512k_prg.patch) | Takes the fixed banks from the end of a 512 KB program on mappers 21 and 25 (`src/mappers/hw/vrc2and4.c`); the build with the first three is `hb3`, md5 `e53ae89d5cf36050d76ca9aaee46e8eb` |
-| 4 | [`netplay_states.patch`](patches/netplay_states.patch) | Saves the mapper 64 IRQ divider, the held disk buttons and the picture pages mapper 19 really shows (`src/mappers/mapper064.c`, `src/mappers/mapper210.c`, `src/fds.c`, `src/fds.h`, `libretro/libretro.c`), and accepts the slightly smaller states of older versions; the build with all four is `hb5`, md5 `f753d98ce2e3d75142c4fe0d5eda1d79` |
+| 4 | [`netplay_states.patch`](patches/netplay_states.patch) | Saves the mapper 64 IRQ divider, the held disk buttons and the picture pages mapper 19 really shows (`src/mappers/mapper064.c`, `src/mappers/mapper210.c`, `src/fds.c`, `src/fds.h`, `libretro/libretro.c`), and accepts the slightly smaller states of older versions; the build with the first four is `hb5`, md5 `f753d98ce2e3d75142c4fe0d5eda1d79` |
+| 5 | [`state_checks.patch`](patches/state_checks.patch) | Looks through a whole state before loading it and refuses one that was cut off or damaged (`src/state.c`, `src/state.h`, `libretro/libretro.c`); the build with all five is `hb6`, md5 `43fb3729cbae0d9b6f533c890b9ccb5c` |
 
 - **Checked** (on the web, 2026-10-29): upstream `63643ba`'s `src/mappers/mapper014.c` (110 lines) still contains the two lines the patch removes, `SetWriteHandler(0x4100, 0xFFFF, UNLSL1632CMDWrite);` and `GenMMC3_Init(info, 256, 512, 0, 0);`.
 - **Checked** (2026-12-25): built `hb1` and `hb2` side by side and compared all 322 object files. **Only `mapper176.o` and `libretro.o` (the version text) differ**, so every other mapper is the same code as before. Two other mapper 176 games, the Korean translations of "Hiryuu no Ken II" and "Hiryuu no Ken Special" (submapper 0), start as before, and "Hiryuu no Ken Special" stayed in step on two devices over netplay at 59 fps.
@@ -242,7 +265,7 @@ make -f Makefile.libretro platform=unix GIT_VERSION="-63643ba-hb5"      # Debian
 
 ## Upstream status
 
-Not sending it for now. In the old implementation at `63643ba` (`src/mappers/mapper014.c`) this was a clear defect: no work RAM, and the registers intercepting `$6000`–`$7FFF` writes. But upstream has since moved the file to `src/boards/14.c` and rewritten mapper 14 on top of `asic_mmc3.h` (seen at `ac0d00a`, 2026-10-11), so this patch no longer applies. If the same Korean ROM still shows a black screen with the new implementation, send a small PR or issue then, written against the new code. The mapper 176 gap is still there upstream: `src/boards/fk23c.c` had no read handler for `$5000`–`$5FFF` either when we looked on 2026-12-25, so we sent a small PR against the new file ([#670](https://github.com/libretro/libretro-fceumm/pull/670), open). The 512 KB VRC4 fix has nothing to send: upstream's rewritten VRC4 (`src/boards/21_22_23_25.c`, read at `8fdf9a1` on 2026-12-26) already allows programs of that size. The details are in `upstream_pr_candidate` of [`cores/MANIFEST.misc.jsonl`](../MANIFEST.misc.jsonl).
+Not sending it for now. In the old implementation at `63643ba` (`src/mappers/mapper014.c`) this was a clear defect: no work RAM, and the registers intercepting `$6000`–`$7FFF` writes. But upstream has since moved the file to `src/boards/14.c` and rewritten mapper 14 on top of `asic_mmc3.h` (seen at `ac0d00a`, 2026-10-11), so this patch no longer applies. If the same Korean ROM still shows a black screen with the new implementation, send a small PR or issue then, written against the new code. The mapper 176 gap was still there upstream: `src/boards/fk23c.c` had no read handler for `$5000`–`$5FFF` either when we looked on 2026-12-25, so we sent a small PR against the new file ([#670](https://github.com/libretro/libretro-fceumm/pull/670)), and it was merged on 2026-12-27. The 512 KB VRC4 fix has nothing to send: upstream's rewritten VRC4 (`src/boards/21_22_23_25.c`, read at `8fdf9a1` on 2026-12-26) already allows programs of that size. The details are in `upstream_pr_candidate` of [`cores/MANIFEST.misc.jsonl`](../MANIFEST.misc.jsonl).
 
 ## License
 

@@ -13,6 +13,7 @@
 | **md5** | `2db4468dac16b8754d268e90348639a0` |
 | **Upstream** | [libretro/Genesis-Plus-GX](https://github.com/libretro/Genesis-Plus-GX) @ [`302fe82`](https://github.com/libretro/Genesis-Plus-GX/commit/302fe82fccbe2e036c3e13891db6513982a497ac) ("[Core/MD] improved invalid SRAM header info detection", 2024-02-27). This is the commit KNULLI's genesisplusgx package points to (the stock core reports `v1.7.4-302fe82`). The same commit is also in the author's own repository, [ekeeke/Genesis-Plus-GX](https://github.com/ekeeke/Genesis-Plus-GX). |
 | **License** | Genesis Plus GX License: **non-commercial, so it may not be sold**, and modified versions must ship complete source (see upstream `LICENSE.txt` and the License section below) |
+| **Complete source** | [`source-gg-genesisplusgx-dual.tar.xz`](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/source-gg-genesisplusgx-dual.tar.xz) in the same release |
 | **Tested on** | Anbernic RG35XX Pro · KNULLI · RetroArch 1.22.2 (the only environment checked) |
 
 ## What it does
@@ -55,7 +56,7 @@ Put the **same `.so`** on both devices. Download `gg-genesisplusgx-dual-linux-aa
 
 **Before you start**
 
-- The prebuilt `.so` is for **aarch64 Linux**: it only uses glibc 2.34 or older symbols and needs `libm` and `libc`. For another CPU or OS, rebuild it from the patches. The build relies on GNU binutils (`ld -r` and `objcopy`), so it has only been checked on Linux.
+- The prebuilt `.so` is for **aarch64 Linux**: it requires glibc 2.34 or later (`libc` and `libm`). For another CPU or OS, rebuild it from the patches. The build relies on GNU binutils (`ld -r` and `objcopy`), so it has only been checked on Linux.
 - Only **KNULLI + RetroArch 1.22.2** has been checked.
 - Per-player saves switch on only when the KNULLI hook writes files into `/tmp/hb_ownsave/`. Without them the core runs the plain way: the host's 1P `.srm` plus `.p2.sav`.
 - Check the unzipped file: md5 as above, sha256 `5232650917d039247e0f67e2dea0bd0c579287a3ec56b0b39fa6a5151c5ef595`.
@@ -80,12 +81,26 @@ Put the **same `.so`** on both devices. Download `gg-genesisplusgx-dual-linux-aa
 
 ## Build from source
 
+Save the commands as a file, for example `build.sh`, and run it with `sh build.sh`. It stops at the first command that fails, so nothing is built when a patch doesn't apply.
+
 ```sh
-git clone https://github.com/libretro/Genesis-Plus-GX
+set -e        # stop at the first command that fails
+
+# the patches (this repository)
+git clone --depth 1 https://github.com/Squirbie/handheld-link-cores.git
+CORE="$PWD/handheld-link-cores/cores/gg-genesisplusgx-dual"
+
+# upstream at the base commit
+git clone https://github.com/libretro/Genesis-Plus-GX.git
 cd Genesis-Plus-GX
 git checkout 302fe82fccbe2e036c3e13891db6513982a497ac
-PATCHES=/path/to/handheld-link-cores/cores/gg-genesisplusgx-dual/patches
-for p in "$PATCHES"/*.patch; do patch -p1 < "$p" || break; done
+
+# apply the patches in order
+while read -r p; do
+  case "$p" in ''|'#'*) continue ;; esac
+  git apply "$CORE/patches/$p" || exit 1
+done < "$CORE/patches/series" || exit 1
+
 nice bash dual/build_dual.sh "-302fe82"     # Debian 12 aarch64, gcc 12
 # -> build_dual/genesisplusgx_gg_dual_libretro.so   (a single-console test build, genesis_plus_gx_hb_libretro.so, appears next to it)
 ```
@@ -96,7 +111,7 @@ nice bash dual/build_dual.sh "-302fe82"     # Debian 12 aarch64, gcc 12
 
 ## Patches
 
-Apply the files in `patches/` **in file-name order**, one at a time.
+Apply the files in the order of [`patches/series`](patches/series) (the same as file-name order), one at a time.
 
 | Order | File | What it does |
 |---|---|---|
@@ -118,5 +133,6 @@ Not planned. This is a setup-specific feature, with two core copies (`ggA_` and 
 ## License
 
 - Upstream Genesis Plus GX uses its own license (`LICENSE.txt`; a copy is in [`LICENSES/Genesis-Plus-GX_LICENSE.txt`](../../LICENSES/Genesis-Plus-GX_LICENSE.txt)). In short, it is **non-commercial**: you may redistribute it, but you may **not sell it or use it in a commercial product or activity**. That includes selling a device or an image that ships this core for money. Modified versions must be distributed with the **complete modified source (including the source of the components used)**, and the copyright notices and disclaimers must stay intact. For the exact terms, follow the upstream `LICENSE.txt`.
+- The complete source of the prebuilt file, with the four patches already applied, is [`source-gg-genesisplusgx-dual.tar.xz`](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/source-gg-genesisplusgx-dual.tar.xz) in the same release. If you pass the core on, pass the source on with it.
 - The patches in this folder (and the newly written `dual/` and `core/hb_gglink.h`) are published under the same terms. Components merged inside, such as zlib and FLAC, follow their own terms.
 - `dual/hb_ownsave.h`, `hb_storage.h` and `hb_romfile.h` have no separate header; they are released under the same terms as this core (written for this project).

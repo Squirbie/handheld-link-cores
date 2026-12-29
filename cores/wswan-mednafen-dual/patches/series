@@ -1,0 +1,16 @@
+# Apply on libretro/beetle-wswan-libretro 4b01295838ea89e3f1355bbe4cb5cf98aa6108cd in this order (git apply)
+# There is no 0011 or 0012; the README says why
+0001-WonderSwan-UART-accurate-status-timing-and-level-IRQ.patch
+0002-Libretro-run-a-frame-line-by-line-hb_ws_-API-for-a-t.patch
+0003-Libretro-zero-the-unused-tail-of-the-60Hz-audio-cach.patch
+0004-Libretro-add-Beetle-WonderSwan-Dual-two-WonderSwans-.patch
+0005-Libretro-dual-trace-heartbeat-every-60-shown-frames-.patch
+0006-screen-file-runtime-selection.patch
+0007-guest-own-save.patch
+0008-netplay-version-length.patch
+0009-ownsave-harden.patch
+0010-rotate-portrait.patch
+0013-ws16-from-0010.patch
+0014-ws17-serial-overwrite-cpu-guard.patch
+0015-ws18-shanghai-mode.patch
+0016-ws19-pair-game.patch

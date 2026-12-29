@@ -1,0 +1,95 @@
+From e448db493784d3abad5ab5c47e7758a31e53bf68 Mon Sep 17 00:00:00 2001
+From: Squirbie <246656821+Squirbie@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 14:08:03 +0900
+Subject: [PATCH 1/3] netplay: keep fewer frames when the core's states are
+ large
+
+One core state is kept per buffered frame: 62 on a client, 124 on the host.
+With a 4.25 MiB state (PlayStation) the host alone needs about 527 MB, and a
+handheld with 1 GB of RAM slows to a crawl or stops responding.
+
+Size the buffer from the state instead: as many frames as fit in 96 MiB,
+never fewer than 10 buffers. States up to 1.5 MiB keep the usual 62.
+---
+ network/netplay/netplay_frontend.c | 21 +++++++++++++++++----
+ network/netplay/netplay_private.h  |  9 +++++++++
+ 2 files changed, 26 insertions(+), 4 deletions(-)
+
+diff --git a/network/netplay/netplay_frontend.c b/network/netplay/netplay_frontend.c
+index 6e7042cb..e74fd97c 100644
+--- a/network/netplay/netplay_frontend.c
++++ b/network/netplay/netplay_frontend.c
+@@ -7208,7 +7208,20 @@ static bool netplay_init_buffers(netplay_t *netplay)
+    /* Enough to get ahead or behind by MAX_STALL_FRAMES frames,
+       plus one for other remote clients,
+       plus one to send the stall message. */
+-   netplay->buffer_size = NETPLAY_MAX_STALL_FRAMES + 2;
++   netplay->max_stall_frames = NETPLAY_MAX_STALL_FRAMES;
++   if (!(netplay->quirks & NETPLAY_QUIRK_INITIALIZATION))
++   {
++      size_t state_size = core_serialize_size_special();
++
++      if (state_size > NETPLAY_STATE_BUFFER_BYTES / (NETPLAY_MAX_STALL_FRAMES + 2))
++      {
++         size_t frames = NETPLAY_STATE_BUFFER_BYTES / state_size;
++
++         netplay->max_stall_frames = (frames > NETPLAY_MIN_STALL_FRAMES + 2)
++            ? (uint32_t)(frames - 2) : NETPLAY_MIN_STALL_FRAMES;
++      }
++   }
++   netplay->buffer_size = netplay->max_stall_frames + 2;
+ 
+    /* If we're the server,
+       we need enough to get ahead AND behind by MAX_STALL_FRAMES frame. */
+@@ -8208,7 +8221,7 @@ static bool netplay_poll(netplay_t *netplay, bool block_libretro_input)
+    switch (netplay->stall)
+    {
+       case NETPLAY_STALL_RUNNING_FAST:
+-         if ((netplay->unread_frame_count + NETPLAY_MAX_STALL_FRAMES - 2) >
++         if ((netplay->unread_frame_count + netplay->max_stall_frames - 2) >
+                netplay->self_frame_count)
+          {
+             struct netplay_connection *connection;
+@@ -8283,10 +8296,10 @@ static bool netplay_poll(netplay_t *netplay, bool block_libretro_input)
+ 
+       /* Are we too far ahead? */
+       if (netplay->stall == NETPLAY_STALL_NONE &&
+-            netplay->self_frame_count >= NETPLAY_MAX_STALL_FRAMES)
++            netplay->self_frame_count >= netplay->max_stall_frames)
+       {
+          uint32_t min_frame_count = netplay->self_frame_count -
+-            NETPLAY_MAX_STALL_FRAMES;
++            netplay->max_stall_frames;
+ 
+          if (netplay->unread_frame_count <= min_frame_count)
+          {
+diff --git a/network/netplay/netplay_private.h b/network/netplay/netplay_private.h
+index d3216125..f3005a17 100644
+--- a/network/netplay/netplay_private.h
++++ b/network/netplay/netplay_private.h
+@@ -58,6 +58,13 @@
+ #define RETRO_DEVICE_NETPLAY_KEYBOARD RETRO_DEVICE_SUBCLASS(RETRO_DEVICE_KEYBOARD, 65535)
+ 
+ #define NETPLAY_MAX_STALL_FRAMES        60
++
++/* Both ends keep one core state per buffered frame, and the host keeps twice
++ * as many. With a 4 MiB state that is half a gigabyte, so cores with large
++ * states get fewer frames: as many as fit in this much memory (twice that on
++ * the host), but never fewer than NETPLAY_MIN_STALL_FRAMES. */
++#define NETPLAY_STATE_BUFFER_BYTES      (96 * 1024 * 1024)
++#define NETPLAY_MIN_STALL_FRAMES        8
+ #define NETPLAY_FRAME_RUN_TIME_WINDOW   120
+ #define NETPLAY_MAX_REQ_STALL_TIME      60
+ #define NETPLAY_MAX_REQ_STALL_FREQUENCY 120
+@@ -524,6 +531,8 @@ struct netplay
+ 
+    size_t connections_size;
+    size_t buffer_size;
++   /* NETPLAY_MAX_STALL_FRAMES, or less when the core's states are large */
++   uint32_t max_stall_frames;
+    size_t zbuffer_size;
+    /* The size of our packet buffers */
+    size_t packet_buffer_size;
+-- 
+2.53.0
+

@@ -1,0 +1,35 @@
+From 0422b08f0600c5ba3acb26e1f8569c69ed5e50c3 Mon Sep 17 00:00:00 2001
+From: Squirbie <246656821+Squirbie@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 16:08:56 +0900
+Subject: [PATCH 4/4] netplay: join with the core that is running
+
+Joining from the netplay menu looks the core up by the name the host sent
+and takes the first .info file with that name. With two builds of one core
+installed (two FBNeo versions, for example) this can load the other build,
+which then reads a save state it does not understand. We saw a crash right
+after "You have joined as player 2". Use the running core when its name
+matches.
+---
+ tasks/task_netplay_find_content.c | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/tasks/task_netplay_find_content.c b/tasks/task_netplay_find_content.c
+index b7a9522a..6c7d2bbd 100644
+--- a/tasks/task_netplay_find_content.c
++++ b/tasks/task_netplay_find_content.c
+@@ -850,6 +850,12 @@ bool task_push_netplay_crc_scan(uint32_t crc, const char *content,
+    data->current.core_loaded =
+       string_is_equal_case_insensitive(sysinfo->library_name, core);
+ 
++   /* Several installed cores can share one name, and the search above
++    * takes the first one it finds. Stay on the core that is running if
++    * its name is the one the host sent. */
++   if (data->current.core_loaded && !path_is_empty(RARCH_PATH_CORE))
++      strlcpy(data->core, path_get(RARCH_PATH_CORE), sizeof(data->core));
++
+    scan_state.state   = STATE_NONE;
+    scan_state.running = true;
+ 
+-- 
+2.53.0
+

@@ -1,0 +1,101 @@
+Subject: [PATCH 03/15] BananaDS: settings for the local wireless waits, and a
+ line on how the link does
+
+wifi.local_timeout_ms, wifi.local_timeout_max_ms, wifi.local_stale_ms and wifi.local_keep_all set melonDS LAN's MP waits
+(the melonDS patch "settable MP waits"); melonDS's 25 ms and 16 ms are less than a home Wi-Fi's slow frames, and
+Mario Kart DS ended the link. wifi.local_stats (on) logs a line every 10 s of play over local wireless: frames a
+second, exchanges, waits, misses, ENet's round trip. Nothing changes for a game that doesn't use the wireless.
+---
+ bananads/docs/SETTINGS.md |  5 +++++
+ bananads/src/emu.cpp      | 32 +++++++++++++++++++++++++++++++-
+ bananads/src/emu.h        |  4 ++++
+ 3 files changed, 40 insertions(+), 1 deletion(-)
+
+diff --git a/bananads/docs/SETTINGS.md b/bananads/docs/SETTINGS.md
+index 5bea566..3dec94c 100644
+--- a/bananads/docs/SETTINGS.md
++++ b/bananads/docs/SETTINGS.md
+@@ -128,6 +128,11 @@ key can also come from the environment as `BANANADS_<KEY>` (dots become undersco
+ | `wifi.local` | `off` | `host`, or `join:<the host's address>`: local wireless with another handheld (builds with `BANANADS_LAN`). `auto` on both handhelds: each finds the other on the network by itself (melonDS LAN's discovery beacons, UDP 7063 broadcast): the first game started hosts (ENet, UDP 7064), the other joins it; two that host at once settle on the lower address; a handheld whose host quits looks again |
+ | `wifi.local_players` | `4` | how many can join a host |
+ | `wifi.local_wait_ms` | `3000` | `auto`: how long a game looks for another handheld's session before hosting one (plus up to 1 s from the DS's MAC) |
++| `wifi.local_timeout_ms` | `100` | how long the host waits for a client's reply, and a client for the host's next frame, in the DS's wireless exchange (melonDS's own: 25, too short for a home Wi-Fi's slowest round trips: Mario Kart's races ended at the entry's close) |
++| `wifi.local_timeout_max_ms` | `0` | above `wifi.local_timeout_ms`: the wait follows the round trip ENet measures to the other handheld (+ 20 ms), up to this |
++| `wifi.local_stale_ms` | `100` | a received wireless frame older than this is thrown away (melonDS's own: 16, which threw away the host's frames a client got during its own frame at under 60 fps) |
++| `wifi.local_keep_all` | `on` | ENet (the network library under the local wireless) throws away unreliable packets -- the DS's wireless frames are -- while its throttle is down, which it lowers when a round trip comes in late: on a Wi-Fi whose round trip jumps, a frame now and then never left and the other side waited out the whole `wifi.local_timeout_ms`. `on`: the throttle never lowers. `off`: ENet's own |
++| `wifi.local_stats` | `on` | a log line every 10 s while the wireless exchanges frames: fps, the exchanges and their waits, the round trip |
+ | `mic.source` | `device` | `device` (ALSA or SDL capture) or `none` (only the menu's Blow) |
+ | `mic.device` | `default` | the ALSA capture device |
+ | `mic.gain` | `10` | the mic's samples multiplied by this before the gate, its meter and the game (clipped at full scale for the game only). The RG DS Plus's rk817 gives a voice at about -40 dBFS, which the gate never let through (BananaOS #14); melonDS Android uses 10 the same way. `1`: the mic as it is |
+diff --git a/bananads/src/emu.cpp b/bananads/src/emu.cpp
+index d8d881b..ce3c215 100644
+--- a/bananads/src/emu.cpp
++++ b/bananads/src/emu.cpp
+@@ -182,6 +182,14 @@ void Emu::setup_local() {
+ #ifdef BANANADS_LAN
+     MPInterface::Set(MPInterface_LAN);
+     LAN& lan = static_cast<LAN&>(MPInterface::Get());
++    // the MP exchange's waits (melonDS LAN.cpp, "MP timing"): how long the host waits for the replies and a client
++    // for the host's frames (wifi.local_timeout_ms; wifi.local_timeout_max_ms above it: the measured round trip + a
++    // frame, up to that), and the age at which a received frame is stale (wifi.local_stale_ms)
++    lan.SetMPTiming((int)cfg_.num("wifi.local_timeout_ms", 100), (int)cfg_.num("wifi.local_timeout_max_ms", 0),
++                    (int)cfg_.num("wifi.local_stale_ms", 100));
++    // wifi.local_keep_all (on): ENet's throttle never throws away the DS's wireless frames (melonDS LAN.cpp)
++    lan.SetKeepAll(cfg_.flag("wifi.local_keep_all", true));
++    local_stats_on_ = cfg_.flag("wifi.local_stats", true);
+     std::string nick = cfg_.str("firmware.nickname", "BananaDS");
+     bool ok = false;
+     if (mode == "host") ok = lan.StartHost(nick.c_str(), (int)cfg_.num("wifi.local_players", 4));
+@@ -302,6 +310,25 @@ void Emu::local_auto_step() {
+     }
+ }
+ 
++// wifi.local_stats (on): every 10 s while the DS's wireless exchanges frames with another handheld, a line of how it
++// went (frames a second, the exchanges and their waits, ENet's round trip) -- for telling a slow link from a slow game
++void Emu::local_stats() {
++    const uint64_t now = Platform::GetMSCount();
++    local_stats_frames_++;
++    if (!local_stats_ms_) local_stats_ms_ = now;
++    if (now - local_stats_ms_ < 10000) return;
++    const double secs = (now - local_stats_ms_) / 1000.0;
++    const LAN::MPStats s = static_cast<LAN&>(MPInterface::Get()).TakeMPStats();
++    if (s.Exchanges || s.ClientWaits)
++        Log(LogLevel::Info, "[wifi] local wireless %.0f s: %.1f fps, host %u exchanges (waited %.1f ms each, longest %u, "
++            "%u missed), client %u waits (%.1f ms each, %u timed out), %u stale, ping %u ms, wait %d ms\n", secs,
++            local_stats_frames_ / secs, s.Exchanges, s.Exchanges ? (double)s.WaitMS / s.Exchanges : 0.0,
++            s.LongestWaitMS, s.Missed, s.ClientWaits, s.ClientWaits ? (double)s.ClientWaitMS / s.ClientWaits : 0.0,
++            s.ClientTimeouts, s.Stale, s.PingMS, s.WaitNow);
++    local_stats_ms_ = now;
++    local_stats_frames_ = 0;
++}
++
+ // at the quit: the other handheld told at once (LAN::EndSession sends the disconnect), not after ENet's timeout
+ void Emu::local_stop() {
+     if (!local_) return;
+@@ -1472,7 +1499,10 @@ void Emu::setup_slice() {
+ void Emu::run_frame() {
+ #ifdef BANANADS_LAN
+     if (local_auto_) local_auto_step();
+-    if (local_) MPInterface::Get().Process();
++    if (local_) {
++        MPInterface::Get().Process();
++        if (local_stats_on_) local_stats();
++    }
+ #endif
+     if (const double sk = skew_req_.load(std::memory_order_relaxed); sk != skew_cur_) {
+         skew_cur_ = sk;
+diff --git a/bananads/src/emu.h b/bananads/src/emu.h
+index 1b68fa1..be917ee 100644
+--- a/bananads/src/emu.h
++++ b/bananads/src/emu.h
+@@ -161,6 +161,10 @@ private:
+     void local_auto_step();
+     void local_auto_look(uint64_t now);
+     void local_stop();
++    void local_stats();
++    bool local_stats_on_ = true;     // wifi.local_stats
++    uint64_t local_stats_ms_ = 0;    // the last stats line
++    long local_stats_frames_ = 0;    // frames since
+     int local_auto_ = 0;             // 0 not auto, 1 looking, 2 hosting, 3 joined
+     uint64_t local_next_ms_ = 0;     // the next look
+     uint64_t local_until_ms_ = 0;    // (looking) host when no one is found by then; (joined) the host must show by then

@@ -1,0 +1,63 @@
+diff --git a/src/mame/video/goldstar.c b/src/mame/video/goldstar.c
+index a19a05c..7926097 100644
+--- a/src/mame/video/goldstar.c
++++ b/src/mame/video/goldstar.c
+@@ -237,6 +237,22 @@ static TILE_GET_INFO( get_unkch_reel3_tile_info )
+ 
+ 
+ 
++/* none of the register bits were saved: a loaded state kept those of the running game */
++static void goldstar_register_save( running_machine *machine )
++{
++	goldstar_state *state = (goldstar_state *)machine->driver_data;
++
++	state_save_register_global(machine, state->dataoffset);
++	state_save_register_global(machine, state->unkch_vidreg);
++	state_save_register_global(machine, state->bgcolor);
++	state_save_register_global(machine, state->cmaster_girl_num);
++	state_save_register_global(machine, state->cmaster_girl_pal);
++	state_save_register_global(machine, state->cm_enable_reg);
++	state_save_register_global(machine, state->cm_girl_scroll);
++	state_save_register_global(machine, state->lucky8_nmi_enable);
++	state_save_register_global(machine, state->tile_bank);
++}
++
+ VIDEO_START( goldstar )
+ {
+ 	goldstar_state *state = (goldstar_state *)machine->driver_data;
+@@ -254,6 +270,8 @@ VIDEO_START( goldstar )
+ 
+ 	// is there an enable reg for this game?
+ 	state->cm_enable_reg = 0x0b;
++
++	goldstar_register_save(machine);
+ }
+ 
+ VIDEO_START( magical )
+@@ -273,6 +291,8 @@ VIDEO_START( magical )
+ 
+ 	// is there an enable reg for this game?
+ 	state->cm_enable_reg = 0x0b;
++
++	goldstar_register_save(machine);
+ }
+ 
+ VIDEO_START( unkch )
+@@ -295,6 +315,8 @@ VIDEO_START( unkch )
+ 	tilemap_set_transparent_pen(state->fg_tilemap,0);
+ 
+ 	state->cm_enable_reg = 0x0b;
++
++	goldstar_register_save(machine);
+ }
+ 
+ VIDEO_START( cherrym )
+@@ -316,6 +338,8 @@ VIDEO_START( cherrym )
+ 	tilemap_set_transparent_pen(state->fg_tilemap,0);
+ 
+ 	state->cm_enable_reg = 0x0b;
++
++	goldstar_register_save(machine);
+ }
+ 
+ 

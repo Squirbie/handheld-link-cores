@@ -1,0 +1,145 @@
+diff --git a/src/emu/memory.c b/src/emu/memory.c
+index a25c8de..56ab948 100644
+--- a/src/emu/memory.c
++++ b/src/emu/memory.c
+@@ -2073,6 +2073,27 @@ static void memory_init_allocate(running_machine *machine)
+ 			/* assign memory that intersected the new block */
+ 			unassigned = block_assign_intersecting(space, curbytestart, curbyteend, (uint8_t *)block);
+ 		}
++
++		/* RAM that sits on top of a ROM ends up inside the ROM's memory region, and blocks inside a
++		   region are not saved: register such RAM here, or a loaded state keeps the old contents */
++		int entrynum = 0;
++		for (entry = space->map->entrylist; entry != NULL; entry = entry->next, entrynum++)
++			if (entry->memory != NULL && (entry->read.type == AMH_RAM || entry->write.type == AMH_RAM))
++				for (const region_info *region = machine->m_regionlist.first(); region != NULL; region = region->next())
++				{
++					uint8_t *base = (uint8_t *)entry->memory;
++					uint32_t bytes = entry->byteend - entry->bytestart + 1;
++
++					if (base >= region->base() && base + bytes <= region->end())
++					{
++						int bytes_per_element = space->dbits / 8;
++						char name[256];
++
++						sprintf(name, "ram%d.%08x-%08x", entrynum, entry->bytestart, entry->byteend);
++						state_save_register_memory(machine, "memory", space->cpu->tag(), space->spacenum, name, base, bytes_per_element, bytes / bytes_per_element, __FILE__, __LINE__);
++						break;
++					}
++				}
+ 	}
+ }
+ 
+diff --git a/src/mame/drivers/subsino.c b/src/mame/drivers/subsino.c
+index a12e6a5..cdd440a 100644
+--- a/src/mame/drivers/subsino.c
++++ b/src/mame/drivers/subsino.c
+@@ -238,6 +238,38 @@ static uint8_t* reel1_attr;
+ static uint8_t* reel2_attr;
+ static uint8_t* reel3_attr;
+ 
++/* Nothing in this driver was registered for save states, so a loaded state kept
++   the scroll, palette and bank values of the running game. */
++static uint8_t flash_val, flash_packet, flash_packet_start;
++static int colordac_offs;
++static uint8_t* stisub_colorram;
++static uint8_t stisub_outc;
++
++static uint8_t subsino_lamps_a, subsino_lamps_b;
++
++static STATE_POSTLOAD( subsino_restore_lamps )
++{
++	int i;
++
++	for (i = 0; i < 8; i++)
++	{
++		output_set_lamp_value(i, (subsino_lamps_b >> i) & 1);
++		output_set_lamp_value(8 + i, (subsino_lamps_a >> i) & 1);
++	}
++}
++
++static void subsino_register_save( running_machine *machine )
++{
++	state_save_register_global(machine, subsino_lamps_a);
++	state_save_register_global(machine, subsino_lamps_b);
++	state_save_register_postload(machine, subsino_restore_lamps, NULL);
++	state_save_register_global(machine, tiles_offset);
++	state_save_register_global(machine, subsino_out_c);
++	state_save_register_global(machine, flash_val);
++	state_save_register_global(machine, flash_packet);
++	state_save_register_global(machine, flash_packet_start);
++}
++
+ static WRITE8_HANDLER( subsino_tiles_offset_w )
+ {
+ 	tiles_offset = (data & 1) ? 0x1000: 0;
+@@ -279,6 +311,8 @@ static VIDEO_START( subsino )
+ 	tmap = tilemap_create(	machine, get_tile_info, tilemap_scan_rows, 8,8, 0x40,0x20 );
+ 	tilemap_set_transparent_pen( tmap, 0 );
+ 	tiles_offset = 0;
++
++	subsino_register_save(machine);
+ }
+ 
+ 
+@@ -403,6 +437,17 @@ static VIDEO_START( stisub )
+ 	tilemap_set_scroll_cols(reel3_tilemap, 64);
+ 
+ 	subsino_out_c = 0x08;
++
++	subsino_register_save(machine);
++	state_save_register_global(machine, colordac_offs);
++	state_save_register_global(machine, stisub_outc);
++	state_save_register_global_pointer(machine, stisub_colorram, 256*3);
++	state_save_register_global_pointer(machine, reel1_scroll, 0x40);
++	state_save_register_global_pointer(machine, reel2_scroll, 0x40);
++	state_save_register_global_pointer(machine, reel3_scroll, 0x40);
++	state_save_register_global_pointer(machine, reel1_attr, 0x200);
++	state_save_register_global_pointer(machine, reel2_attr, 0x200);
++	state_save_register_global_pointer(machine, reel3_attr, 0x200);
+ }
+ 
+ 
+@@ -568,6 +613,7 @@ static WRITE8_HANDLER( subsino_out_a_w )
+ 
+ */
+ 
++	subsino_lamps_a = data;
+ 	output_set_lamp_value(8, (data) & 1);		/* Lamp 8 */
+ 	output_set_lamp_value(9, (data >> 1) & 1);	/* Lamp 9 */
+ 	output_set_lamp_value(10, (data >> 2) & 1);	/* Lamp 10 */
+@@ -709,6 +755,7 @@ static WRITE8_HANDLER( subsino_out_b_w )
+ 
+ */
+ 
++	subsino_lamps_b = data;
+ 	output_set_lamp_value(0, (data) & 1);		/* Lamp 0 */
+ 	output_set_lamp_value(1, (data >> 1) & 1);	/* Lamp 1 */
+ 	output_set_lamp_value(2, (data >> 2) & 1);	/* Lamp 2 */
+@@ -837,7 +884,6 @@ For now we'll emulate the bare minimum to let this game to work, obviously we ne
+ what it is exactly and what it can possibly do.
+ */
+ 
+-static uint8_t flash_val, flash_packet, flash_packet_start;
+ 
+ static READ8_HANDLER( flash_r )
+ {
+@@ -974,9 +1020,6 @@ static ADDRESS_MAP_START( tisub_map, ADDRESS_SPACE_PROGRAM, 8 )
+ 	AM_RANGE( 0x15c00, 0x15dff ) AM_RAM_WRITE(subsino_reel3_ram_w) AM_BASE(&reel3_ram)
+ ADDRESS_MAP_END
+ 
+-static int colordac_offs;
+-static uint8_t* stisub_colorram;
+-
+ static WRITE8_HANDLER(colordac_w)
+ {
+ 	switch ( offset )
+@@ -1004,8 +1047,6 @@ static WRITE8_HANDLER(colordac_w)
+ 	}
+ }
+ 
+-static uint8_t stisub_outc;
+-
+ static WRITE8_HANDLER( stisub_out_c_w )
+ {
+ 	stisub_outc = data;

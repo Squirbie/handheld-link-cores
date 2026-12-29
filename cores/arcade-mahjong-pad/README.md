@@ -8,12 +8,13 @@
 
 | | |
 |---|---|
-| Core file | `fbneo_mj_libretro.so` and `mame2003_plus_mj_libretro.so`, 72,584 bytes each, aarch64 Linux (both in the release zip `arcade-mahjong-pad-linux-aarch64.zip`) |
-| Version | One source file, [`patches/hb_mjpad.c`](patches/hb_mjpad.c) (md5 `7c721fac65a15a9649bd27464777bb3a`), compiled twice with different options. It wraps the real cores `fbneo_libretro.so` ([arcade-fbneo](../arcade-fbneo/), md5 `c942499fc72a61400d4e6a486841fb37`) and `mame2003_plus_libretro.so` ([arcade-mame2003-plus](../arcade-mame2003-plus/), md5 `5dbeaf459d9c05a5eb175a286c7ed4a7`) |
-| md5 | `fbneo_mj_libretro.so`: `92e23de148cb45fb645cc270cba95bfd`<br>`mame2003_plus_mj_libretro.so`: `fb23fd640ae81b3cbdde89ad3d43f4e5`<br>sha256 of `fbneo_mj_libretro.so`: `543cc430544efda049cae8257d2a2fc185b667567eb878f235abfeb5a5be72e6`<br>sha256 of `mame2003_plus_mj_libretro.so`: `294b11405fe9059a7c8936f577ac26fbec9bbe9384350180f5c71848dca47974` |
+| Core file | `fbneo_mj_libretro.so` (11,592 bytes) and `mame2003_plus_mj_libretro.so` (11,560 bytes), aarch64 Linux (both in the release zip `arcade-mahjong-pad-linux-aarch64.zip`) |
+| Version | One source file, [`patches/hb_mjpad.c`](patches/hb_mjpad.c) (md5 `7f8dfe7ed7e7bcf042a1d92a8a13bd7e`), compiled twice with different options. The two files below have been built from this source since release 2026.12.29.4. Older ones did not keep the selected cell in save states |
+| md5 | `fbneo_mj_libretro.so`: `5838304a27eeed181c3c2f0ec5c9cf34`<br>`mame2003_plus_mj_libretro.so`: `a2695536a051737b9a57cac56fede72a`<br>sha256 of `fbneo_mj_libretro.so`: `5cdd7c91a0911b77811c83dcaf60cc81bb339c75c8ba42e75f6c67fc6c872655`<br>sha256 of `mame2003_plus_mj_libretro.so`: `f7dfa8a2ab7b6b8ca3d87d7bd4b6ae3a372081315f63604207032b7bde0f86e7` |
+| Wraps | `fbneo_libretro.so` from [arcade-fbneo](../arcade-fbneo/) (the old build, md5 `c942499fc72a61400d4e6a486841fb37`) and `mame2003_plus_libretro.so` from [arcade-mame2003-plus](../arcade-mame2003-plus/) (md5 `2192481ba57f028609ac6991fe6d579f` in release 2026.12.29.3). It opens them by file name, so a newer file under the same name works without rebuilding the wrapper |
 | Upstream | None. This is original code: it contains no FBNeo or MAME source and loads the real core with `dlopen` at run time |
 | License | The same terms as the core it wraps: the FinalBurn Neo license for `fbneo_mj`, the MAME license for `mame2003_plus_mj`. Both are non-commercial, so you may not sell them. See [License](#license) |
-| Tested on | Anbernic RG35XX Pro (H700, aarch64) · KNULLI · RetroArch 1.22 |
+| Tested on | The wrapper up to 2026.12.29.3: Anbernic RG35XX Pro (H700, aarch64) · KNULLI · RetroArch 1.22. This one, with the selected cell in save states: in a virtual machine, and one FBNeo game over netplay on two RG35XX Pro |
 
 > No ROMs, BIOS files or saves are included in this repository; use only ROMs you own.
 
@@ -46,7 +47,7 @@ Arcade mahjong games read their keys (A to N for the tiles, plus kan, pon, chi, 
 
 This is not a modification of the cores. It is a thin wrapper core placed in front of them, written as a single source file.
 
-1. **Structure.** Both `.so` files export the `retro_*` functions of a libretro core. On first use they `dlopen` the real core and pass every call straight through to the functions found with `dlsym` (serialization, memory and cheats included). Only three things are intercepted: `retro_set_environment` (to peek at the pixel format, `SET_PIXEL_FORMAT`), `retro_set_video_refresh` (to draw the row at the bottom) and `retro_set_input_poll` / `retro_set_input_state` (to turn the pad into mahjong keys).
+1. **Structure.** Both `.so` files export the `retro_*` functions of a libretro core. On first use they `dlopen` the real core and pass every call straight through to the functions found with `dlsym` (memory and cheats included). These are intercepted: `retro_set_environment` (to peek at the pixel format, `SET_PIXEL_FORMAT`), `retro_set_video_refresh` (to draw the row at the bottom), `retro_set_input_poll` / `retro_set_input_state` (to turn the pad into mahjong keys), and saving and loading a state (see 7).
 2. **Input.** Keyboard queries (`RETRO_DEVICE_KEYBOARD`) from the real core are answered from player 1's pad (port 0). `A` to `N` come from the selected cell (or from R2 for N); `Z`, `LSHIFT`, `LALT`, `SPACE` and `LCTRL` come from B, X, Y, L and R. Any other query (a joystick, for example) is passed to the front end unchanged. **While the wrapper is active, a real keyboard is not forwarded to the core** (gamepad only).
 3. **Video.** Software-rendered frames (`XRGB8888`, `RGB565`, `0RGB1555`) are copied, and the 14 cells are drawn into the bottom 7 rows (a 3×5 dot font; the selected cell has a `0xFEB713` gold background). Nothing is drawn if the frame is narrower than 70 or shorter than 40 pixels, or if the core uses a hardware framebuffer.
 4. **When it switches on (the only difference between the two builds).**
@@ -54,13 +55,15 @@ This is not a modification of the cores. It is a thin wrapper core placed in fro
    - **MAME 2003-Plus build** (`-DHB_MJ_ALWAYS`): it is on from the start. MAME 2003-Plus asks for the keyboard whenever its input interface is `simultaneous` (the default `retropad` does not read the keyboard), and this core is only used for mahjong games.
 5. **Where the real core lives.** The path is set at compile time with `HB_MJ_REAL` (a string). At run time, the environment variable `HB_MJ_REAL`, if set, overrides it (meant for testing). The defaults are `/userdata/system/hanbang_cores/fbneo_libretro.so` (default path used by the prebuilt files) for the FBNeo build and `/userdata/system/hanbang_cores/mame2003_plus_libretro.so` for the MAME build. The `hb_` and `HB_` prefixes in file and symbol names just mark code we wrote; we did not rename them.
 6. **What upstream does** (checked on 2026-10-29 in `libretro/FBNeo`, `src/burner/libretro/retro_input.cpp`). FBNeo binds the inputs named `mah a` to `mah n` to `RETROK_a` to `RETROK_n`, and `kan` = `LCTRL`, `pon` = `LALT`, `chi` = `SPACE`, `reach` = `LSHIFT`, `ron` = `z`. This is the same mapping the wrapper uses. The code was meant to give every player their own keyboard (port `nMaxPlayers` plus the player number), but it contains `if (nPlayer > 0) return 0;`, so **only player 1** gets keys. The comment right above points to https://github.com/finalburnneo/FBNeo/issues/2117. That is why two-player mahjong does not work on this setup (we list these games as 1 player). The wrapper answers keyboard queries from player 1's pad no matter which port they come in on.
+7. **Save states.** The selected cell and the buttons that are being held go into the save state, in 16 bytes at the end. Before, loading a state took the game back but left the selection where it was, so A could discard another tile than the one that had been selected. States saved by an older version of the wrapper, or by the real core alone, still load; the selection then starts at N with no button held. A state saved with this version does not load in an older wrapper or in the real core alone, because it is 16 bytes longer.
 
 ### Tested, and not tested
 
-- **Tested:** in a virtual-machine test bench that presses keys, 32 mahjong-key games (the list at that time) started and showed the mahjong table.
-- **Tested:** on a device, one FBNeo mahjong game from inserting a coin and choosing 1 player, through to a game in progress and discarding tiles (including R2, left / right and L2); and two MAME mahjong games from credit, through the deal, into a game in progress.
-- **Tested:** the source compiles without warnings in both configurations on a Mac (`-Wall -Wextra`, 2026-10-29). The key mapping in upstream FBNeo is the same as the wrapper's.
-- **Not tested:** two-player mahjong, netplay, FBNeo's other mahjong keys (such as `ff`), a speed comparison with and without the wrapper, and the exact compile options we used (they were not recorded).
+- **Tested (this version):** with a small stand-in core on a Mac: the selection, a held A button and the repeat timing go on the same after loading a state, states without the extra bytes load, and a state that the real core refuses leaves the selection alone. In a virtual machine we ran `mjnquest` and `mgakuen2` on both real cores. A second copy took the state of a running game and went back up to six frames every eight. With the version before, the picture differed in 155 and in all 900 of 900 frames; with this one it was the same in every frame. Without loading a state the picture is the same as before.
+- **Tested (the version before, same key handling):** in a virtual-machine test bench that presses keys, 32 mahjong-key games (the list at that time) started and showed the mahjong table.
+- **Tested (the version before):** on a device, one FBNeo mahjong game from inserting a coin and choosing 1 player, through to a game in progress and discarding tiles (including R2, left / right and L2); and two MAME mahjong games from credit, through the deal, into a game in progress.
+- **Tested:** the source compiles without warnings in both configurations on a Mac (`-Wall -Wextra`, 2026-12-29). The key mapping in upstream FBNeo is the same as the wrapper's.
+- **Not tested:** a whole netplay session, two-player mahjong games, FBNeo's other mahjong keys (such as `ff`), and a speed comparison with and without the wrapper. On devices we only tried `fbneo_mj`: `akiss` started over netplay on two RG35XX Pro, with the same picture and the same selected key on both (2026-12-29). `mame2003_plus_mj` of this version has not been on a device.
 
 ### Known limits
 
@@ -110,37 +113,39 @@ Use the wrapper only for games where the core asks for the mahjong keys on the k
 
 ### Other devices and systems
 
-- **The files are for aarch64 Linux (glibc 2.34 or newer) only.** For any other system, build the source for that device. On Android, Windows or macOS you also have to adapt the `dlopen` path and the file extension (`.so`) to that OS.
+- **The files are for aarch64 Linux (glibc 2.17 or newer) only.** For any other system, build the source for that device. On Android, Windows or macOS you also have to adapt the `dlopen` path and the file extension (`.so`) to that OS.
 - **The real core's path is compiled in.** Outside KNULLI, rebuild with `-DHB_MJ_REAL`, or point to the core with the environment variable `HB_MJ_REAL`.
-- The real core does **not** have to be our patched build (a standard libretro core is fine, and the wrapper only makes sense for FBNeo or MAME 2003-Plus reading mahjong keys from the keyboard), but we only tested it with the two builds named above.
+- The real core does **not** have to be our patched build (a standard libretro core is fine, and the wrapper only makes sense for FBNeo or MAME 2003-Plus reading mahjong keys from the keyboard), but we only tested it with our own builds. To put it in front of the new FBNeo build, `fbneo2026_libretro.so`, set the path with `HB_MJ_REAL` as described above.
 - The front end must be RetroArch (libretro), and the MAME build needs the core option `mame2003-plus_input_interface = simultaneous`.
 - On a device with a keyboard you do not need it (this mode even blocks the real keyboard).
 
 ## Build from source
 
-You need `libretro.h` (the libretro API header, which is part of [libretro-common](https://github.com/libretro/libretro-common) and the RetroArch sources). It is not included in this folder.
+You need `libretro.h` (the libretro API header, which is part of [libretro-common](https://github.com/libretro/libretro-common) and the RetroArch sources). It is not included in this folder. Put the path of the folder that holds it in `LIBRETRO_INCLUDE`.
 
 ```sh
+set -eu
+LIBRETRO_INCLUDE="$HOME/libretro-common/include"
+
 # FBNeo build (switches on when the real core first asks for the keyboard)
-gcc -O2 -shared -fPIC -I<folder with libretro.h> \
+gcc -O2 -shared -fPIC -I"$LIBRETRO_INCLUDE" \
     -DHB_MJ_REAL='"/userdata/system/hanbang_cores/fbneo_libretro.so"' \
-    -o fbneo_mj_libretro.so patches/hb_mjpad.c
+    -o fbneo_mj_libretro.so patches/hb_mjpad.c -ldl
 
 # MAME 2003-Plus build (on from the start)
-gcc -O2 -shared -fPIC -I<folder with libretro.h> -DHB_MJ_ALWAYS \
+gcc -O2 -shared -fPIC -I"$LIBRETRO_INCLUDE" -DHB_MJ_ALWAYS \
     -DHB_MJ_REAL='"/userdata/system/hanbang_cores/mame2003_plus_libretro.so"' \
-    -o mame2003_plus_mj_libretro.so patches/hb_mjpad.c
+    -o mame2003_plus_mj_libretro.so patches/hb_mjpad.c -ldl
 ```
 
-- The exact command line and optimization flags of our build were not recorded. The commands above are an example that does the same thing; identical file fingerprints are not guaranteed.
-- Our files were built with GCC 12.2 (Debian 12, aarch64). The only library they need is `libc.so.6` (`GLIBC_2.34`). On an older glibc, add `-ldl` and build on that device.
-- Checked: the source compiles without warnings in both configurations on a Mac (`-Wall -Wextra`, 2026-10-29).
+- Our files were made with Zig 0.15.2 (Clang 20.1.2): `zig cc -target aarch64-linux-gnu.2.17` in place of `gcc`, with `-s` added and the rest as above. They need `libc.so.6` and `libdl.so.2` (`GLIBC_2.17`). With GCC you get a file that works the same but has another md5.
+- Checked: the source compiles without warnings in both configurations (`-Wall -Wextra`, 2026-12-29).
 
 ## Patches
 
 | Order | File | What it does |
 |---|---|---|
-| 1 | `patches/hb_mjpad.c` | The complete wrapper source (not a patch), md5 `7c721fac65a15a9649bd27464777bb3a`. Both cores are built from this one file; they differ only in the compile options (`-DHB_MJ_ALWAYS` and the compiled-in path of the real core). The comments in the source are in Korean. |
+| 1 | `patches/hb_mjpad.c` | The complete wrapper source (not a patch), md5 `7f8dfe7ed7e7bcf042a1d92a8a13bd7e`. Both cores are built from this one file; they differ only in the compile options (`-DHB_MJ_ALWAYS` and the compiled-in path of the real core). The comments in the source are in Korean. |
 
 ## Upstream status
 
@@ -151,5 +156,5 @@ Nothing in upstream does what this wrapper does, and there is **nothing to send*
 `hb_mjpad.c` is code we wrote. It is released under the **same terms as the core it wraps**: built as `fbneo_mj`, it follows the FinalBurn Neo license; built as `mame2003_plus_mj`, it follows the MAME license. Both are non-commercial licenses, so **you may not sell them**.
 
 - The wrapper contains no FBNeo or MAME source; it loads the real core with `dlopen` at run time. Even so, selling a device or memory card that carries the wrapper together with the real core is not allowed, because the real core's non-commercial license applies.
-- The wrapped cores keep their own licenses: see [arcade-fbneo](../arcade-fbneo/README.md#license) and [arcade-mame2003-plus](../arcade-mame2003-plus/README.md#license).
+- The wrapped cores keep their own licenses. The FBNeo one is the text for `74a9797`, [`74a9797_license.txt`](../arcade-fbneo/licenses/74a9797_license.txt). See [arcade-fbneo](../arcade-fbneo/README.md#license) and [arcade-mame2003-plus](../arcade-mame2003-plus/README.md#license).
 - `libretro.h` (the libretro API header) is under the MIT license. It is not included in this folder.

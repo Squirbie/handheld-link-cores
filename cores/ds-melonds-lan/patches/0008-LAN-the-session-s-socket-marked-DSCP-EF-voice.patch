@@ -1,0 +1,127 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hanbang <hanbang@localhost>
+Date: Fri, 25 Dec 2026 03:19:58 +0900
+Subject: [PATCH 08/12] LAN: the session's socket marked DSCP EF (voice)
+
+SetLocalTOS: IP_TOS on ENet's socket and then, on Linux, SO_PRIORITY 6 (IP_TOS resets the priority). Read back into one
+log line. The discovery broadcast is not marked. 0: no call at all.
+---
+ src/net/LAN.cpp | 52 +++++++++++++++++++++++++++++++++++++++++++++++++
+ src/net/LAN.h   |  6 ++++++
+ 2 files changed, 58 insertions(+)
+
+diff --git a/src/net/LAN.cpp b/src/net/LAN.cpp
+index dc798b0..dbed39b 100644
+--- a/src/net/LAN.cpp
++++ b/src/net/LAN.cpp
+@@ -32,6 +32,7 @@
+     #include <netinet/in.h>
+     #include <sys/select.h>
+     #include <sys/socket.h>
++    #include <errno.h>
+ 
+     #define socket_t    int
+     #define sockaddr_t  struct sockaddr
+@@ -116,6 +117,7 @@ LAN::LAN() noexcept : Inited(false)
+     RadioOffMask = 0;
+     QueueFix = false;
+     MPReliable = false;
++    LocalTOS = 0;
+ 
+     FrameCount = 0;
+ 
+@@ -253,6 +255,7 @@ bool LAN::StartHost(const char* playername, int numplayers)
+     {
+         return false;
+     }
++    MarkSocket();  // (BananaDS) wifi.local_tos
+ 
+     Platform::Mutex_Lock(PlayersMutex);
+ 
+@@ -299,6 +302,7 @@ bool LAN::StartClient(const char* playername, const char* host)
+         Host = nullptr;
+         return false;
+     }
++    MarkSocket();  // (BananaDS) wifi.local_tos -- before the first packet (enet_host_connect only queues it)
+ 
+     Platform::Mutex_Lock(PlayersMutex);
+ 
+@@ -1227,6 +1231,54 @@ void LAN::SetResend(bool on) noexcept
+     MPReliable = on;
+ }
+ 
++// (BananaDS) the voice mark (wifi.local_tos): the session's socket -- ENet's, which the DS's wireless frames go
++// through (UDP 7064 at the host, any port at a client) -- marked DSCP EF, IPv4 TOS 0xB8 (RFC 4594 'telephony'). Linux
++// sorts Wi-Fi frames by it (net/wireless/util.c cfg80211_classify8021d: EF -> 802.11 user priority 6; mac80211 wme.c:
++// 6 -> AC_VO): the handheld sends them ahead of its other traffic, with the voice queue's shorter waits for the air,
++// and a router that honours the mark does the same toward the other handheld. They are small and few (tens to a couple
++// of hundred a second). Nothing else is marked: not the discovery broadcast (UDP 7063). The game sees nothing of it.
++// Linux: SO_PRIORITY 6 after it -- IP_TOS sets the socket's priority from the TOS by itself (rt_tos2priority: 4 for
++// 0xB8); 6 is what a queueing discipline that reads it should see. (The RG DS Plus's Wi-Fi has none, and mac80211 sorts
++// by the DSCP whatever the priority, so there it is the TOS that counts.)
++void LAN::SetLocalTOS(int tos) noexcept
++{
++    LocalTOS = (tos > 0 && tos < 256) ? tos : 0;
++}
++
++void LAN::MarkSocket()
++{
++#if defined(IP_TOS) && !defined(__WIN32__)
++    if (!Host || !LocalTOS) return;
++    const int fd = (int)Host->socket;
++    int tos = LocalTOS, tos_back = -1, tos_err = 0;
++    if (setsockopt(fd, IPPROTO_IP, IP_TOS, &tos, sizeof tos) != 0) tos_err = errno;
++    socklen_t len = sizeof tos_back;
++    if (getsockopt(fd, IPPROTO_IP, IP_TOS, &tos_back, &len) != 0) tos_back = -1;
++    char prio_str[64] = "";
++    bool prio_ok = true;
++#ifdef SO_PRIORITY
++    int prio = 6, prio_back = -1, prio_err = 0;
++    if (setsockopt(fd, SOL_SOCKET, SO_PRIORITY, &prio, sizeof prio) != 0) prio_err = errno;
++    len = sizeof prio_back;
++    if (getsockopt(fd, SOL_SOCKET, SO_PRIORITY, &prio_back, &len) != 0) prio_back = -1;
++    prio_ok = !prio_err && prio_back == prio;
++    snprintf(prio_str, sizeof prio_str, ", priority %d (read back %d%s%s)", prio, prio_back, prio_err ? ": " : "",
++             prio_err ? strerror(prio_err) : "");
++#endif
++    // (a client's socket isn't bound yet: its port is picked at its first send)
++    sockaddr_in_t sa;
++    socklen_t salen = sizeof sa;
++    char port_str[32] = "UDP, a client's port";
++    if (getsockname(fd, (sockaddr_t*)&sa, &salen) == 0 && ntohs(sa.sin_port))
++        snprintf(port_str, sizeof port_str, "UDP %u", (unsigned)ntohs(sa.sin_port));
++    const bool ok = !tos_err && tos_back == LocalTOS && prio_ok;
++    Platform::Log(ok ? Platform::LogLevel::Info : Platform::LogLevel::Warn,
++                  "LAN: the session's socket (%s) %s as voice: TOS 0x%02X (read back 0x%02X%s%s)%s\n", port_str,
++                  ok ? "marked" : "NOT fully marked", LocalTOS, tos_back & 0xFF, tos_err ? ": " : "",
++                  tos_err ? strerror(tos_err) : "", prio_str);
++#endif
++}
++
+ void LAN::SetHorizon(bool on, int us) noexcept
+ {
+     HorizonOn = on;
+diff --git a/src/net/LAN.h b/src/net/LAN.h
+index 95300dc..d808722 100644
+--- a/src/net/LAN.h
++++ b/src/net/LAN.h
+@@ -116,6 +116,10 @@ public:
+     void SetQueueFix(bool on) noexcept;
+     // (BananaDS) MP frames sent reliable, resent by ENet when lost (LAN.cpp): on, or melonDS's own
+     void SetResend(bool on) noexcept;
++    // (BananaDS) the session's socket (ENet's: the DS's wireless frames and the session's commands, UDP 7064) marked
++    // with this IPv4 TOS byte from the next StartHost/StartClient on: 0xB8 (DSCP EF), Wi-Fi's voice queue; 0: not
++    // marked, melonDS's own. The discovery broadcast (UDP 7063) is never marked. See "the voice mark" in LAN.cpp
++    void SetLocalTOS(int tos) noexcept;
+     // (BananaDS) this one's DS wireless is on and so is another player's in the session (both said Cmd_PlayerConnect,
+     // the DS's MP_Begin): the two exchange MP frames now or may at any moment. Not just in the session: a game whose
+     // wireless is off (Pokémon outside its Union Room) is in it too
+@@ -195,6 +199,8 @@ private:
+     bool QueueFix;          // (BananaDS) SetQueueFix
+     bool MPReliable;        // (BananaDS) SetResend
+     static const int kResendSliceMS = 4;
++    int LocalTOS;           // (BananaDS) SetLocalTOS
++    void MarkSocket();      // (BananaDS) the voice mark on Host's socket, when LocalTOS
+     // the horizon (LAN.cpp)
+     bool HorizonOn;
+     int HorizonUS;

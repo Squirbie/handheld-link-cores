@@ -1,0 +1,24 @@
+Subject: [PATCH 09/15] BananaDS: cpugov rebases only when a wireless link
+ ends, not after a savestate
+
+The link shares the savestate boost's branch in gov_loop, and set feed_->rebase at the end of both. A game that doesn't
+use the wireless keeps the governor's behaviour as it was.
+---
+ bananads/src/cpugov.cpp | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/bananads/src/cpugov.cpp b/bananads/src/cpugov.cpp
+index 5ff95a5..900cc83 100644
+--- a/bananads/src/cpugov.cpp
++++ b/bananads/src/cpugov.cpp
+@@ -321,7 +321,9 @@ static void gov_loop() {
+                 if (wr_int(pol("scaling_max_freq").c_str(), boosted) == 0) cur = boosted;
+                 boosted = 0;
+                 restart_fps();
+-                feed_->rebase = true;  // (the pacer's lag from the linked frames: the old clock's, not counted)
++                // (the pacer's lag from the linked frames: the old clock's, not counted. Only after a link: a
++                // savestate's end as without one, so a game that never links sees the governor it always had)
++                if (boost_link) feed_->rebase = true;
+             }
+             late_prev = feed_->late;
+             rep_prev = feed_->repeats;

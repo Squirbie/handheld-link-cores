@@ -12,10 +12,23 @@
 | Version | Version label `61305d6-blankfix1-bf17`. The first patch's name stayed in the label, twenty more patches are included, and 0021 sets `-bf17`. Internal build name: "bf17" (bf10 was never published) |
 | md5 | `2192481ba57f028609ac6991fe6d579f`<br>sha256 `5d25f4afa4a6254a99f84521fc1d208fd87e00d0ded24f0f6f3773590f316744` |
 | Upstream | [libretro/mame2003-plus-libretro](https://github.com/libretro/mame2003-plus-libretro) at commit `61305d6` ("4 entries added (#1915)", 2025-01-10); full hash `61305d60329d6a9abf7ddad1c3657b3253c5e64d` |
+| Complete source | [`source-arcade-mame2003-plus.tar.xz`](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/source-arcade-mame2003-plus.tar.xz) in the same release |
 | License | MAME non-commercial license (MAME 0.78). Free to use, but you may not sell it. See [License](#license) |
 | Tested on | Anbernic RG35XX Pro (H700, aarch64, 1 GB RAM) · KNULLI · RetroArch 1.22 |
 
 > **Unofficial modified build.** Please do not ask the MAME 2003-Plus developers about problems with this build. No ROMs, BIOS files or saves are included in this repository; use only ROMs you own.
+
+## Which base do I need?
+
+This folder has patches for two versions of the upstream source.
+
+| | This page | [`newer-base/`](newer-base/README.md) |
+|---|---|---|
+| Upstream | `61305d6` (2025-01) with 21 patches | `dff0ba6` (2026-11) with 19 patches |
+| Ready-made file | aarch64 Linux | Android arm64, in the [Android package](../../android/README.md) |
+| Take it for | the RG35XX family with KNULLI, and to play with someone who uses this file | Android, your own build on current source, games on PlayStation-based boards such as Gamshara |
+
+If you have an RG35XX with KNULLI, stay on this page. Both players need the same file: the save states of the two bases don't fit each other.
 
 ## What it does
 
@@ -111,6 +124,8 @@ Every test used the same method. The host (A) runs 20 s or 60 s and saves a stat
 - `nstocker` and `undrfire`: when you load a state into a game that has been running for a while, a few pixels can differ.
 - Some boards have bigger states now (CAGE family: 1.59 MB to 2.27 MB). Rewind keeps several states, so memory use rises accordingly.
 - A correct state does not help if the device is too slow. The ST-V family runs at only 30~40 fps even when playing alone, and the CAGE sound-board family at about 46 fps (77% of full speed), so we do not offer those for netplay.
+- A state holds up to 32 pending one-shot timers. If a game had more at that moment, the rest would be missing after a load. We don't know of a game that does.
+- A state that another build of this source made loads without its one-shot timers, so the game can go on differently. For netplay use the same file on both devices.
 - Drivers we could not run for lack of ROMs: `tmek` and Midway V-Unit (same DSP core). For some Atari drivers without ROMs, only the host-screen regression test was done.
 
 ## Core options
@@ -131,7 +146,7 @@ Download `arcade-mame2003-plus-linux-aarch64.zip` from the [latest release](http
 
 ### Other devices and systems
 
-- **The file is for aarch64 Linux only.** On 32-bit ARM, x86, Android, Windows or macOS, apply the patches to the upstream source and build for that platform.
+- **The file is for aarch64 Linux only.** For Android take [`newer-base/`](newer-base/README.md), which has a ready-made file. On 32-bit ARM, x86, Windows or macOS, apply the patches to the upstream source and build for that platform.
 - **glibc 2.33 or newer** (libm 2.29 or newer) is required, because it was built with GCC 12.2 on Debian 12. On older Linux, rebuild it there. It worked without problems on KNULLI.
 - **Netplay was only tested with the same file on both sides.** Mixing it with the stock core or another build leaves the guest unable to join, or diverging.
 - **Save states:** states made by our release of 2026-12-29 (bf16) load in this build. States of 2026-12-26 (bf12) and 2026-12-28 (bf15) load too, except in the six Namco games named above. States made by the 2026-12-27 release (bf14) do not load, here or in bf15. This page said they did, and that was wrong. States made by upstream or by older builds do not load either, and none of those builds can load a state of this one.
@@ -149,19 +164,22 @@ Arcade mahjong games that read their keys from a keyboard need a separate wrappe
 
 ## Build from source
 
-We build it on Debian 12 (aarch64) with GCC 12.2.0. The commands below give a working core with a plain `make`; the published file uses a few more compiler settings, listed after them. The result needs glibc 2.33 or newer.
+We build it on Debian 12 (aarch64) with GCC 12.2.0. The commands below give a working core; the published file uses a few more compiler settings, listed after them. The result needs glibc 2.33 or newer.
 
 ```sh
 git clone https://github.com/libretro/mame2003-plus-libretro.git
 cd mame2003-plus-libretro
 git checkout 61305d60329d6a9abf7ddad1c3657b3253c5e64d
-for p in /path/to/patches/00*.patch; do git apply --check "$p" && git apply "$p" || break; done
-make              # add -jN if you have the RAM; platform=unix is picked automatically on aarch64 Linux
+( for p in /path/to/patches/00*.patch; do git apply "$p" || exit 1; done ) &&
+make CC="gcc -ffp-contract=off"   # add -jN if you have the RAM; platform=unix is picked automatically on aarch64 Linux
 # result: mame2003_plus_libretro.so
 ```
 
+If a patch does not apply, `make` does not start.
+
 - The published file (bf17) was built with `CC="gcc -mtune=cortex-a53 -fvisibility=hidden -ffp-contract=off"` and profile-guided optimization: a first build with `-fprofile-generate -fprofile-update=single` plays every set on our game list for 2,400 frames, and the second build uses `-fprofile-use -fprofile-partial-training`. The profile is not published, so your md5 will differ from ours.
 - Keep `-ffp-contract=off`. Without it GCC merges multiplications and additions, and the geometry in `vf` comes out slightly different, which matters when two devices with different builds play together.
+- **Android:** use [`newer-base/`](newer-base/README.md). If you build this older source for Android anyway, replace `-ffast-math -funroll-loops` with `-ffp-contract=off` in `jni/Android.mk` first. With `-ffast-math` the CPUs get a cycle more or less now and then, and sound and picture move against the Linux build. We have not built these 21 patches for Android.
 - To check only that the source compiles on a Mac (the result is a `dylib`):
   ```sh
   make -j6 platform=osx ARCH=arm64 'CC=clang -std=gnu89 -fcommon -Dfdopen=fdopen -Wno-error=incompatible-function-pointer-types'
@@ -230,6 +248,6 @@ Compared with upstream `master` on 2026-10-29; PR states checked on 2026-12-28. 
 MAME 2003-Plus is under the classic **MAME non-commercial license** (the MAME 0.78 Usage and Distribution License). The text is in the upstream `LICENSE.md`, and this repository keeps a copy at [`LICENSES/mame2003-plus-libretro_LICENSE.md`](../../LICENSES/mame2003-plus-libretro_LICENSE.md). The patches and the modified core follow the same terms. In short:
 
 - MAME is a non-profit project. **You may not sell the source or the binary.** Selling a device or memory card with this core on it is not allowed either.
-- If you distribute a compiled binary, you must also distribute the source or tell people where to get it. The patches in this folder plus the upstream commit named above serve that purpose.
+- If you distribute a compiled binary, you must also distribute the source or tell people where to get it. The complete source of this file, with the 21 patches applied, is [`source-arcade-mame2003-plus.tar.xz`](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/source-arcade-mame2003-plus.tar.xz) in the same release.
 - Derivative works are allowed only if their source is freely available. They must not be called "MAME" and must make clear they are not an official distribution, which is why we call this an unofficial modified build.
 - ROM images are copyrighted material. Do not distribute the emulator on the same medium as illegal ROM copies. There are no ROMs in this repository.

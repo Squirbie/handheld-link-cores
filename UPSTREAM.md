@@ -4,7 +4,7 @@
 
 Bug fixes from this repository that would help everyone if they lived upstream, with ready-to-send PR texts.
 On 2026-10-29 the fixes listed under "Sent" were re-extracted against the latest upstream, built and sent. All drafts, sent or not, are kept below for reference.
-Upstream comparison as of 2026-12-25; PR states checked on 2026-12-27.
+Upstream comparison as of 2026-12-25; PR states checked on 2026-12-29.
 
 ## Sent
 
@@ -24,13 +24,14 @@ Upstream comparison as of 2026-12-25; PR states checked on 2026-12-27.
 | [libretro/mame2003-plus-libretro#2262](https://github.com/libretro/mame2003-plus-libretro/pull/2262) | Memory starts from zero, so save states do not change from run to run | merged 2026-12-27 |
 | [libretro/mame2003-plus-libretro#2261](https://github.com/libretro/mame2003-plus-libretro/pull/2261) | taito_l: `puzznic`'s MCU reply length in entries, not bytes | merged 2026-12-25 as [`ebedfe6`](https://github.com/libretro/mame2003-plus-libretro/commit/ebedfe6d) |
 | [libretro/libretro-fceumm#670](https://github.com/libretro/libretro-fceumm/pull/670) | fk23c: read the FS005's work RAM at $5000-$5FFF | merged 2026-12-27. Upstream added [`deda449`](https://github.com/libretro/libretro-fceumm/commit/deda449) on top, for writes to $5xxx addresses that select no register |
-| [libretro/gpsp#314](https://github.com/libretro/gpsp/pull/314) | serial_proto: pace the fake master so a Pokemon slave's queue does not fill up | merged 2026-12-25 as [`2fa6a6b`](https://github.com/libretro/gpsp/commit/2fa6a6bd) |
+| [libretro/gpsp#314](https://github.com/libretro/gpsp/pull/314) | serial_proto: pace the fake master so a Pokemon slave's queue does not fill up | closed 2026-12-25; upstream made the same change in its own commit [`2fa6a6b`](https://github.com/libretro/gpsp/commit/2fa6a6bd) |
 | [libretro/blueMSX-libretro#212](https://github.com/libretro/blueMSX-libretro/pull/212) | Save cartridge SRAM/flash on unload; WD2793 track-position tags | closed 2026-12-25: the disk part is in upstream as [`64b460c`](https://github.com/libretro/blueMSX-libretro/commit/64b460c), and upstream had already fixed the SRAM part itself (#209) |
 | [libretro/blueMSX-libretro#215](https://github.com/libretro/blueMSX-libretro/pull/215) | Restore the PAC, MegaFlashROM SCC and SCC+ banks after a state load | open (2026-12-27) |
-| [libretro/gpsp#294](https://github.com/libretro/gpsp/pull/294) | RFU: validate packet sizes and senders (out-of-bounds write, missing break) | merged 2026-12-25 as [`d3f32e4`](https://github.com/libretro/gpsp/commit/d3f32e4) (sender check; upstream had added the length checks itself) |
+| [libretro/gpsp#294](https://github.com/libretro/gpsp/pull/294) | RFU: validate packet sizes and senders (out-of-bounds write, missing break) | closed 2026-12-25; upstream made the same change in its own commit [`d3f32e4`](https://github.com/libretro/gpsp/commit/d3f32e4) (sender check; upstream had added the length checks itself) |
 | [knulli-cfw/knulli-linux#153](https://github.com/knulli-cfw/knulli-linux/pull/153) | configgen: no light gun mapping for MAME 2010, where one press counted as two buttons | open (2026-12-26) |
 | [knulli-cfw/knulli-linux#157](https://github.com/knulli-cfw/knulli-linux/pull/157) | Suspend: shut down after the chosen time even when the wake-up clock runs fast | closed by us on 2026-12-27: only tested on the 4.9 kernel, and the 5.15 kernel in development has a single clock |
 | [libretro/mame2010-libretro#178](https://github.com/libretro/mame2010-libretro/pull/178) | tilemap: compare maxrow, not maxcol, before marking the whole map clean | open (2026-12-25) |
+| [libretro/RetroArch#20430](https://github.com/libretro/RetroArch/pull/20430) | Netplay: a guest that gets a reset while it waits stays one frame behind (patch 0002 in [`frontend/retroarch-netplay`](frontend/retroarch-netplay/)) | open |
 | [beebono/DSperate#34](https://github.com/beebono/DSperate/pull/34) | Deliver ARM9 IPC FIFO words to the ARM7 at their send time | merged 2026-10-29 |
 
 Prepared but not opened: melonDS DS (its contributing guide asks for PR text written by a person) — branch [`netpacket-wallclock-timeout`](https://github.com/Squirbie/melonds-ds/tree/netpacket-wallclock-timeout).
@@ -367,6 +368,11 @@ Testing: a headless harness ran 8 games (MSX1, MSX2, one disk game) for 3600 fra
 - `gba-gpsp-rfu` — setup-specific feature or no stand-alone upstream fix; see the package README.
 - `gg-genesisplusgx-dual` — setup-specific feature or no stand-alone upstream fix; see the package README.
 - `md-genesisplusgx` — the author closed a pull request for the same kind of fix ([ekeeke/Genesis-Plus-GX#672](https://github.com/ekeeke/Genesis-Plus-GX/pull/672)), says exact states are a matter for the libretro version, and asked for no more AI-generated pull requests. We respect that and keep the patches here.
-- `ps1-pcsx-rearmed` — our base is 1,266 commits behind; the timer change alone did not stop the drift on current upstream, so the rest of the state patch has to be ported first.
+- `ps1-pcsx-rearmed`: our base is 1,266 commits behind. The state fixes are ported to source from October 2026 in `newer-base/`; they are not sent.
+- `ds-melonds-lan`, `ds-bananads-wireless`: source patches for LAN play, not sent.
+- `md32x-picodrive`: not sent.
+- `arcade-mame2010`: only the tilemap typo is sent ([#178](https://github.com/libretro/mame2010-libretro/pull/178)). [#176](https://github.com/libretro/mame2010-libretro/pull/176) by Rafael Ieda has the same build fix as our patch 1. The other patches are not sent.
+- `arcade-mame2003-plus/newer-base`: a second set of 22 patches for upstream `dff0ba6` (December 2026). Its patch 0014 is our merged pull request #2261 and part of 0022 comes from upstream #2264. The rest is not sent.
+- `frontend/retroarch-netplay`: patches 0001, 0003 and 0004 are not sent.
 - `nes-fceumm-mapper14` — setup-specific feature or no stand-alone upstream fix; see the package README.
 - `dos-dosbox-pure-ipx` — setup-specific feature or no stand-alone upstream fix; see the package README.

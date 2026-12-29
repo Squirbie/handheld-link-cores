@@ -6,6 +6,15 @@
 
 [![Download](https://img.shields.io/badge/download-linux%20aarch64-2f81f7?style=for-the-badge&logo=github)](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/ds-melonds-ds-linux-aarch64.zip) &nbsp; [← All cores](../../README.md)
 
+**Which melonDS is this?** The patches here are for [JesseTG/melonds-ds](https://github.com/JesseTG/melonds-ds), the libretro core called "melonDS DS". It has its own repository and is developed there, so that is the upstream of this folder. Other projects have very similar names:
+
+| Project | What it is | How it relates to this folder |
+|---|---|---|
+| [JesseTG/melonds-ds](https://github.com/JesseTG/melonds-ds) | the libretro core "melonDS DS" (`melondsds_libretro`) | **our upstream** |
+| [melonDS-emu/melonDS](https://github.com/melonDS-emu/melonDS) | the emulator itself, with its own desktop program | melonDS DS is built around its engine. The build downloads the engine from [JesseTG/melonDS](https://github.com/JesseTG/melonDS): commit `906e9eb` of melonDS-emu plus one commit. We don't change it. Our patches for that project's own LAN play are in [`ds-melonds-lan`](../ds-melonds-lan/) |
+| [libretro/melonDS](https://github.com/libretro/melonDS) | the older libretro core "melonDS" (`melonds_libretro`) | a different core; these patches are not for it |
+| [rafaelvcaetano/melonDS-android](https://github.com/rafaelvcaetano/melonDS-android) | the Android app | a separate program; it can't use this file or these patches |
+
 | | |
 |---|---|
 | Core file | `melondsds_libretro.so` (linux aarch64, 5,546,496 bytes) |
@@ -132,15 +141,32 @@ Two-device play and save syncing use a few helper scripts from [`knulli-scripts/
 
 We built it in a Debian 12 (aarch64, glibc 2.36) virtual machine with CMake and Ninja.
 
+Save the commands as a file, for example `build.sh`, and run it with `sh build.sh`. It stops at the first command that fails, so nothing is built when a patch doesn't apply.
+
 ```sh
+set -e        # stop at the first command that fails
+
+# the patches (this repository)
+git clone --depth 1 https://github.com/Squirbie/handheld-link-cores.git
+CORE="$PWD/handheld-link-cores/cores/ds-melonds-ds"
+
+# upstream at the base commit
 git clone https://github.com/JesseTG/melonds-ds.git
 cd melonds-ds
-git checkout v1.4.0            # f394adbacb5722ee97c1b37c8064da9a25818310
-while read -r p; do git apply --check "/path/to/patches/$p" && git apply "/path/to/patches/$p" || break; done < /path/to/patches/series
+git checkout f394adbacb5722ee97c1b37c8064da9a25818310        # v1.4.0
 
-# CMake downloads the engine itself. If the upstream branch has moved, pin it to 16f127db by adding
-#   -DFETCHCONTENT_SOURCE_DIR_MELONDS=<melonDS checkout at 16f127dbb587a73371827ce79689c5d237c4b59b>
+# apply the patches in order
+while read -r p; do
+  case "$p" in ''|'#'*) continue ;; esac
+  git apply "$CORE/patches/$p" || exit 1
+done < "$CORE/patches/series" || exit 1
+
+# the engine. Left alone, CMake downloads the tip of a branch; this pins it to the commit we used
+git clone https://github.com/JesseTG/melonDS.git ../melonDS
+git -C ../melonDS checkout 16f127dbb587a73371827ce79689c5d237c4b59b
+
 cmake -S . -B build -G Ninja \
+  -DFETCHCONTENT_SOURCE_DIR_MELONDS="$PWD/../melonDS" \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_C_FLAGS="-mcpu=cortex-a53" -DCMAKE_CXX_FLAGS="-mcpu=cortex-a53" \
   -DCMAKE_C_FLAGS_RELEASE="-O3 -DNDEBUG" -DCMAKE_CXX_FLAGS_RELEASE="-O3 -DNDEBUG" \
@@ -151,7 +177,7 @@ cmake --build build --target melondsds_libretro
 readelf -d build/src/libretro/melondsds_libretro.so | grep FLAGS_1     # NODELETE should show up
 ```
 
-- The engine is the `jtg/fix-uninitialized-opengl` branch of [JesseTG/melonDS](https://github.com/JesseTG/melonDS), which `cmake/FetchDependencies.cmake` (line 44) points to in v1.4.0. At build time it was commit `16f127dbb587a73371827ce79689c5d237c4b59b` (parent `906e9ebb27da8c6a715cd7abab4abfe8a8d29427`), and the branch tip was still the same commit on 2026-10-29. A branch can move, so pin this commit when you rebuild.
+- The engine is the `jtg/fix-uninitialized-opengl` branch of [JesseTG/melonDS](https://github.com/JesseTG/melonDS), which `cmake/FetchDependencies.cmake` (line 44) points to in v1.4.0. At build time it was commit `16f127dbb587a73371827ce79689c5d237c4b59b` (parent `906e9ebb27da8c6a715cd7abab4abfe8a8d29427`), and the branch tip was still the same commit on 2026-10-29. A branch can move, so the commands above check out this commit and hand it to CMake.
 - Compiler and flags: GCC 12.2 (Debian 12, aarch64), `-O3 -mcpu=cortex-a53`, JIT on, OpenGL off, `-Wl,-z,nodelete`.
 - The `cmake` line above is our build folder's CMake settings (`CMakeCache.txt`), tidied up. The command line typed for the first configuration wasn't recorded.
 - **Keep `-Wl,-z,nodelete`.** On the RG35XX Pro, a build without it (we tried one built with zig) made RetroArch exit with code -11 every time a game was closed, and the flag brought it back to 0. We kept it for the GCC build for the same reason. After building, check that `NODELETE` is there.
@@ -181,7 +207,8 @@ Apply them in numeric order (the order is also listed in [`patches/series`](patc
 **What we checked, and what we didn't**
 
 - Checked: all 20 starting file hashes in the six patches equal the v1.4.0 tree's hashes for the same files (2026-10-29, compared from repository metadata only); the chain of hashes between patches has 0 breaks; the final core's strings match; `NODELETE` and the required libraries are present; and the patch format is intact (`git apply --numstat`).
-- Not done: we did not download the upstream source for this release and run `git apply --check` (we only compared hashes), and we did not compare with the latest upstream `main`.
+- Checked on 2026-12-29: on a fresh copy of v1.4.0 all six patches apply in order with `git apply`. Of the 21 files below, 19 come out with the recorded final hash. The other two, `hanbang.hpp` (`34cd441`) and `input/joypad.cpp` (`75adf57`), differ because comments in them were edited for publication.
+- Not done: we did not rebuild the release file from these published patches, and we did not compare with the latest upstream `main`.
 
 <details>
 <summary>File hash chain (for verification)</summary>

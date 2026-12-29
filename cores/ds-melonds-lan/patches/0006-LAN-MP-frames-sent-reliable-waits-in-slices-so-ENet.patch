@@ -1,0 +1,118 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hanbang <hanbang@localhost>
+Date: Fri, 25 Dec 2026 03:19:58 +0900
+Subject: [PATCH 06/12] LAN: MP frames sent reliable, waits in slices so ENet
+ resends
+
+SetResend: a lost frame is sent again by ENet after about a round trip, where it cost the whole wait and a missed reply.
+ENet only resends when it is called, so a wait goes in 4 ms slices; the ack of a frame that nothing soon answers goes
+out at once, so the sender's round trip isn't measured long. The other end needs nothing for it. Off unless set.
+---
+ src/net/LAN.cpp | 41 +++++++++++++++++++++++++++++++++++++++--
+ src/net/LAN.h   |  4 ++++
+ 2 files changed, 43 insertions(+), 2 deletions(-)
+
+diff --git a/src/net/LAN.cpp b/src/net/LAN.cpp
+index 7026a5b..dc798b0 100644
+--- a/src/net/LAN.cpp
++++ b/src/net/LAN.cpp
+@@ -115,6 +115,7 @@ LAN::LAN() noexcept : Inited(false)
+     HorizonReset();
+     RadioOffMask = 0;
+     QueueFix = false;
++    MPReliable = false;
+ 
+     FrameCount = 0;
+ 
+@@ -892,9 +893,33 @@ void LAN::ProcessLAN(int type, int waitms)
+     // right; the order is kept; only the wait for the first one waits
+     const int kDrainMax = 4096;
+     int taken = 0;
++    // (BananaDS) wifi.local_resend: a frame in that this one answers nothing to soon (an ACK, a beacon) has its ENet
++    // ack sent at once, on the way out of here, not with whatever this one sends next (a frame later): the sender's
++    // ENet times its resends by the round trip it measures with them
++    struct AckFlush
++    {
++        ENetHost* host;
++        bool on;
++        ~AckFlush() { if (on) enet_host_flush(host); }
++    } acks{Host, false};
+     ENetEvent event;
+-    while (enet_host_service(Host, &event, timeout) > 0)
++    for (;;)
+     {
++        // (BananaDS) wifi.local_resend: a wait in slices of kResendSliceMS -- ENet resends a lost frame only when it is
++        // called, and a wait with nothing coming in sat through the whole timeout without calling it
++        const int slice = (MPReliable && type == 2 && timeout > kResendSliceMS) ? kResendSliceMS : timeout;
++        const int got = enet_host_service(Host, &event, slice);
++        if (got <= 0)
++        {
++            if (got < 0 || slice >= timeout || taken) return;
++            const u32 time = (u32)Platform::GetMSCount();
++            if (time < time_last) return;
++            timeout -= (int)(time - time_last);
++            if (timeout <= 0) return;
++            time_last = time;
++            continue;
++        }
++
+         if (event.type == ENET_EVENT_TYPE_RECEIVE && event.channelID == Chan_MP)
+         {
+             MPPacketHeader* header = (MPPacketHeader*)&event.packet->data[0];
+@@ -931,6 +956,7 @@ void LAN::ProcessLAN(int type, int waitms)
+ 
+                 event.packet->userData = event.peer;
+                 RXQueue.push(event.packet);
++                if (MPReliable && ((header->Type & 0xFFFF) == 0 || (header->Type & 0xFFFF) == 3)) acks.on = true;
+ 
+                 // (BananaDS) the horizon: each player's frames counted (not the replies: they go to the host alone),
+                 // what a promise from it is checked against. A frame stamped before the promise in force: that
+@@ -1026,7 +1052,10 @@ int LAN::SendPacketGeneric(u32 type, u8* packet, int len, u64 timestamp)
+ 
+     // TODO make the reliable part optional?
+     //u32 flags = ENET_PACKET_FLAG_RELIABLE;
+-    u32 flags = ENET_PACKET_FLAG_UNSEQUENCED;
++    // (BananaDS) wifi.local_resend: reliable -- ENet resends a lost frame once its round trip and a little have gone
++    // by (tens of ms), in order; without, a lost CMD, reply or ACK cost the whole wait and the host counted the client
++    // as failed (MKDS ends the link after a few). The other end needs nothing for it (ENet acks it by itself)
++    u32 flags = MPReliable ? ENET_PACKET_FLAG_RELIABLE : ENET_PACKET_FLAG_UNSEQUENCED;
+ 
+     ENetPacket* enetpacket = enet_packet_create(nullptr, sizeof(MPPacketHeader)+len, flags);
+ 
+@@ -1190,6 +1219,14 @@ void LAN::SetQueueFix(bool on) noexcept
+     QueueFix = on;
+ }
+ 
++// (BananaDS) the MP frames sent reliable, and the waits in slices so ENet resends meanwhile (see SendPacketGeneric,
++// ProcessLAN). Not from DSperate: its hanbang patches made the waits long (400 ms) so a late frame doesn't end the
++// link; a lost one still costs the whole wait there. Off: melonDS's own (unsequenced, lost is lost)
++void LAN::SetResend(bool on) noexcept
++{
++    MPReliable = on;
++}
++
+ void LAN::SetHorizon(bool on, int us) noexcept
+ {
+     HorizonOn = on;
+diff --git a/src/net/LAN.h b/src/net/LAN.h
+index 0804125..197c770 100644
+--- a/src/net/LAN.h
++++ b/src/net/LAN.h
+@@ -114,6 +114,8 @@ public:
+     void SetHorizon(bool on, int us) noexcept;
+     // (BananaDS) the queue and send fixes (LAN.cpp): on, or melonDS's own
+     void SetQueueFix(bool on) noexcept;
++    // (BananaDS) MP frames sent reliable, resent by ENet when lost (LAN.cpp): on, or melonDS's own
++    void SetResend(bool on) noexcept;
+     // (BananaDS) this one's DS wireless is on and so is another player's in the session (both said Cmd_PlayerConnect,
+     // the DS's MP_Begin): the two exchange MP frames now or may at any moment. Not just in the session: a game whose
+     // wireless is off (Pokémon outside its Union Room) is in it too
+@@ -185,6 +187,8 @@ private:
+ 
+     u16 RadioOffMask;       // (BananaDS) players whose DS wireless is off (Cmd_PlayerDisconnect): no MP frames to them
+     bool QueueFix;          // (BananaDS) SetQueueFix
++    bool MPReliable;        // (BananaDS) SetResend
++    static const int kResendSliceMS = 4;
+     // the horizon (LAN.cpp)
+     bool HorizonOn;
+     int HorizonUS;

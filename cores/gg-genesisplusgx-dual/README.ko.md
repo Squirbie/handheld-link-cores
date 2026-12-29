@@ -13,13 +13,14 @@
 | **md5** | `2db4468dac16b8754d268e90348639a0` |
 | **원본** | [libretro/Genesis-Plus-GX](https://github.com/libretro/Genesis-Plus-GX) @ [`302fe82`](https://github.com/libretro/Genesis-Plus-GX/commit/302fe82fccbe2e036c3e13891db6513982a497ac) ("[Core/MD] improved invalid SRAM header info detection", 2024-02-27). KNULLI 의 genesisplusgx 패키지가 가리키는 커밋(순정 코어 판 글자 `v1.7.4-302fe82`)과 같아요. 만든 분의 저장소 [ekeeke/Genesis-Plus-GX](https://github.com/ekeeke/Genesis-Plus-GX) 에도 같은 커밋이 있어요. |
 | **라이선스** | Genesis Plus GX 라이선스: **비상업 조건이라 돈을 받고 팔 수 없어요.** 고친 판은 소스 전체를 함께 공개해야 해요(원본 `LICENSE.txt` 와 아래 '라이선스' 참고) |
+| **소스 전체** | 같은 릴리즈의 [`source-gg-genesisplusgx-dual.tar.xz`](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/source-gg-genesisplusgx-dual.tar.xz) |
 | **시험한 환경** | Anbernic RG35XX Pro · KNULLI · RetroArch 1.22.2 (확인한 환경은 이것뿐이에요) |
 
 ## 무엇을 하나
 
 순정 Genesis Plus GX 는 게임기어 확장 포트(0x01~0x06)에 쓴 값을 저장만 하고 상대에게 보내지 않으며 NMI 도 없어서, 케이블로 둘이 하는 게임이 같이 되지 않았어요. 이 코어는 **게임기어 두 대를 코어 하나 안에** 넣고 기어 투 기어 케이블(병렬 포트 엇갈림 · 직렬 UART · NMI)을 흉내 내서, 기기 두 대가 레트로아크 넷플레이로 같이 할 수 있게 해요. 방장 기기 화면은 1P 기계, 손님 기기 화면은 2P 기계를 보여 줘요.
 
-- **어긋나지 않아요.** 두 기계가 줄 단위로 번갈아 돌고, 같은 장에 같은 단추를 누르면 2P 를 1장 늦춰서 넷플레이(되감기)에서 어긋나지 않게 했어요.
+- **어긋나지 않아요.** 두 기계가 줄 단위로 번갈아 돌고, 같은 장에 같은 버튼을 누르면 2P 를 1장 늦춰서 넷플레이(되감기)에서 어긋나지 않게 했어요.
 - **각자 자기 세이브.** 손님이 자기 세이브로 하는 '각자 자기 세이브'(기종 4)가 있어요. 라스트 바이블 스페셜처럼 세이브가 있어야 통신이 열리는 게임용이에요.
 - **기기 두 대로 확인한 것:** 소닉 드리프트 2 VERSUS(각자 자기 차를 조작). VM 시험대에서는 슈퍼 컬럼스 · 팩 어택 · 슈퍼 모나코 GP · 아랑전설 스페셜 LINK GAME 등이 통신 대전 시작과 각자 조작까지 됐어요.
 
@@ -55,7 +56,7 @@
 
 **시작하기 전에**
 
-- 미리 빌드한 `.so` 는 **aarch64 리눅스**용이에요. glibc 2.34 이하 기호만 쓰고 `libm` · `libc` 가 필요해요. 다른 CPU · OS 는 패치로 다시 빌드해야 해요. GNU binutils 의 `ld -r` · `objcopy` 에 기대서 리눅스에서만 확인했어요.
+- 미리 빌드한 `.so` 는 **aarch64 리눅스**용이에요. glibc 2.34 이상(`libc` · `libm`)이 필요해요. 다른 CPU · OS 는 패치로 다시 빌드해야 해요. GNU binutils 의 `ld -r` · `objcopy` 에 기대서 리눅스에서만 확인했어요.
 - 확인한 환경은 **KNULLI + RetroArch 1.22.2** 뿐이에요.
 - 각자 세이브 기능은 KNULLI 훅이 `/tmp/hb_ownsave/` 에 파일을 써 줘야 켜져요. 없으면 평소처럼 방장 기기의 1P `.srm` + `.p2.sav` 로 돌아요.
 - 푼 파일을 확인하세요: md5 는 위 표와 같고, sha256 은 `5232650917d039247e0f67e2dea0bd0c579287a3ec56b0b39fa6a5151c5ef595` 예요.
@@ -80,12 +81,26 @@
 
 ## 소스에서 빌드
 
+아래 명령을 파일(예: `build.sh`)로 저장해 `sh build.sh` 로 돌리세요. 한 줄이라도 실패하면 거기서 멈춰서, 패치가 안 얹혔는데 빌드로 넘어가는 일이 없어요.
+
 ```sh
-git clone https://github.com/libretro/Genesis-Plus-GX
+set -e        # 한 줄이라도 실패하면 거기서 멈춰요
+
+# 패치(이 저장소)
+git clone --depth 1 https://github.com/Squirbie/handheld-link-cores.git
+CORE="$PWD/handheld-link-cores/cores/gg-genesisplusgx-dual"
+
+# 기준 커밋의 원본
+git clone https://github.com/libretro/Genesis-Plus-GX.git
 cd Genesis-Plus-GX
 git checkout 302fe82fccbe2e036c3e13891db6513982a497ac
-PATCHES=/path/to/handheld-link-cores/cores/gg-genesisplusgx-dual/patches
-for p in "$PATCHES"/*.patch; do patch -p1 < "$p" || break; done
+
+# 패치를 차례대로 얹기
+while read -r p; do
+  case "$p" in ''|'#'*) continue ;; esac
+  git apply "$CORE/patches/$p" || exit 1
+done < "$CORE/patches/series" || exit 1
+
 nice bash dual/build_dual.sh "-302fe82"     # Debian 12 aarch64, gcc 12 기준
 # -> build_dual/genesisplusgx_gg_dual_libretro.so   (같은 곳에 시험용 한 대짜리 genesis_plus_gx_hb_libretro.so 도 생겨요)
 ```
@@ -96,7 +111,7 @@ nice bash dual/build_dual.sh "-302fe82"     # Debian 12 aarch64, gcc 12 기준
 
 ## 패치
 
-`patches/` 안 파일을 **이름 순서대로** 한 번씩 걸어요.
+[`patches/series`](patches/series) 에 적힌 차례대로(파일 이름 차례와 같아요) 한 번씩 걸어요.
 
 | 순서 | 파일 | 하는 일 |
 |---|---|---|
@@ -118,5 +133,6 @@ nice bash dual/build_dual.sh "-302fe82"     # Debian 12 aarch64, gcc 12 기준
 ## 라이선스
 
 - 원본 Genesis Plus GX 는 자체 라이선스(`LICENSE.txt`, 사본은 [`LICENSES/Genesis-Plus-GX_LICENSE.txt`](../../LICENSES/Genesis-Plus-GX_LICENSE.txt))를 써요. 요지는 **비상업**이라는 거예요. 다시 배포는 할 수 있지만 **팔거나 상업 제품 · 활동에 쓸 수 없어요.** 이 코어를 넣은 기기나 이미지를 돈을 받고 파는 것도 포함이에요. 고친 판은 **고친 소스(쓰인 구성 요소 소스까지) 전부를 함께 공개**해야 하고, 저작권 표시와 면책 문구를 그대로 둬야 해요. 자세한 조건은 원본 `LICENSE.txt` 를 따르세요.
+- 미리 빌드한 파일의 소스 전체(패치 네 장을 얹은 것)는 같은 릴리즈의 [`source-gg-genesisplusgx-dual.tar.xz`](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/source-gg-genesisplusgx-dual.tar.xz) 에 있어요. 코어를 다른 사람에게 줄 때는 소스도 함께 주세요.
 - 이 폴더의 패치(와 새로 쓴 `dual/` · `core/hb_gglink.h`)도 같은 조건으로 공개해요. 안쪽에 합쳐진 zlib · FLAC 등은 각자 조건을 따라요.
 - `dual/hb_ownsave.h` · `hb_storage.h` · `hb_romfile.h` 는 별도 머리말 없이 이 코어와 같은 조건으로 공개해요(이 프로젝트에서 새로 쓴 파일이에요).

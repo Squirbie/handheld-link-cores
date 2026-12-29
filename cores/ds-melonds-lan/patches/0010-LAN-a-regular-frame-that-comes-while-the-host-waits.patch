@@ -1,0 +1,97 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hanbang <hanbang@localhost>
+Date: Fri, 25 Dec 2026 03:19:59 +0900
+Subject: [PATCH 10/12] LAN: a regular frame that comes while the host waits
+ for replies is kept
+
+After DSperate 692d0d8 (v4.6.0), itself after Squirbie's handheld-link-cores patch. RecvReplies destroyed whatever was
+not a reply, so an auth, association or data frame a client sent while the host waited at a CMD was lost, and a DS
+joining or rejoining had to try again. It now goes back to the head of the queue, in order, for the core's own poll.
+The wait also ends when the players still owed a reply have left or turned their wireless off, and a player that sends
+without end can't hold the emulator there. Part of wifi.local_queue_fix (on by default); off, melonDS's own.
+---
+ src/net/LAN.cpp | 37 +++++++++++++++++++++++++++++++++++++
+ src/net/LAN.h   |  1 +
+ 2 files changed, 38 insertions(+)
+
+diff --git a/src/net/LAN.cpp b/src/net/LAN.cpp
+index 1103a0e..33ca209 100644
+--- a/src/net/LAN.cpp
++++ b/src/net/LAN.cpp
+@@ -998,7 +998,11 @@ void LAN::ProcessLAN(int type, int waitms)
+         }
+         else
+         {
++            const u16 on = ConnectedBitmask;
+             ProcessEvent(event);
++            // (BananaDS) waiting for replies (RecvReplies with the queue fix: the only one that says how long) and a
++            // player has left or turned its wireless off: back to it, there may be nobody left to wait for
++            if (waitms >= 0 && !taken && (on & ~ConnectedBitmask)) return;
+         }
+ 
+         if (type == 2 && !taken)
+@@ -1517,12 +1521,38 @@ u16 LAN::RecvReplies(int inst, u8* packets, u64 timestamp, u16 aidmask)
+     // (BananaDS, after DSperate hanbang's 'lanfix') one wait for the CMD's replies, not one per packet: a stale reply
+     // (an earlier CMD's, late) no longer starts the wait over
+     const int wait = CurMPTimeout();
++    // (BananaDS, after DSperate 692d0d8, itself after Squirbie's handheld-link-cores) a regular frame (a client's auth,
++    // association or data) that comes during the wait is the core's to take at its own poll: back to the head of the
++    // queue on the way out, in the order it came. It was destroyed, and a DS joining or rejoining had to try again
++    struct Keep
++    {
++        std::queue<ENetPacket*>& rx;
++        std::queue<ENetPacket*> kept;
++        ~Keep()
++        {
++            if (kept.empty()) return;
++            for (; !rx.empty(); rx.pop()) kept.push(rx.front());
++            rx.swap(kept);
++        }
++    } keep{RXQueue, {}};
++    int late = 0;
+     for (;;)
+     {
+         const int left = wait - (int)((u32)Platform::GetMSCount() - t0);
++        if (QueueFix)
++        {
++            // a player that has left or turned its wireless off meanwhile owes no reply
++            if ((myinstmask & ConnectedBitmask) == ConnectedBitmask) return counted(ret, false);
++            // the wait is over: what is in already is still looked at, but a player that sends without end can't hold
++            // the emulator here
++            if (left <= 0 && ++late > 4096) return counted(ret, true);
++        }
++        const u16 on = ConnectedBitmask;
+         ProcessLAN(2, !QueueFix ? -1 : left > 0 ? left : 0);
+         if (RXQueue.empty())
+         {
++            if (QueueFix && (on & ~ConnectedBitmask)) continue;  // one fewer to wait for
++
+             // no more replies available
+             return counted(ret, true);
+         }
+@@ -1530,6 +1560,13 @@ u16 LAN::RecvReplies(int inst, u8* packets, u64 timestamp, u16 aidmask)
+         ENetPacket* enetpacket = RXQueue.front();
+         RXQueue.pop();
+         MPPacketHeader* header = (MPPacketHeader*)&enetpacket->data[0];
++        if (QueueFix && (header->Type & 0xFFFF) == 0)
++        {
++            keep.kept.push(enetpacket);
++            Stats.Kept++;
++            continue;
++        }
++
+         bool good = true;
+         if ((header->Type & 0xFFFF) != 2)
+             good = false;
+diff --git a/src/net/LAN.h b/src/net/LAN.h
+index 2bf8b4e..66371f2 100644
+--- a/src/net/LAN.h
++++ b/src/net/LAN.h
+@@ -155,6 +155,7 @@ public:
+         u32 HzSent, HzHeard, HzTaken, HzUsed, HzWoke;
+         u16 HzPeers;        // the players that speak it (bits)
+         u32 Drained;        // MP frames taken from ENet past the first in one go
++        u32 Kept;           // regular frames that came while waiting for replies, left for the core's own poll
+         u32 Gated;          // frames not sent to a player whose wireless is off
+     };
+     MPStats TakeMPStats() noexcept;   // since the last call

@@ -1,0 +1,37 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hanbang <hanbang@localhost>
+Date: Fri, 25 Dec 2026 03:19:58 +0900
+Subject: [PATCH 01/12] LAN: a host listens for beacons too, and says goodbye
+ at its end
+
+For BananaDS's wifi.local=auto: two handhelds that host at the same moment have to see each other (ProcessDiscovery only
+listened on a client), and a quit has to reach the other one now (enet_host_flush in EndSession), not after ENet's
+timeout.
+---
+ src/net/LAN.cpp | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/src/net/LAN.cpp b/src/net/LAN.cpp
+index 0f43803..0f851df 100644
+--- a/src/net/LAN.cpp
++++ b/src/net/LAN.cpp
+@@ -395,6 +395,8 @@ void LAN::EndSession()
+         RemotePeers[i] = nullptr;
+     }
+ 
++    // (BananaDS: the disconnects sent now, so the others know at once rather than after ENet's timeout)
++    if (Host) enet_host_flush(Host);
+     enet_host_destroy(Host);
+     Host = nullptr;
+     IsHost = false;
+@@ -434,7 +436,9 @@ void LAN::ProcessDiscovery()
+ 
+         sendto(DiscoverySocket, (const char*)&beacon, sizeof(beacon), 0, (const sockaddr_t*)&saddr, sizeof(saddr));
+     }
+-    else
++
++    // (a host listens too, BananaDS: its wifi.local=auto sees another host started at the same time; a host's own
++    // beacon comes back to it as well, from its own address)
+     {
+         Platform::Mutex_Lock(DiscoveryMutex);
+ 

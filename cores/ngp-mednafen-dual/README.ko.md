@@ -64,7 +64,7 @@
 
 **시작하기 전에**
 
-- 미리 빌드한 `.so` 는 **aarch64 리눅스**용이에요. glibc 2.34 이하 기호만 쓰고 `libstdc++` · `libgcc_s` · `libc` 가 필요해요. 다른 CPU · OS 는 패치로 다시 빌드해야 해요.
+- 미리 빌드한 `.so` 는 **aarch64 리눅스**용이에요. glibc 2.34 이상과 `libstdc++` · `libgcc_s` 가 필요해요. 다른 CPU · OS 는 패치로 다시 빌드해야 해요.
 - 확인한 환경은 **KNULLI + RetroArch 1.22.2** 뿐이에요.
 - 각자 세이브 · 짝 게임 · 화면 파일 기능은 **KNULLI 훅이 `/tmp` 에 파일을 써 줘야** 켜져요. 파일이 없으면 평소처럼 방장 기기의 1P `.flash` + `.p2.flash` 로 돌아요.
 - 푼 파일을 확인하세요: md5 는 위 표와 같고, sha256 은 `3eb30e50c31cbd6d8c92794969736507454ff905d54e42096ea42aa65c54d5a3` 예요.
@@ -95,12 +95,26 @@
 
 ## 소스에서 빌드
 
+아래 명령을 파일(예: `build.sh`)로 저장해 `sh build.sh` 로 돌리세요. 한 줄이라도 실패하면 거기서 멈춰서, 패치가 안 얹혔는데 빌드로 넘어가는 일이 없어요.
+
 ```sh
-git clone https://github.com/libretro/beetle-ngp-libretro
+set -e        # 한 줄이라도 실패하면 거기서 멈춰요
+
+# 패치(이 저장소)
+git clone --depth 1 https://github.com/Squirbie/handheld-link-cores.git
+CORE="$PWD/handheld-link-cores/cores/ngp-mednafen-dual"
+
+# 기준 커밋의 원본
+git clone https://github.com/libretro/beetle-ngp-libretro.git
 cd beetle-ngp-libretro
 git checkout 139fe34c8dfc5585d6ee1793a7902bca79d544de
-PATCHES=/path/to/handheld-link-cores/cores/ngp-mednafen-dual/patches
-for p in "$PATCHES"/*.patch; do patch -p1 < "$p" || break; done
+
+# 패치를 차례대로 얹기
+while read -r p; do
+  case "$p" in ''|'#'*) continue ;; esac
+  git apply "$CORE/patches/$p" || exit 1
+done < "$CORE/patches/series" || exit 1
+
 nice make -j1 -f dual/Makefile.dual GIT_VERSION=os5rtc      # Debian 12 aarch64, gcc 12 기준
 # -> build_dual/mednafen_ngp_dual_libretro.so   (같은 곳에 시험용 한 대짜리 mednafen_ngp_hb_libretro.so 도 생겨요)
 ```
@@ -111,7 +125,7 @@ nice make -j1 -f dual/Makefile.dual GIT_VERSION=os5rtc      # Debian 12 aarch64,
 
 ## 패치
 
-`patches/` 안 파일을 **이름 순서대로** 한 번씩 걸어요.
+[`patches/series`](patches/series) 에 적힌 차례대로(파일 이름 차례와 같아요) 한 번씩 걸어요.
 
 | 순서 | 파일 | 하는 일 |
 |---|---|---|

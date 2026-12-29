@@ -1,0 +1,229 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hanbang <hanbang@localhost>
+Date: Fri, 25 Dec 2026 03:19:58 +0900
+Subject: [PATCH 09/12] LAN, Wifi: another console's lengths and numbers are
+ checked before use
+
+After DSperate b7b9c6b (v4.6.0). melonDS took the sender's number, the reply's AID and the frame's length from the
+network as they came: an AID of 0 or over 15 wrote outside the core's 15 reply slots, a reply's length could run past
+RXBuffer, a number over 15 past the player tables. With wifi.local=auto by default the session's port is open on the
+home network whenever a DS game runs, so each is checked once, as it comes in. A player's number is its place in the
+list: a player gone from the host's list has 0 there, the host's own, and its link closing took the host's away.
+---
+ src/Wifi.cpp    |  8 ++++---
+ src/net/LAN.cpp | 62 ++++++++++++++++++++++++++++++++-----------------
+ src/net/LAN.h   |  1 +
+ 3 files changed, 47 insertions(+), 24 deletions(-)
+
+diff --git a/src/Wifi.cpp b/src/Wifi.cpp
+index a89b3a9..700a87a 100644
+--- a/src/Wifi.cpp
++++ b/src/Wifi.cpp
+@@ -18,6 +18,7 @@
+ 
+ #include <stdio.h>
+ #include <string.h>
++#include <algorithm>
+ #include "NDS.h"
+ #include "SPI.h"
+ #include "Wifi.h"
+@@ -1539,7 +1540,8 @@ void Wifi::MPClientReplyRX(int client)
+     u8 txrate;
+ 
+     u8* reply = &MPClientReplies[(client-1)*1024];
+-    framelen = *(u16*)&reply[10];
++    // (BananaDS, after DSperate b7b9c6b) the length is the other console's word: no more than its slot holds
++    framelen = std::min<int>(*(u16*)&reply[10], 1024 - 12);
+ 
+     txrate = reply[8];
+ 
+@@ -1548,7 +1550,7 @@ void Wifi::MPClientReplyRX(int client)
+     if (framectl & (1<<14))
+     {
+         framelen -= (IOPORT(W_RXLenCrop) >> 7) & 0x1FE;
+-        if (framelen > 24) memmove(&RXBuffer[12+24], &RXBuffer[12+28], framelen);
++        if (framelen > 24) memmove(&RXBuffer[12+24], &RXBuffer[12+28], std::min<int>(framelen, sizeof(RXBuffer) - (12+28)));
+     }
+     else
+         framelen -= (IOPORT(W_RXLenCrop) << 1) & 0x1FE;
+@@ -1655,7 +1657,7 @@ bool Wifi::CheckRX(int type) // 0=regular 1=MP replies 2=MP host frames
+         if (framectl & (1<<14))
+         {
+             framelen -= (IOPORT(W_RXLenCrop) >> 7) & 0x1FE;
+-            if (framelen > 24) memmove(&RXBuffer[12+24], &RXBuffer[12+28], framelen);
++            if (framelen > 24) memmove(&RXBuffer[12+24], &RXBuffer[12+28], std::min<int>(framelen, sizeof(RXBuffer) - (12+28)));
+         }
+         else
+             framelen -= (IOPORT(W_RXLenCrop) << 1) & 0x1FE;
+diff --git a/src/net/LAN.cpp b/src/net/LAN.cpp
+index dbed39b..1103a0e 100644
+--- a/src/net/LAN.cpp
++++ b/src/net/LAN.cpp
+@@ -334,14 +334,16 @@ bool LAN::StartClient(const char* playername, const char* host)
+             {
+                 u8* data = event.packet->data;
+                 if (event.channelID != Chan_Cmd) continue;
+-                if (data[0] != Cmd_ClientInit) continue;
+                 if (event.packet->dataLength != 11) continue;
++                if (data[0] != Cmd_ClientInit) continue;
+ 
+                 u32 magic = data[1] | (data[2] << 8) | (data[3] << 16) | (data[4] << 24);
+                 u32 version = data[5] | (data[6] << 8) | (data[7] << 16) | (data[8] << 24);
+                 if (magic != kLANMagic) continue;
+                 if (version != kProtocolVersion) continue;
+-                if (data[10] > 16) continue;
++                if (data[10] < 1 || data[10] > 16) continue;
++                // (BananaDS, after DSperate b7b9c6b) our number indexes tables and shifts masks; 0 is the host's
++                if (data[9] < 1 || data[9] > 15) continue;
+ 
+                 MaxPlayers = data[10];
+ 
+@@ -604,9 +606,12 @@ void LAN::ProcessHostEvent(ENetEvent& event)
+             Player* player = (Player*)event.peer->data;
+             if (!player) break;
+ 
+-            ConnectedBitmask &= ~(1 << player->ID);
++            // (BananaDS, after DSperate b7b9c6b) a player's number is its place in Players, never the one in the entry:
++            // on a client the entries are the host's bytes, and a player gone from its list has 0 there (the host's)
++            const int id = SlotOf(player);
++            event.peer->data = nullptr;
+ 
+-            int id = player->ID;
++            ConnectedBitmask &= ~(1 << id);
+             RemotePeers[id] = nullptr;
+             HorizonForget(id);  // (BananaDS)
+             RadioOffMask &= ~(1 << id);
+@@ -644,7 +649,7 @@ void LAN::ProcessHostEvent(ENetEvent& event)
+                     player.Name[31] = '\0';
+ 
+                     Player* hostside = (Player*)event.peer->data;
+-                    if (player.ID != hostside->ID)
++                    if (!hostside || player.ID != SlotOf(hostside))
+                     {
+                         enet_peer_disconnect(event.peer, 0);
+                         break;
+@@ -674,8 +679,8 @@ void LAN::ProcessHostEvent(ENetEvent& event)
+                     Player* player = (Player*)event.peer->data;
+                     if (!player) break;
+ 
+-                    ConnectedBitmask |= (1 << player->ID);
+-                    RadioOffMask &= ~(1 << player->ID);  // (BananaDS) its wireless is on: frames go to it again
++                    ConnectedBitmask |= (1 << SlotOf(player));
++                    RadioOffMask &= ~(1 << SlotOf(player));  // (BananaDS) its wireless is on: frames go to it again
+                 }
+                 break;
+ 
+@@ -685,8 +690,8 @@ void LAN::ProcessHostEvent(ENetEvent& event)
+                     Player* player = (Player*)event.peer->data;
+                     if (!player) break;
+ 
+-                    ConnectedBitmask &= ~(1 << player->ID);
+-                    RadioOffMask |= (1 << player->ID);   // (BananaDS) its wireless is off: nothing goes to it
++                    ConnectedBitmask &= ~(1 << SlotOf(player));
++                    RadioOffMask |= (1 << SlotOf(player));   // (BananaDS) its wireless is off: nothing goes to it
+                 }
+                 break;
+             }
+@@ -740,9 +745,12 @@ void LAN::ProcessClientEvent(ENetEvent& event)
+             Player* player = (Player*)event.peer->data;
+             if (!player) break;
+ 
+-            ConnectedBitmask &= ~(1 << player->ID);
++            // (BananaDS, after DSperate b7b9c6b) a player's number is its place in Players, never the one in the entry:
++            // on a client the entries are the host's bytes, and a player gone from its list has 0 there (the host's)
++            const int id = SlotOf(player);
++            event.peer->data = nullptr;
+ 
+-            int id = player->ID;
++            ConnectedBitmask &= ~(1 << id);
+             RemotePeers[id] = nullptr;
+             HorizonForget(id);  // (BananaDS)
+             RadioOffMask &= ~(1 << id);
+@@ -774,6 +782,7 @@ void LAN::ProcessClientEvent(ENetEvent& event)
+                     for (int i = 0; i < 16; i++)
+                     {
+                         Players[i].Name[31] = '\0';
++                        if (Players[i].Status != Player_None) Players[i].ID = i;  // (BananaDS) not the host's word
+                     }
+ 
+                     Platform::Mutex_Unlock(PlayersMutex);
+@@ -807,8 +816,8 @@ void LAN::ProcessClientEvent(ENetEvent& event)
+                     Player* player = (Player*)event.peer->data;
+                     if (!player) break;
+ 
+-                    ConnectedBitmask |= (1 << player->ID);
+-                    RadioOffMask &= ~(1 << player->ID);  // (BananaDS) its wireless is on: frames go to it again
++                    ConnectedBitmask |= (1 << SlotOf(player));
++                    RadioOffMask &= ~(1 << SlotOf(player));  // (BananaDS) its wireless is on: frames go to it again
+                 }
+                 break;
+ 
+@@ -818,8 +827,8 @@ void LAN::ProcessClientEvent(ENetEvent& event)
+                     Player* player = (Player*)event.peer->data;
+                     if (!player) break;
+ 
+-                    ConnectedBitmask &= ~(1 << player->ID);
+-                    RadioOffMask |= (1 << player->ID);   // (BananaDS) its wireless is off: nothing goes to it
++                    ConnectedBitmask &= ~(1 << SlotOf(player));
++                    RadioOffMask |= (1 << SlotOf(player));   // (BananaDS) its wireless is off: nothing goes to it
+                 }
+                 break;
+ 
+@@ -935,6 +944,12 @@ void LAN::ProcessLAN(int type, int waitms)
+                 good = false;
+             else if (header->SenderID == MyPlayer.ID)
+                 good = false;
++            // (BananaDS, after DSperate b7b9c6b) what is read from a queued packet later is checked here, once: the
++            // sender indexes tables and shifts masks, the length is what the packet really carries
++            else if (header->SenderID >= 16)
++                good = false;
++            else if (header->Length > event.packet->dataLength - sizeof(MPPacketHeader))
++                good = false;
+ 
+             if (!good)
+             {
+@@ -1314,10 +1329,11 @@ void LAN::HorizonHello(ENetEvent& event)
+     const u8* d = event.packet->data;
+     if ((d[1] | (d[2] << 8) | (d[3] << 16) | ((u32)d[4] << 24)) != kHbMagic) return;
+     Player* player = (Player*)event.peer->data;
+-    if (!player || player->ID < 0 || player->ID >= 16) return;
+-    if (!(HorizonPeers & (1 << player->ID)))
+-        Platform::Log(Platform::LogLevel::Info, "LAN: player %d speaks the horizon\n", player->ID);
+-    HorizonPeers |= (1 << player->ID);
++    if (!player) return;
++    const int id = SlotOf(player);
++    if (!(HorizonPeers & (1 << id)))
++        Platform::Log(Platform::LogLevel::Info, "LAN: player %d speaks the horizon\n", id);
++    HorizonPeers |= (1 << id);
+ }
+ 
+ void LAN::HorizonForget(int id)
+@@ -1527,10 +1543,14 @@ u16 LAN::RecvReplies(int inst, u8* packets, u64 timestamp, u16 aidmask)
+             {
+                 if (len > 1024) len = 1024;
+ 
++                // (BananaDS, after DSperate b7b9c6b) 1 to 15, or it is written outside the core's 15 slots
+                 u32 aid = header->Type >> 16;
+-                memcpy(&packets[(aid-1)*1024], &enetpacket->data[sizeof(MPPacketHeader)], len);
++                if (aid >= 1 && aid <= 15)
++                {
++                    memcpy(&packets[(aid-1)*1024], &enetpacket->data[sizeof(MPPacketHeader)], len);
+ 
+-                ret |= (1<<aid);
++                    ret |= (1<<aid);
++                }
+             }
+ 
+             myinstmask |= (1<<header->SenderID);
+diff --git a/src/net/LAN.h b/src/net/LAN.h
+index d808722..2bf8b4e 100644
+--- a/src/net/LAN.h
++++ b/src/net/LAN.h
+@@ -175,6 +175,7 @@ private:
+     Platform::Mutex* DiscoveryMutex;
+ 
+     Player Players[16];
++    int SlotOf(const Player* player) const { return (int)(player - Players); }  // (BananaDS)
+     int NumPlayers;
+     int MaxPlayers;
+     Platform::Mutex* PlayersMutex;

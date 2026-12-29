@@ -1,0 +1,1107 @@
+Subject: [PATCH 14/15] BananaDS: wifi.local_tdls, a direct Wi-Fi link while
+ two handhelds play
+
+auto (the default): while another handheld plays with this one (the local wireless session, or the same-home WFC
+bridge), a thread of its own (src/tdls.*) asks wpa_supplicant's control socket for a TDLS link to it (TDLS_SETUP, from
+the side with the lower MAC, when no DS packet is under way), so packets skip the router: the round trip measured on two
+RG DS Plus went from 14-20 ms to 3.4-4.1 ms. Torn down 5 s after the play ends, at the quit, when the other one stops
+answering pings over the link, and when the home Wi-Fi does badly; set up again after 10, 30, 120 and 300 s. It touches
+nothing but wpa_supplicant's TDLS state. off, or nobody to play with: no request at all.
+---
+ bananads/CMakeLists.txt   |   3 +-
+ bananads/docs/SETTINGS.md |   2 +
+ bananads/src/emu.cpp      |  57 +++-
+ bananads/src/emu.h        |   9 +
+ bananads/src/homewfc.cpp  |  12 +
+ bananads/src/homewfc.h    |   5 +
+ bananads/src/tdls.cpp     | 692 ++++++++++++++++++++++++++++++++++++++
+ bananads/src/tdls.h       | 164 +++++++++
+ 8 files changed, 942 insertions(+), 2 deletions(-)
+ create mode 100644 bananads/src/tdls.cpp
+ create mode 100644 bananads/src/tdls.h
+
+diff --git a/bananads/CMakeLists.txt b/bananads/CMakeLists.txt
+index aaa5351..a655bb0 100644
+--- a/bananads/CMakeLists.txt
++++ b/bananads/CMakeLists.txt
+@@ -221,7 +221,8 @@ find_package(PkgConfig REQUIRED)
+ set(NET ${MELONDS_SRC}/src/net)
+ add_subdirectory(${NET}/libslirp ${CMAKE_BINARY_DIR}/libslirp EXCLUDE_FROM_ALL)
+ add_library(bananads-net STATIC ${NET}/Net.cpp ${NET}/Net_Slirp.cpp ${NET}/PacketDispatcher.cpp ${NET}/LocalMP.cpp
+-    src/homewfc.cpp)  # (wifi.home_wfc: two handhelds behind one router over Nintendo WFC)
++    src/homewfc.cpp  # (wifi.home_wfc: two handhelds behind one router over Nintendo WFC)
++    src/tdls.cpp)  # (wifi.local_tdls: a direct Wi-Fi link to the other handheld while playing with it)
+ target_include_directories(bananads-net PUBLIC ${NET} ${MELONDS_SRC}/src)
+ target_link_libraries(bananads-net PUBLIC core slirp)
+ if(BANANADS_LAN)
+diff --git a/bananads/docs/SETTINGS.md b/bananads/docs/SETTINGS.md
+index f59f53b..6388fe9 100644
+--- a/bananads/docs/SETTINGS.md
++++ b/bananads/docs/SETTINGS.md
+@@ -143,6 +143,8 @@ key can also come from the environment as `BANANADS_<KEY>` (dots become undersco
+ | `wifi.home_wfc` | `on` | `on` on two handhelds behind one router: they can meet over Nintendo WFC (a Pokémon Wi-Fi Club, Mario Kart's races with friends), where the games' WFC library connects straight to the other DS's own address when both have the same public one. Each DS gets an address of its own (10.64.0.32-231 from its MAC, not melonDS's 10.64.0.16), the handhelds greet each other on the network (UDP 7065, a broadcast every 2 s while the DS is on the access point), and frames to the other handheld's DS go to it as they are (`src/homewfc.h`). Everything else as with `off`; with no other handheld found, nothing but the DS's address changes. `off`: melonDS's 10.64.0.16 and no UDP 7065 |
+ | `wifi.home_wfc_port` | `7065` | `wifi.home_wfc`: the UDP port the handhelds greet each other and pass the DSes' packets on. The packets to the other handheld go marked as voice (DSCP EF) when `wifi.local_tos` is on (its default), as the local wireless's do; the broadcast hellos never |
+ | `wifi.home_wfc_peers` | none | `wifi.home_wfc`: addresses (`a.b.c.d` or `a.b.c.d:port`, comma-separated) greeted directly as well as by the broadcast, for a network that drops broadcasts |
++| `wifi.local_tdls` | `auto` | while this handheld plays with another on the same home Wi-Fi (the local wireless's session, `wifi.local`, or the same-home WFC bridge, `wifi.home_wfc`): a direct Wi-Fi link between the two (TDLS, 802.11z), asked of the system's wpa_supplicant (`TDLS_SETUP`), so their packets cross the air once instead of through the router; both stay on the router for everything else (`src/tdls.h`). The handheld with the lower Wi-Fi MAC asks; a link already up is left as it is; none is asked while the DS's wireless exchanges frames, nor in the first 2 s with a handheld just met (the kernel drops the packets to the other handheld while a link comes up, about a second). Torn down (`TDLS_TEARDOWN`) when the play ends, at the quit, when the other handheld doesn't answer over it 3 times (3 s apart), and at once when the home Wi-Fi isn't right (wpa_state not COMPLETED; the router, once it has answered an echo, not answering twice). The log's lines start with `[tdls]`. Nothing is written anywhere; any failure leaves the packets on the router's path. `off`: none of it, not a word to wpa_supplicant |
++| `wifi.local_tdls_ctrl` | `/run/wpa_supplicant/wlan0` | `wifi.local_tdls`: wpa_supplicant's control socket (its name is the Wi-Fi interface's) |
+ | `mic.source` | `device` | `device` (ALSA or SDL capture) or `none` (only the menu's Blow) |
+ | `mic.device` | `default` | the ALSA capture device |
+ | `mic.gain` | `10` | the mic's samples multiplied by this before the gate, its meter and the game (clipped at full scale for the game only). The RG DS Plus's rk817 gives a voice at about -40 dBFS, which the gate never let through (BananaOS #14); melonDS Android uses 10 the same way. `1`: the mic as it is |
+diff --git a/bananads/src/emu.cpp b/bananads/src/emu.cpp
+index 72ac2f8..ff29e05 100644
+--- a/bananads/src/emu.cpp
++++ b/bananads/src/emu.cpp
+@@ -42,6 +42,7 @@
+ #include "Savestate.h"
+ #include "wifi.h"
+ #include "homewfc.h"
++#include "tdls.h"
+ 
+ #ifdef BANANADS_LAN
+ #include <arpa/inet.h>
+@@ -153,6 +154,9 @@ void Emu::shutdown() {
+ #ifdef BANANADS_LAN
+     local_stop();
+ #endif
++    // the direct link to the other handheld torn down, after the session's goodbye went out (tdls.h)
++    tdls_.reset();
++    home_wfc_ = nullptr;
+     start_mark("quit: console stopped");
+ }
+ 
+@@ -186,7 +190,9 @@ void Emu::setup_wifi() {
+         o.tos = cfg_.flag("wifi.local_tos", true) ? 0xB8 : 0;
+         auto slirp = std::make_unique<Net_Slirp>(to_ds, o.ds_ip);
+         auto dnsd = std::make_unique<WfcDns>(std::move(slirp), up, to_ds);
+-        net_->SetDriver(std::make_unique<HomeWfc>(std::move(dnsd), to_ds, std::move(o)));
++        auto hw = std::make_unique<HomeWfc>(std::move(dnsd), to_ds, std::move(o));
++        home_wfc_ = hw.get();  // (its handhelds, for wifi.local_tdls)
++        net_->SetDriver(std::move(hw));
+     } else {
+         auto slirp = std::make_unique<Net_Slirp>(to_ds);
+         net_->SetDriver(std::make_unique<WfcDns>(std::move(slirp), up, to_ds));
+@@ -405,6 +411,53 @@ void Emu::local_link(bool on) {
+ }
+ #endif
+ 
++// wifi.local_tdls (auto): while this handheld plays with another on the home network -- the local wireless's
++// session (wifi.local) or the same-home WFC bridge (wifi.home_wfc) -- a direct Wi-Fi link (TDLS) between the two, asked
++// of the system's wpa_supplicant, so their packets cross the air once instead of through the router (tdls.h: on two
++// RG DS Plus, the round trip 14-20 ms -> 3.4-4.1 ms, a Union Room trade 21-27 -> 59 fps). Torn down when the play ends,
++// at the quit, and at once when the home Wi-Fi isn't right. off: none of it, not a word to wpa_supplicant.
++// wifi.local_tdls_ctrl: wpa_supplicant's control socket (Banana's: /run/wpa_supplicant/wlan0)
++void Emu::setup_tdls() {
++    const std::string mode = cfg_.str("wifi.local_tdls", "auto");
++    if (mode == "off") {
++        Log(LogLevel::Info, "[tdls] off (wifi.local_tdls = off): the packets to another handheld go through the router\n");
++        return;
++    }
++    if (mode != "auto")
++        Log(LogLevel::Warn, "[tdls] wifi.local_tdls=%s isn't auto or off: auto\n", mode.c_str());
++    if (!local_ && !home_wfc_) return;  // (nothing that plays with another handheld: nothing to link)
++    Tdls::Options o;
++    o.ctrl = cfg_.str("wifi.local_tdls_ctrl", o.ctrl);
++    o.on_thread = [] { sched_off_emu_core(); };
++    tdls_ = std::make_unique<Tdls>(std::move(o));
++}
++
++// the handhelds played with now, twice a second: the session's other players (and, while looking or hosting alone,
++// the ones whose sessions are seen: only checked), the same-home WFC bridge's greeted handhelds; busy while the DS's
++// wireless exchanges frames with another (LAN::Linked) or the bridge passed the DSes' packets in the last 3 s
++void Emu::tdls_step() {
++    const uint64_t now = Platform::GetMSCount();
++    if (now < tdls_next_ms_) return;
++    tdls_next_ms_ = now + 500;
++    std::vector<uint32_t> play, seen;
++#ifdef BANANADS_LAN
++    if (local_) {
++        LAN& lan = static_cast<LAN&>(MPInterface::Get());
++        for (const auto& p : lan.GetPlayerList())
++            if (!p.IsLocalPlayer && (p.Status == LAN::Player_Client || p.Status == LAN::Player_Host))
++                play.push_back(ntohl(p.Address));
++        if (local_auto_ == 1 || local_auto_ == 2) {
++            const auto own = own_ipv4();
++            for (const auto& [ip, d] : lan.GetDiscoveryList())
++                if (std::find(own.begin(), own.end(), ip) == own.end()) seen.push_back(ip);
++        }
++    }
++#endif
++    tdls_->want(Tdls::kLocal, play, local_linked_);
++    tdls_->want(Tdls::kSeen, seen);
++    if (home_wfc_) tdls_->want(Tdls::kHomeWfc, home_wfc_->live_handhelds(), home_wfc_->busy(3000));
++}
++
+ // the DS's clock: now, or rtc.fixed
+ void Emu::set_clock() {
+     time_t t = time(nullptr);
+@@ -1319,6 +1372,7 @@ bool Emu::load_rom(const std::string& path) {
+     start_mark("cart parsed, settings");
+     setup_wifi();
+     setup_local();
++    setup_tdls();
+     start_mark("wifi");
+ 
+     if (dsi_) {
+@@ -1571,6 +1625,7 @@ void Emu::run_frame() {
+     } else if (local_linked_)
+         local_link(false);
+ #endif
++    if (tdls_) tdls_step();
+     if (const double sk = skew_req_.load(std::memory_order_relaxed); sk != skew_cur_) {
+         skew_cur_ = sk;
+         nds_->SPU.SetOutputSkew(sk);
+diff --git a/bananads/src/emu.h b/bananads/src/emu.h
+index a65a326..b362b6a 100644
+--- a/bananads/src/emu.h
++++ b/bananads/src/emu.h
+@@ -21,6 +21,8 @@
+ namespace melonDS { class NDS; class Net; class BananaRenderer; class Firmware; }
+ 
+ namespace bananads {
++class HomeWfc;
++class Tdls;
+ // with log.time: "[start] <what>" in the log, the start of a game timed step by step (platform.cpp)
+ void start_mark(const char* what);
+ bool rom_unmap(uint8_t* rom);  // a ROM Emu::load_rom mapped: unmapped, true (melonDS's Platform::ROMRelease)
+@@ -161,6 +163,13 @@ private:
+     uint64_t idle_last_ = 0, idle_sum_ = 0;
+     void setup_wifi();
+     void setup_local();
++    // wifi.local_tdls (auto): a direct Wi-Fi link (TDLS) to the other handheld while playing with it (tdls.h); the
++    // addresses handed to it twice a second from run_frame
++    void setup_tdls();
++    void tdls_step();
++    std::unique_ptr<Tdls> tdls_;
++    HomeWfc* home_wfc_ = nullptr;    // the same-home WFC bridge (wifi.home_wfc), net_'s driver: its handhelds
++    uint64_t tdls_next_ms_ = 0;
+     // wifi.local = auto: look for the other handheld on the network (melonDS LAN's discovery beacons, UDP 7063);
+     // join the session it hosts, or host one when none is found. Looked at 4 times a second from run_frame.
+     void local_auto_step();
+diff --git a/bananads/src/homewfc.cpp b/bananads/src/homewfc.cpp
+index b50669c..3ab98ed 100644
+--- a/bananads/src/homewfc.cpp
++++ b/bananads/src/homewfc.cpp
+@@ -188,6 +188,16 @@ std::vector<uint32_t> HomeWfc::peer_addresses() const {
+     return v;
+ }
+ 
++std::vector<uint32_t> HomeWfc::live_handhelds() const {
++    std::vector<uint32_t> v;
++    const uint64_t t = now();
++    for (const auto& [ip, p] : peers_)
++        if (p.addr && t - p.seen <= kForgetMs) v.push_back(p.addr);
++    return v;
++}
++
++bool HomeWfc::busy(uint64_t ms) const { return last_data_ && now() - last_data_ < ms; }
++
+ const HomeWfc::Peer* HomeWfc::live(uint32_t ds_ip, uint64_t t) const {
+     auto it = peers_.find(ds_ip);
+     if (it == peers_.end() || t - it->second.seen > kForgetMs) return nullptr;
+@@ -271,6 +281,7 @@ void HomeWfc::on_data(const uint8_t* m, int n, uint32_t from, uint16_t fport, ui
+     memcpy(f + 14, ip, il);
+     to_ds_(f, 14 + il);
+     stats_.got++;
++    last_data_ = t;
+ }
+ 
+ int HomeWfc::SendPacket(melonDS::u8* data, int len) noexcept {
+@@ -309,6 +320,7 @@ int HomeWfc::SendPacket(melonDS::u8* data, int len) noexcept {
+             to.sin_addr.s_addr = htonl(p->addr);
+             if (sendto(sock_, m, kHeader + il, 0, (const sockaddr*)&to, sizeof to) == kHeader + il) stats_.sent++;
+             else stats_.dropped++;
++            last_data_ = t;
+             return len;
+         }
+         if (ds_range(dst) && dst != o_.ds_ip) ask(t);
+diff --git a/bananads/src/homewfc.h b/bananads/src/homewfc.h
+index b72522b..514e516 100644
+--- a/bananads/src/homewfc.h
++++ b/bananads/src/homewfc.h
+@@ -62,6 +62,10 @@ public:
+     struct Stats { uint64_t sent = 0, got = 0, arp = 0, dropped = 0; };
+     const Stats& stats() const { return stats_; }
+     std::vector<uint32_t> peer_addresses() const;        // DS addresses of the handhelds greeted (host order)
++    // (wifi.local_tdls) the handhelds (their own addresses on the home network, host order) heard from lately
++    // (kForgetMs), and whether the DSes' packets went between them in the last `ms`
++    std::vector<uint32_t> live_handhelds() const;
++    bool busy(uint64_t ms) const;
+ 
+     // --- pure helpers (public for the host tests)
+     // 10.64.0.32-231 from the MAC's last three bytes: one per handheld, never 10.64.0.16 (melonDS's own)
+@@ -101,6 +105,7 @@ private:
+     uint64_t next_hello_ = 0, next_ask_ = 0, next_stats_ = 0;
+     bool asked_ = false;                                 // the first hello asks for answers
+     Stats stats_, logged_;
++    uint64_t last_data_ = 0;                             // a DS packet to or from another handheld, last
+     bool clash_logged_ = false;
+ 
+     uint64_t now() const;
+diff --git a/bananads/src/tdls.cpp b/bananads/src/tdls.cpp
+new file mode 100644
+index 0000000..72e04d0
+--- /dev/null
++++ b/bananads/src/tdls.cpp
+@@ -0,0 +1,692 @@
++// A direct Wi-Fi link to the other handheld while playing with it (wifi.local_tdls): see tdls.h.
++//
++// What the wpa_supplicant 2.11 sources say (wpa_supplicant/ctrl_iface.c, src/rsn_supp/tdls.c) and this follows:
++//  - its control socket is a Unix datagram socket; a client binds a socket of its own and gets one answer per request
++//    ("OK\n", "FAIL\n", or the request's text). Events come only to a client that has said ATTACH; this one never does.
++//  - "TDLS_SETUP <mac>": wpa_tdls_remove first (a link that is up is torn down and set up again), then wpa_tdls_start:
++//    "FAIL" when TDLS is prohibited in the BSS or the peer can't be added; else the TPK M1 is sent and retried 3 times
++//    5 s apart, and then the half-made entry is torn down by wpa_supplicant itself (wpa_tdls_tpk_retry_timeout).
++//  - "TDLS_LINK_STATUS <mac>": "TDLS link status: connected" | "peer not connected" (coming up) | "peer does not exist"
++//    | "disabled" (wpa_tdls_get_link_status).
++//  - "TDLS_TEARDOWN <mac>": only a link that is up ("FAIL" otherwise: wpa_tdls_teardown_link); the teardown frame
++//    tells the other end, whose link goes too.
++//  - both ends asking at once: the lower MAC goes on as the initiator (wpa_tdls_process_tpk_m1).
++//  - every link is removed when the Wi-Fi disconnects, (re)associates, or wpa_supplicant stops (wpa_tdls_disassoc,
++//    wpa_tdls_assoc, wpa_tdls_deinit, wpa_supplicant_deauthenticate's wpa_tdls_teardown_peers).
++#include "tdls.h"
++
++#include <arpa/inet.h>
++#include <errno.h>
++#include <fcntl.h>
++#include <netinet/in.h>
++#include <poll.h>
++#include <pthread.h>
++#include <sys/socket.h>
++#include <sys/un.h>
++#include <unistd.h>
++
++#include <algorithm>
++#include <atomic>
++#include <chrono>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <fstream>
++#include <sstream>
++
++#include "Platform.h"
++
++using melonDS::Platform::Log;
++using melonDS::Platform::LogLevel;
++
++namespace bananads {
++
++namespace {
++std::atomic<unsigned> g_sock_n{0};
++std::atomic<uint16_t> g_ping_seq{0};
++const char kEcho[6] = {'B', 'D', 'T', 'D', 'L', 'S'};
++
++std::string read_text(const char* path) {
++    std::ifstream f(path);
++    if (!f) return {};
++    std::stringstream s;
++    s << f.rdbuf();
++    return s.str();
++}
++
++std::string lower(std::string s) {
++    for (char& c : s)
++        if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
++    return s;
++}
++
++uint16_t csum(const uint8_t* p, size_t n) {
++    uint32_t s = 0;
++    for (size_t i = 0; i + 1 < n; i += 2) s += (uint32_t)(p[i] << 8 | p[i + 1]);
++    if (n & 1) s += (uint32_t)(p[n - 1] << 8);
++    while (s >> 16) s = (s & 0xFFFF) + (s >> 16);
++    return (uint16_t)~s;
++}
++}  // namespace
++
++// --- pure helpers
++
++std::string Tdls::ip_str(uint32_t ip) {
++    char b[20];
++    snprintf(b, sizeof b, "%u.%u.%u.%u", ip >> 24, (ip >> 16) & 255, (ip >> 8) & 255, ip & 255);
++    return b;
++}
++
++std::string Tdls::field(const std::string& reply, const char* key) {
++    const std::string k = std::string(key) + "=";
++    size_t i = 0;
++    while (i < reply.size()) {
++        size_t j = reply.find('\n', i);
++        if (j == std::string::npos) j = reply.size();
++        if (reply.compare(i, k.size(), k) == 0) return reply.substr(i + k.size(), j - i - k.size());
++        i = j + 1;
++    }
++    return {};
++}
++
++std::string Tdls::link_status(const std::string& reply) {
++    static const char kHead[] = "TDLS link status: ";
++    if (reply.compare(0, sizeof kHead - 1, kHead) != 0) return {};
++    std::string s = reply.substr(sizeof kHead - 1);
++    while (!s.empty() && (s.back() == '\n' || s.back() == '\r' || s.back() == ' ')) s.pop_back();
++    return s;
++}
++
++bool Tdls::parse_mac(const std::string& s, uint8_t out[6]) {
++    unsigned v[6];
++    char tail;
++    if (sscanf(s.c_str(), "%2x:%2x:%2x:%2x:%2x:%2x%c", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &tail) != 6)
++        return false;
++    for (int i = 0; i < 6; i++) out[i] = (uint8_t)v[i];
++    return true;
++}
++
++int Tdls::mac_cmp(const std::string& a, const std::string& b) {
++    uint8_t x[6], y[6];
++    if (!parse_mac(a, x) || !parse_mac(b, y)) return 0;
++    return memcmp(x, y, 6);
++}
++
++// /proc/net/arp: "IP address  HW type  Flags  HW address  Mask  Device", complete entries (flags 0x2) only
++std::string Tdls::arp_mac(const std::string& text, uint32_t ip, const std::string& iface) {
++    const std::string want = ip_str(ip);
++    std::istringstream in(text);
++    std::string line;
++    std::getline(in, line);  // the header
++    while (std::getline(in, line)) {
++        std::istringstream l(line);
++        std::string a, type, flags, mac, mask, dev;
++        if (!(l >> a >> type >> flags >> mac >> mask >> dev)) continue;
++        if (a != want || (!iface.empty() && dev != iface)) continue;
++        if (!(strtoul(flags.c_str(), nullptr, 16) & 0x2)) continue;
++        uint8_t m[6];
++        if (!parse_mac(mac, m) || !(m[0] | m[1] | m[2] | m[3] | m[4] | m[5])) continue;
++        return lower(mac);
++    }
++    return {};
++}
++
++// /proc/net/route: "Iface Destination Gateway Flags RefCnt Use Metric Mask ..."; the addresses are the kernel's
++// network-order words printed as numbers (192.168.0.1 on this CPU: 0100A8C0)
++uint32_t Tdls::route_gateway(const std::string& text, const std::string& iface) {
++    std::istringstream in(text);
++    std::string line;
++    std::getline(in, line);
++    while (std::getline(in, line)) {
++        std::istringstream l(line);
++        std::string dev, dst, gw, flags, ref, use, metric, mask;
++        if (!(l >> dev >> dst >> gw >> flags >> ref >> use >> metric >> mask)) continue;
++        if ((!iface.empty() && dev != iface) || strtoul(dst.c_str(), nullptr, 16) != 0 ||
++            strtoul(mask.c_str(), nullptr, 16) != 0 || !(strtoul(flags.c_str(), nullptr, 16) & 0x2))
++            continue;
++        const uint32_t v = (uint32_t)strtoul(gw.c_str(), nullptr, 16);
++        if (v) return ntohl(v);
++    }
++    return 0;
++}
++
++std::string Tdls::sys_mac_of(uint32_t ip, const std::string& iface) {
++    return arp_mac(read_text("/proc/net/arp"), ip, iface);
++}
++
++uint32_t Tdls::sys_gateway(const std::string& iface) { return route_gateway(read_text("/proc/net/route"), iface); }
++
++// One ICMP echo: a ping socket (SOCK_DGRAM, when net.ipv4.ping_group_range lets this one), else a raw socket (root).
++// Its payload names it, so a busybox ping's answers, also read by a raw socket, aren't taken for it.
++int Tdls::sys_ping(uint32_t ip, int wait_ms) {
++    bool raw = false;
++    int fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_ICMP);
++    if (fd < 0) {
++        fd = socket(AF_INET, SOCK_RAW, IPPROTO_ICMP);
++        raw = true;
++    }
++    if (fd < 0) return -1;
++    fcntl(fd, F_SETFD, FD_CLOEXEC);
++    const uint16_t id = (uint16_t)(getpid() ^ 0x7D5A), seq = ++g_ping_seq;
++    uint8_t pkt[8 + sizeof kEcho] = {8, 0, 0, 0, (uint8_t)(id >> 8), (uint8_t)id, (uint8_t)(seq >> 8), (uint8_t)seq};
++    memcpy(pkt + 8, kEcho, sizeof kEcho);
++    const uint16_t c = csum(pkt, sizeof pkt);
++    pkt[2] = (uint8_t)(c >> 8);
++    pkt[3] = (uint8_t)c;
++    sockaddr_in to{};
++    to.sin_family = AF_INET;
++    to.sin_addr.s_addr = htonl(ip);
++    if (sendto(fd, pkt, sizeof pkt, 0, (const sockaddr*)&to, sizeof to) < 0) {
++        const int e = errno;
++        close(fd);
++        return e == EPERM || e == EACCES ? -1 : 0;
++    }
++    const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(wait_ms);
++    uint8_t buf[256];
++    for (;;) {
++        const int left = (int)std::chrono::duration_cast<std::chrono::milliseconds>(
++                             end - std::chrono::steady_clock::now()).count();
++        if (left <= 0) break;
++        pollfd pf{fd, POLLIN, 0};
++        const int r = poll(&pf, 1, left);
++        if (r < 0 && errno == EINTR) continue;
++        if (r <= 0) break;
++        sockaddr_in from{};
++        socklen_t fl = sizeof from;
++        const ssize_t n = recvfrom(fd, buf, sizeof buf, 0, (sockaddr*)&from, &fl);
++        if (n <= 0 || ntohl(from.sin_addr.s_addr) != ip) continue;
++        const uint8_t* m = buf;
++        size_t len = (size_t)n;
++        if (len >= 20 && (m[0] >> 4) == 4) {  // with its IPv4 header (a raw socket; macOS's ping socket too)
++            const size_t ihl = (size_t)(m[0] & 15) * 4;
++            if (ihl > len) continue;
++            m += ihl;
++            len -= ihl;
++        }
++        if (len < sizeof pkt || m[0] != 0 || (uint16_t)(m[6] << 8 | m[7]) != seq ||
++            memcmp(m + 8, kEcho, sizeof kEcho) != 0)
++            continue;
++        if (raw && (uint16_t)(m[4] << 8 | m[5]) != id) continue;  // (a ping socket's id is the kernel's)
++        close(fd);
++        return 1;
++    }
++    close(fd);
++    return 0;
++}
++
++// --- the link keeper
++
++Tdls::Tdls(Options o) : o_(std::move(o)) {
++    if (o_.iface.empty()) {
++        const size_t s = o_.ctrl.find_last_of('/');
++        o_.iface = s == std::string::npos ? o_.ctrl : o_.ctrl.substr(s + 1);
++    }
++    const std::string ifc = o_.iface;
++    if (!o_.mac_of) o_.mac_of = [ifc](uint32_t ip) { return sys_mac_of(ip, ifc); };
++    if (!o_.gateway) o_.gateway = [ifc]() { return sys_gateway(ifc); };
++    if (!o_.ping) o_.ping = [](uint32_t ip, int ms) { return sys_ping(ip, ms); };
++    if (o_.backoff.empty()) o_.backoff.push_back(30000);
++    Log(LogLevel::Info, "[tdls] auto: a direct Wi-Fi link (TDLS) to another handheld while playing with it, asked of "
++        "wpa_supplicant (%s); nothing until then\n", o_.ctrl.c_str());
++}
++
++Tdls::~Tdls() { stop(); }
++
++uint64_t Tdls::now_ms() const {
++    return (uint64_t)std::chrono::duration_cast<std::chrono::milliseconds>(
++               std::chrono::steady_clock::now().time_since_epoch()).count();
++}
++
++void Tdls::want(Source s, const std::vector<uint32_t>& addrs, bool busy) {
++    if (s < 0 || s >= kSources) return;
++    std::set<uint32_t> n;
++    for (uint32_t a : addrs)
++        if (a) n.insert(a);
++    std::lock_guard<std::mutex> l(mu_);
++    if (stopping_) return;
++    const bool more = n != want_[s];
++    if (!more && busy == busy_[s]) return;
++    want_[s].swap(n);
++    busy_[s] = busy;
++    if (!started_ && !want_[s].empty()) {
++        started_ = true;
++        thr_ = std::thread([this] { run(); });
++    }
++    if (more) {
++        changed_ = true;
++        cv_.notify_one();
++    }
++}
++
++void Tdls::stop() {
++    {
++        std::lock_guard<std::mutex> l(mu_);
++        if (stopped_) return;
++        stopped_ = true;
++        stopping_ = true;
++    }
++    cv_.notify_all();
++    if (thr_.joinable()) thr_.join();
++}
++
++Tdls::Stats Tdls::stats() const {
++    std::lock_guard<std::mutex> l(mu_);
++    return stats_;
++}
++
++void Tdls::run() {
++    if (o_.on_thread) o_.on_thread();
++#ifdef __linux__
++    pthread_setname_np(pthread_self(), "bds-tdls");
++#endif
++    bool coming = false;
++    std::unique_lock<std::mutex> l(mu_);
++    while (!stopping_) {
++        cv_.wait_for(l, std::chrono::milliseconds(coming ? o_.fast : o_.look), [this] { return stopping_ || changed_; });
++        if (stopping_) break;
++        l.unlock();
++        coming = look(now_ms());
++        l.lock();
++    }
++    l.unlock();
++    finish();
++}
++
++bool Tdls::open_ctrl(uint64_t now) {
++    if (fd_ >= 0) return true;
++    if (now < next_open_) return false;
++    next_open_ = now + (uint64_t)o_.retry_ctrl;
++    sockaddr_un la{}, da{};
++    la.sun_family = da.sun_family = AF_UNIX;
++    local_ = o_.client_dir + "/bananads_tdls_" + std::to_string((long)getpid()) + "_" + std::to_string(++g_sock_n);
++    if (local_.size() >= sizeof la.sun_path || o_.ctrl.size() >= sizeof da.sun_path) {
++        if (!said_noctrl_) Log(LogLevel::Warn, "[tdls] the socket paths are too long: no direct links\n");
++        said_noctrl_ = true;
++        local_.clear();
++        return false;
++    }
++    memcpy(la.sun_path, local_.c_str(), local_.size() + 1);
++    memcpy(da.sun_path, o_.ctrl.c_str(), o_.ctrl.size() + 1);
++    fd_ = socket(AF_UNIX, SOCK_DGRAM, 0);
++    const char* step = "socket";
++    if (fd_ >= 0) {
++        fcntl(fd_, F_SETFD, FD_CLOEXEC);
++        unlink(local_.c_str());
++        step = "bind";
++        if (bind(fd_, (const sockaddr*)&la, sizeof la) == 0) {
++            step = "connect";
++            if (connect(fd_, (const sockaddr*)&da, sizeof da) == 0) {
++                if (said_noctrl_) Log(LogLevel::Info, "[tdls] wpa_supplicant's control socket answers now\n");
++                said_noctrl_ = false;
++                return true;
++            }
++        }
++    }
++    const int e = errno;
++    if (!said_noctrl_)
++        Log(LogLevel::Info, "[tdls] no wpa_supplicant control socket to talk to (%s %s: %s): the packets go through the "
++            "router; looked for again every %d s\n", step, std::string(step) == "bind" ? local_.c_str() : o_.ctrl.c_str(),
++            strerror(e), o_.retry_ctrl / 1000);
++    said_noctrl_ = true;
++    close_ctrl();
++    return false;
++}
++
++void Tdls::close_ctrl() {
++    if (fd_ >= 0) close(fd_);
++    fd_ = -1;
++    if (!local_.empty()) unlink(local_.c_str());
++    local_.clear();
++}
++
++std::string Tdls::request(const std::string& cmd) {
++    if (fd_ < 0) return {};
++    char buf[4096];
++    while (recv(fd_, buf, sizeof buf, MSG_DONTWAIT) > 0) {}  // (a late answer to an earlier request: not this one's)
++    {
++        std::lock_guard<std::mutex> l(mu_);
++        stats_.requests++;
++    }
++    if (send(fd_, cmd.data(), cmd.size(), 0) < 0) {
++        Log(LogLevel::Info, "[tdls] wpa_supplicant's control socket: %s: %s\n", cmd.c_str(), strerror(errno));
++        close_ctrl();
++        next_open_ = 0;
++        return {};
++    }
++    const uint64_t end = now_ms() + (uint64_t)o_.answer;
++    for (;;) {
++        const uint64_t t = now_ms();
++        if (t >= end) break;
++        pollfd pf{fd_, POLLIN, 0};
++        const int r = poll(&pf, 1, (int)(end - t));
++        if (r < 0 && errno == EINTR) continue;
++        if (r <= 0) break;
++        const ssize_t n = recv(fd_, buf, sizeof buf, 0);
++        if (n < 0 && (errno == EINTR || errno == EAGAIN)) continue;
++        if (n <= 0) break;
++        if (buf[0] == '<') continue;  // an event (only an ATTACHed client gets them)
++        return std::string(buf, (size_t)n);
++    }
++    Log(LogLevel::Info, "[tdls] wpa_supplicant didn't answer %s within %d ms\n", cmd.c_str(), o_.answer);
++    close_ctrl();
++    next_open_ = 0;
++    return {};
++}
++
++std::string Tdls::status_of(const std::string& mac) { return link_status(request("TDLS_LINK_STATUS " + mac)); }
++
++int Tdls::ping(uint32_t ip) {
++    if (!can_ping_) return -1;
++    const int r = o_.ping(ip, o_.ping_wait);
++    if (r < 0) {
++        can_ping_ = false;
++        if (!said_noping_)
++            Log(LogLevel::Info, "[tdls] can't send an ICMP echo: no checks of the router or of a link, only of "
++                "wpa_state\n");
++        said_noping_ = true;
++    }
++    return r;
++}
++
++void Tdls::failed(Peer& p, uint64_t now, const char* why) {
++    p.st = Peer::Idle;
++    p.ours = false;
++    const int d = o_.backoff[std::min((size_t)p.fails, o_.backoff.size() - 1)];
++    p.fails++;
++    p.next_try = now + (uint64_t)d;
++    Log(LogLevel::Info, "[tdls] %s (%s): no direct link (%s): the packets go through the router; tried again in %d s\n",
++        ip_str(p.addr).c_str(), p.mac.c_str(), why, d / 1000);
++}
++
++void Tdls::teardown(Peer& p, const char* why) {
++    if (p.st == Peer::Coming) {
++        // (TDLS_TEARDOWN takes only a link that is up; a TDLS_SETUP the other end never answers is ended by
++        // wpa_supplicant itself, ~20 s after it: tdls.c, wpa_tdls_tpk_retry_timeout)
++        Log(LogLevel::Info, "[tdls] %s (%s): %s while its link was still coming up: left to wpa_supplicant to end\n",
++            ip_str(p.addr).c_str(), p.mac.c_str(), why);
++        p.st = Peer::Idle;
++        p.ours = false;
++        return;
++    }
++    const std::string r = request("TDLS_TEARDOWN " + p.mac);
++    {
++        std::lock_guard<std::mutex> l(mu_);
++        stats_.teardowns++;
++    }
++    std::string s = r.empty() ? std::string() : status_of(p.mac);
++    std::string a = r;
++    while (!a.empty() && (a.back() == '\n' || a.back() == '\r')) a.pop_back();
++    Log(LogLevel::Info, "[tdls] %s (%s): direct link torn down (%s): TDLS_TEARDOWN %s, now '%s': the packets go through "
++        "the router\n", ip_str(p.addr).c_str(), p.mac.c_str(), why, a.empty() ? "no answer" : a.c_str(),
++        s.empty() ? "?" : s.c_str());
++    p.st = Peer::Idle;
++    p.ours = false;
++    p.misses = 0;
++}
++
++void Tdls::teardown_all(const char* why) {
++    for (auto& [a, p] : peers_)
++        if (p.st != Peer::Idle) teardown(p, why);
++}
++
++bool Tdls::look(uint64_t now) {
++    std::set<uint32_t> play, seen;
++    bool busy = false;
++    {
++        std::lock_guard<std::mutex> l(mu_);
++        play.insert(want_[kLocal].begin(), want_[kLocal].end());
++        play.insert(want_[kHomeWfc].begin(), want_[kHomeWfc].end());
++        seen = want_[kSeen];
++        busy = busy_[kLocal] || busy_[kHomeWfc];
++        changed_ = false;
++    }
++    for (auto& [a, p] : peers_) p.play = p.seen = false;
++    for (uint32_t a : play) {
++        Peer& p = peers_[a];
++        p.addr = a;
++        if (!p.played) p.next_try = std::max(p.next_try, now + (uint64_t)o_.settle);  // (just met: settle first)
++        p.play = p.played = true;
++        p.last = p.last_play = now;
++    }
++    for (uint32_t a : seen) {
++        Peer& p = peers_[a];
++        p.addr = a;
++        p.seen = !p.play;
++        p.last = now;
++    }
++    // what needs the control socket: a handheld played with, a link of this run, one seen whose link isn't checked
++    bool work = false;
++    for (auto it = peers_.begin(); it != peers_.end();) {
++        Peer& p = it->second;
++        if (!p.play && !p.seen && p.st == Peer::Idle && now - p.last >= (uint64_t)o_.grace) {
++            it = peers_.erase(it);
++            continue;
++        }
++        if (p.play || p.st != Peer::Idle || (p.seen && !p.checked)) work = true;
++        ++it;
++    }
++    if (!work) {
++        if (fd_ >= 0) close_ctrl();
++        return false;
++    }
++    if (disabled_ || stopping_ || !open_ctrl(now)) return false;
++
++    // the home Wi-Fi
++    const std::string st = request("STATUS");
++    if (st.empty()) return false;
++    own_mac_ = lower(field(st, "address"));
++    const std::string ws = field(st, "wpa_state");
++    if (ws != "COMPLETED") {
++        // (a group or pairwise rekey passes through GROUP_HANDSHAKE / 4WAY_HANDSHAKE for a moment: not counted at once)
++        const bool gone = ws != "GROUP_HANDSHAKE" && ws != "4WAY_HANDSHAKE";
++        if (gone || ++bad_ >= o_.bad_looks) {
++            if (!home_bad_)
++                Log(LogLevel::Info, "[tdls] the home Wi-Fi isn't right (wpa_state %s): no direct link until it is\n",
++                    ws.empty() ? "?" : ws.c_str());
++            home_bad_ = true;
++            teardown_all("the home Wi-Fi isn't right");
++            hold_until_ = now + (uint64_t)o_.backoff[0];
++        }
++        return false;
++    }
++    bad_ = 0;
++    if (home_bad_) {
++        Log(LogLevel::Info, "[tdls] the home Wi-Fi is right again: direct links again from %d s on\n",
++            (int)((hold_until_ > now ? hold_until_ - now : 0) / 1000));
++        home_bad_ = false;
++    }
++    bool playing = false;
++    for (auto& [a, p] : peers_) playing |= p.play || p.st != Peer::Idle;
++    if (playing && can_ping_ && now >= next_router_ && !stopping_) {
++        next_router_ = now + (uint64_t)o_.check;
++        if (const uint32_t gw = o_.gateway()) {
++            const int r = ping(gw);
++            if (r == 1) {
++                router_answered_ = true;
++                router_miss_ = 0;
++                router_said_ = false;
++            } else if (r == 0 && !router_answered_) {
++                // (a router that hasn't answered an echo in this run -- some never do, on purpose -- tells nothing
++                // when it doesn't: only wpa_state is watched until it answers once)
++                if (!router_said_ && ++router_miss_ >= o_.router_misses)
++                    Log(LogLevel::Info, "[tdls] the router (%s) hasn't answered an echo yet (some never do): only "
++                        "wpa_state is watched until it does\n", ip_str(gw).c_str());
++                router_said_ = router_said_ || router_miss_ >= o_.router_misses;
++            } else if (r == 0 && ++router_miss_ >= o_.router_misses) {
++                if (!router_said_)
++                    Log(LogLevel::Info, "[tdls] the router (%s) didn't answer %d times in a row: no direct link for %d "
++                        "s\n", ip_str(gw).c_str(), router_miss_, o_.backoff[0] / 1000);
++                router_said_ = true;  // (once until it answers again)
++                router_miss_ = 0;
++                teardown_all("the router didn't answer");
++                hold_until_ = now + (uint64_t)o_.backoff[0];
++            }
++        }
++    }
++
++    bool coming = false;
++    for (auto& [a, p] : peers_) {
++        if (stopping_) break;
++        // a play that ended (the session's end, the other handheld's quit, its WFC hellos gone): torn down
++        if (!p.play && p.played && now - p.last_play >= (uint64_t)o_.grace) {
++            p.played = false;
++            // (unless the same handheld is played with at another address now: its link is that one's)
++            bool other = false;
++            for (const auto& [b, q] : peers_) other |= &q != &p && q.play && !p.mac.empty() && q.mac == p.mac;
++            if (other) p.st = Peer::Idle;
++            else if (p.st != Peer::Idle) teardown(p, "not played with any more");
++        }
++        if (!p.play && !p.seen && p.st == Peer::Idle) continue;
++        if (!p.play && !p.played && p.st == Peer::Idle && p.checked) continue;  // seen only, nothing up: looked at once
++        if (p.mac.empty()) {
++            p.mac = o_.mac_of(p.addr);
++            if (p.mac.empty()) {
++                // (not in the ARP table yet: an echo makes the kernel ask; another network's address never gets one)
++                if (!p.noarp_since) p.noarp_since = now;
++                ping(p.addr);
++                p.mac = o_.mac_of(p.addr);
++                if (p.mac.empty()) {
++                    if (now - p.noarp_since >= 10000 && !p.said_noarp && p.play)
++                        Log(LogLevel::Info, "[tdls] %s: no Wi-Fi MAC for it in the ARP table (not on this Wi-Fi?): the "
++                            "packets go through the router\n", ip_str(p.addr).c_str());
++                    p.said_noarp = p.said_noarp || now - p.noarp_since >= 10000;
++                    if (!p.play) p.checked = true;
++                    continue;
++                }
++            }
++        }
++        if (p.mac == own_mac_) {
++            if (!p.said_self) Log(LogLevel::Info, "[tdls] %s is this handheld's own MAC: left out\n", p.mac.c_str());
++            p.said_self = true;
++            p.checked = true;
++            continue;
++        }
++        const std::string s = status_of(p.mac);
++        if (s.empty()) continue;
++        if (s == "disabled") {
++            if (!said_disabled_)
++                Log(LogLevel::Info, "[tdls] wpa_supplicant's TDLS is disabled (or the Wi-Fi has none): no direct links\n");
++            said_disabled_ = disabled_ = true;
++            return false;
++        }
++        if (s == "connected") {
++            if (p.st != Peer::Up) {
++                {
++                    std::lock_guard<std::mutex> l(mu_);
++                    stats_.linked++;
++                }
++                if (p.st == Peer::Coming) {
++                    p.ours = true;
++                    p.checked = true;  // (made now: answers are checked from the next round on)
++                    Log(LogLevel::Info, "[tdls] linked with %s (%s) in %llu ms: the packets between the two go straight "
++                        "across\n", ip_str(p.addr).c_str(), p.mac.c_str(), (unsigned long long)(now - p.asked));
++                } else {
++                    // up already: set up by the other handheld (the lower MAC) just now, or left from before (another
++                    // run's that wasn't torn down): an echo over it at once, so a stale one doesn't stay
++                    p.ours = false;
++                    p.checked = false;
++                    p.next_ping = now;
++                    Log(LogLevel::Info, "[tdls] linked with %s (%s): %s\n", ip_str(p.addr).c_str(), p.mac.c_str(),
++                        p.play ? "set up by the other handheld (the lower MAC), or up already" : "up already, though "
++                        "not played with yet: checked");
++                }
++                p.st = Peer::Up;
++                p.fails = 0;
++                p.misses = 0;
++                if (p.ours) p.next_ping = now + (uint64_t)o_.check;
++            }
++            if (can_ping_ && now >= p.next_ping && !stopping_) {
++                p.next_ping = now + (uint64_t)o_.check;
++                const int r = ping(p.addr);
++                if (r == 1) {
++                    p.misses = 0;
++                    p.checked = true;
++                } else if (r == 0 && ++p.misses >= o_.peer_misses) {
++                    char why[80];
++                    snprintf(why, sizeof why, "it didn't answer over it %d times in a row", p.misses);
++                    teardown(p, why);
++                    if (p.play) failed(p, now, "it didn't answer over the link");
++                }
++            }
++            continue;
++        }
++        // not up: "peer does not exist", or "peer not connected" (coming up)
++        if (p.st == Peer::Up) {
++            Log(LogLevel::Info, "[tdls] %s (%s): the direct link is gone (%s): the packets go through the router\n",
++                ip_str(p.addr).c_str(), p.mac.c_str(), s.c_str());
++            p.st = Peer::Idle;
++            p.ours = false;
++            if (p.play) p.next_try = std::max(p.next_try, now + (uint64_t)o_.backoff[0]);
++        }
++        if (p.st == Peer::Coming) {
++            if (s == "peer does not exist") failed(p, now, "the other end didn't take it");
++            else if (now - p.asked >= (uint64_t)o_.come_up) failed(p, now, "not up in time");
++            else coming = true;
++            continue;
++        }
++        if (!p.play) {
++            p.checked = true;
++            continue;
++        }
++        if (own_mac_.empty() || mac_cmp(own_mac_, p.mac) > 0) {
++            if (!p.said_wait)
++                Log(LogLevel::Info, "[tdls] %s (%s): the other handheld (the lower MAC) asks for the direct link\n",
++                    ip_str(p.addr).c_str(), p.mac.c_str());
++            p.said_wait = true;
++            continue;
++        }
++        if (s != "peer does not exist") continue;  // (coming up from the other end, or an earlier try still running)
++        if (now < p.next_try || now < hold_until_) continue;
++        if (busy) {
++            if (!p.said_busy)
++                Log(LogLevel::Info, "[tdls] %s (%s): the direct link waits for a pause in the DS's wireless (its packets "
++                    "would be dropped while the link comes up)\n", ip_str(p.addr).c_str(), p.mac.c_str());
++            p.said_busy = true;
++            continue;
++        }
++        const std::string r = request("TDLS_SETUP " + p.mac);
++        {
++            std::lock_guard<std::mutex> l(mu_);
++            stats_.setups++;
++        }
++        if (r.compare(0, 2, "OK") == 0) {
++            p.st = Peer::Coming;
++            p.asked = now;
++            coming = true;
++            Log(LogLevel::Info, "[tdls] %s (%s): asked for a direct link (TDLS_SETUP)\n", ip_str(p.addr).c_str(),
++                p.mac.c_str());
++        } else {
++            failed(p, now, r.empty() ? "no answer to TDLS_SETUP" : "TDLS_SETUP refused (FAIL)");
++        }
++    }
++    return coming;
++}
++
++void Tdls::finish() {
++    bool any = false;
++    for (auto& [a, p] : peers_) any |= !p.mac.empty() && p.mac != own_mac_;
++    if (any && !disabled_) {
++        next_open_ = 0;
++        o_.answer = std::min(o_.answer, 500);
++        if (open_ctrl(now_ms())) {
++            for (auto& [a, p] : peers_) {
++                if (p.mac.empty() || p.mac == own_mac_) continue;
++                // (whatever this run last saw: one that came up since is torn down too)
++                if (status_of(p.mac) == "connected") {
++                    p.st = Peer::Up;
++                    teardown(p, "the game quit");
++                } else if (p.st == Peer::Coming) {
++                    teardown(p, "the game quit");
++                }
++                if (fd_ < 0) break;
++            }
++        }
++    }
++    close_ctrl();
++    const Stats s = stats();
++    if (s.requests)
++        Log(LogLevel::Info, "[tdls] done: %u requests to wpa_supplicant, %u TDLS_SETUP, %u TDLS_TEARDOWN, %u links up\n",
++            s.requests, s.setups, s.teardowns, s.linked);
++}
++
++}  // namespace bananads
+diff --git a/bananads/src/tdls.h b/bananads/src/tdls.h
+new file mode 100644
+index 0000000..b42b64e
+--- /dev/null
++++ b/bananads/src/tdls.h
+@@ -0,0 +1,164 @@
++// A direct Wi-Fi link to the other handheld while playing with it (wifi.local_tdls = auto): TDLS, 802.11z.
++//
++// Why. Two handhelds on one home Wi-Fi talk through the router: each packet crosses the air twice. TDLS is a direct
++// link between two stations of one access point, both still connected to it: the packets between the two go straight
++// across, everything else (the internet, the other devices) still through the router. On two RG DS Plus (rtw88_8821cs,
++// wpa_supplicant 2.11) on 11/18, with the link made by hand: the round trip 14-20 ms -> 3.4-4.1 ms, a Pokémon Union
++// Room trade at 59.3 fps and a Mario Kart race with friends at 60.
++//
++// What this does. While BananaDS plays with another handheld on the home network -- the local wireless's session
++// (wifi.local) or the same-home WFC bridge (wifi.home_wfc) -- it asks the system's wpa_supplicant over its control
++// socket (/run/wpa_supplicant/wlan0, as wpa_cli does) for the link: TDLS_SETUP <the other's Wi-Fi MAC>, the MAC from
++// the kernel's ARP table. Only the handheld with the lower MAC asks: that is wpa_supplicant's own rule when both do
++// (tdls.c, TPK M1), and TDLS_SETUP on a link already up tears it down first (ctrl_iface.c: wpa_tdls_remove), so a link
++// that is up is left as it is. A link is torn down (TDLS_TEARDOWN) when that play ends, at the quit, when the other
++// handheld stops answering over it, and at once when the home Wi-Fi isn't right (wpa_state not COMPLETED, the router
++// not answering). No new link while the DS's wireless is exchanging frames with the other handheld, nor in the first
++// 2 s with a handheld just met (its session's handshake first): the kernel drops the packets to a peer whose link is
++// coming up (mac80211 tx.c), about a second; it waits for a pause.
++// Nothing else is touched: no setting, file, address or route. On a thread of its own; the emulator's thread only
++// hands it addresses (want). Whatever fails, the packets stay on the router's path, as without it.
++#pragma once
++
++#include <atomic>
++#include <condition_variable>
++#include <cstdint>
++#include <functional>
++#include <map>
++#include <mutex>
++#include <set>
++#include <string>
++#include <thread>
++#include <vector>
++
++namespace bananads {
++
++class Tdls {
++public:
++    enum Source {
++        kLocal = 0,    // the local wireless's session: its other players (wifi.local)
++        kHomeWfc,      // the same-home WFC bridge: the handhelds greeted on UDP 7065 lately (wifi.home_wfc)
++        kSeen,         // found on the network, not played with yet (a session's discovery beacon): a link to it is
++                       // checked (and torn down when it doesn't answer over it), none is made
++        kSources
++    };
++
++    struct Options {
++        std::string ctrl = "/run/wpa_supplicant/wlan0";  // wpa_supplicant's control socket (wifi.local_tdls_ctrl)
++        std::string client_dir = "/tmp";                 // this end's socket is made there (as wpa_cli's)
++        std::string iface;                               // the Wi-Fi interface (empty: the control socket's name)
++        // timings, in ms
++        int look = 1000;          // how often the thread looks (every `fast` while a link is coming up)
++        int fast = 250;
++        int answer = 1000;        // a control socket request's answer
++        int come_up = 30000;      // a TDLS_SETUP's link not up by then: failed (wpa_supplicant gives up by ~20 s)
++        int grace = 5000;         // a handheld no longer played with: its link torn down after this
++        int settle = 2000;        // a handheld just met: its link asked for only after this (the session's own
++                                  // handshake first: the packets to it are dropped while a link comes up)
++        int check = 3000;         // the router and each linked handheld pinged this often
++        int ping_wait = 1000;     // an echo's answer
++        int router_misses = 2;    // the router not answering this many times in a row (once it has answered in this
++                                  // run: one that never does tells nothing): every link torn down
++        int peer_misses = 3;      // a linked handheld not answering this many times in a row: its link torn down
++        int bad_looks = 2;        // wpa_state between COMPLETED's (a rekey) this many looks in a row: torn down
++        std::vector<int> backoff = {10000, 30000, 120000, 300000};  // the next try after a failed one (the last repeats)
++        int retry_ctrl = 10000;   // no control socket: looked for again after this
++        // the system (the tests swap these)
++        std::function<std::string(uint32_t)> mac_of;  // the MAC ("aa:bb:..") of an address on `iface` (ARP), "" none
++        std::function<uint32_t()> gateway;            // the default route's router on `iface` (host order), 0 none
++        std::function<int(uint32_t, int)> ping;       // an ICMP echo answered within ms: 1, not: 0, can't ping: -1
++        std::function<void()> on_thread;              // run first on the thread (moves it off the emulator's core)
++    };
++
++    explicit Tdls(Options o);
++    ~Tdls();  // stop()
++    Tdls(const Tdls&) = delete;
++    Tdls& operator=(const Tdls&) = delete;
++
++    // (the emulator's thread, cheap) the handhelds a source plays with now (IPv4, host order), and whether it is
++    // exchanging the DS's frames with them this moment (no new link then). The thread starts at the first address.
++    void want(Source s, const std::vector<uint32_t>& addrs, bool busy = false);
++    // tears down the links of this run that are up, ends the thread (also the destructor)
++    void stop();
++
++    struct Stats {
++        unsigned requests = 0, setups = 0, teardowns = 0, linked = 0;
++    };
++    Stats stats() const;
++
++    // --- pure helpers (public for the tests)
++    static std::string field(const std::string& reply, const char* key);  // "key=value" line of a STATUS reply
++    static std::string link_status(const std::string& reply);              // "TDLS link status: x\n" -> "x"
++    static bool parse_mac(const std::string& s, uint8_t out[6]);
++    static int mac_cmp(const std::string& a, const std::string& b);        // as wpa_supplicant's os_memcmp: <0, 0, >0
++    static std::string arp_mac(const std::string& proc_net_arp, uint32_t ip, const std::string& iface);
++    static uint32_t route_gateway(const std::string& proc_net_route, const std::string& iface);
++    static std::string ip_str(uint32_t ip);
++    // the system's own: /proc/net/arp, /proc/net/route, an ICMP echo (a ping socket, else a raw one)
++    static std::string sys_mac_of(uint32_t ip, const std::string& iface);
++    static uint32_t sys_gateway(const std::string& iface);
++    static int sys_ping(uint32_t ip, int wait_ms);
++
++private:
++    struct Peer {
++        uint32_t addr = 0;
++        std::string mac;
++        bool play = false;            // a source plays with it now (kLocal, kHomeWfc)
++        bool played = false;          // ...or did lately (its link torn down `grace` after the play ended)
++        bool seen = false;            // kSeen only
++        uint64_t last = 0;            // when last wanted
++        uint64_t last_play = 0;       // when last played with
++        enum { Idle, Coming, Up } st = Idle;
++        bool ours = false;            // this run's TDLS_SETUP made it
++        bool checked = false;         // a link found up: answered over it once
++        uint64_t asked = 0;           // TDLS_SETUP sent at
++        uint64_t next_try = 0;        // no TDLS_SETUP before
++        int fails = 0;                // failed tries in a row
++        int misses = 0;               // echoes not answered in a row
++        uint64_t next_ping = 0;
++        bool said_wait = false, said_noarp = false, said_self = false, said_busy = false;
++        uint64_t noarp_since = 0;
++    };
++
++    Options o_;
++    // shared with want()
++    mutable std::mutex mu_;
++    std::condition_variable cv_;
++    std::set<uint32_t> want_[kSources];
++    bool busy_[kSources] = {};
++    bool changed_ = false, started_ = false, stopped_ = false;
++    std::atomic<bool> stopping_{false};
++    std::thread thr_;
++    Stats stats_;
++
++    // the thread's own
++    int fd_ = -1;
++    std::string local_;            // this end's socket path
++    uint64_t next_open_ = 0;
++    bool said_noctrl_ = false, said_noping_ = false, said_disabled_ = false, disabled_ = false;
++    std::map<uint32_t, Peer> peers_;
++    std::string own_mac_;
++    int bad_ = 0;                  // looks in a row with wpa_state not COMPLETED
++    bool home_bad_ = false;        // said so; no new links meanwhile
++    uint64_t hold_until_ = 0;      // no new links before (the home Wi-Fi was bad)
++    int router_miss_ = 0;
++    bool router_answered_ = false; // the router answered an echo in this run (its misses count only after that)
++    bool router_said_ = false;     // its not answering said in the log (once until it answers)
++    uint64_t next_router_ = 0;
++    bool can_ping_ = true;
++
++    void run();
++    bool look(uint64_t now);       // one look; true: a link is coming up (look again soon)
++    void finish();
++    bool open_ctrl(uint64_t now);
++    void close_ctrl();
++    std::string request(const std::string& cmd);
++    std::string status_of(const std::string& mac);
++    void teardown(Peer& p, const char* why);
++    void teardown_all(const char* why);
++    int ping(uint32_t ip);
++    void failed(Peer& p, uint64_t now, const char* why);
++    uint64_t now_ms() const;
++};
++
++}  // namespace bananads

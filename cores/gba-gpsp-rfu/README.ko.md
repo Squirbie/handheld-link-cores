@@ -8,11 +8,11 @@
 
 | | |
 |---|---|
-| 코어 파일 | `gpsp_libretro.so` (aarch64 리눅스, 다이나렉 포함, 788,672바이트, strip 됨) |
-| 버전 | `v1.1.0-6d362f6-hb6` |
-| md5 | `fd30403ef21df2dd50ef7ff042bf824a` |
-| sha256 | `1ebb73364ac4d53d0f2156267dc043832f5a12e669084e0ccddbc8dd7040c1ec` |
-| 원본 | [libretro/gpsp](https://github.com/libretro/gpsp) 커밋 `6d362f6`(2026-12-14, 이 판을 만들 때의 최신 `master`) |
+| 코어 파일 | `gpsp_libretro.so` (aarch64 리눅스, 다이나렉 포함, 790,752바이트, strip 됨) |
+| 버전 | `v1.1.0-6d362f6-hb7` |
+| md5 | `ada70d26af12f6f32edf6d2b30e9d7cf` |
+| sha256 | `c0fbbf0c180f4210a04df08a7a62d73c68180b9c9f22b4649198a61bdc5f1e9c` |
+| 원본 | [libretro/gpsp](https://github.com/libretro/gpsp) 커밋 `6d362f6`(2026-12-14) |
 | 라이선스 | GPL-2.0-or-later |
 | 시험한 기기 | Anbernic RG35XX Pro · KNULLI, Anbernic RG DS Plus |
 
@@ -35,6 +35,11 @@ RG35XX Pro(KNULLI, aarch64 리눅스)에 실제로 들어간 최종판이에요.
 - **루비 ↔ 사파이어 통신 케이블(`mul_poke`):** 교환방에 앉아 상대를 기다리면 10초쯤 뒤에 통신 오류로 끊기던 것을 고쳤어요(`0004`). 파이어레드 · 리프그린 · 에메랄드는 무선 모드라 원래 괜찮았어요.
 - **포켓몬 Éclat Pourpre가 흰 화면에서 멈추던 것**을 고쳤어요(내장 오픈 바이오스를 쓸 때). 원본이 12월에 바꾼 것(`21aa8dd`)이 원인이라 `0005`로 되돌렸어요.
 
+### hb7 (2026-12-29)
+
+- **엉뚱한 상대에게 붙거나 끝없이 기다리던 것(`0007`).** 우리가 낸 잘못이에요. `0002`가 "어느 기기에 연결을 부탁했는지"를 기억하는 줄을 지웠거든요. 그래서 게임 안 리더가 넷플레이 방장이 아닌 쪽일 때, 연결하는 도중에 리더가 나가면 상대 게임이 계속 기다렸어요. 다른 기기가 늦게 보낸 답을 맞는 답으로 받을 수도 있었어요.
+- **원본이 12월 말에 고친 것(`0006` · `0008`):** 매 박자마다 넘치는 소리 타이머 때문에 코어가 멈추지 않아요. 저장한 상태가 저장한 그 자리에서 정확히 이어지고, 상태에 든 DMA 네 개를 모두 검사해요. 내장 나눗셈 코드를 처음 쓰기 전에 명령 캐시도 비워요.
+
 ## 무엇을 하나
 
 GBA 포켓몬 파이어레드 · 리프그린 · 에메랄드는 **무선 어댑터**(Wireless Adapter)로 교환 · 배틀을 해요.
@@ -43,18 +48,18 @@ gpSP는 이 어댑터를 흉내 내고, RetroArch 넷플레이로 두 기기를 
 원본 gpSP는 와이파이 지연(수십 ~ 수백 ms, 가끔 0.5초 멈춤)이 있으면 **교환 중 통신 오류**가 났어요.
 어댑터가 몇 ms 안에 답한다고 가정하는데 넷플레이는 훨씬 느리고, 받은 패킷을 담는 줄이 4칸뿐이라 한꺼번에 오면 버렸기 때문이에요.
 
-이 판은 세 단계로 고쳤어요.
+이 판은 네 단계로 고쳤어요.
 
 1. **v1:** 시간 제한을 1.2초로 늘려서 통신 오류는 없앴지만, 게임 안 리더가 답을 1.2초씩 기다려 **교환방이 많이 느려졌어요**(흔들릴 때 리더가 손님의 0.2배 속도).
 2. **v2:** 답 기다림은 게임 원래 값으로 되돌리고, 패킷 줄을 128칸으로 늘려 늦은 답을 버리지 않게 했어요. 끊김은 남은 패킷을 다 읽은 뒤에 반영해요.
 3. **v3:** 기다리는 동안의 받기 호출을 줄이고, 밀린 손님 줄을 따라잡게 해서 **프레임 드랍 · 답답함**을 줄였어요.
-4. **hb5 · hb6(이 판):** v3 그대로에, 원본이 12월에 넣은 안전 고침과 "상대가 말없이 사라졌을 때" 정리를 더했어요. hb6은 위에 적은 두 가지를 더 고쳤어요.
+4. **hb5 ~ hb7(이 판):** v3 그대로에, 원본이 12월에 넣은 안전 고침과 "상대가 말없이 사라졌을 때" 정리를 더했어요. hb6과 hb7은 위에 적은 것을 더 고쳤어요.
 
 두 기기가 모두 v3일 때 효과가 가장 커요. 옛 판(순정 · v1 · v2)과 섞여도 붙기는 해요.
 
 ## 무엇을 고쳤나
 
-이 폴더의 패치는 `rfu.c` · `cpu_threaded.c` · `serial_proto.c`와 오픈 바이오스(`bios/`)를 건드려요. 아래 "v2" · "v3" 묶음은 둘 다 `0002`에 들어 있어요.
+이 폴더의 패치는 `rfu.c` · `cpu_threaded.c` · `serial_proto.c`와 오픈 바이오스(`bios/`)를 건드리고, hb7부터는 소리 · 메모리 · 상태 저장 코드도 건드려요. 아래 "v2" · "v3" 묶음은 둘 다 `0002`에 들어 있어요.
 
 - **0001 arm64 리눅스 캐시 맞춤** — `platform_cache_sync`에서 `dc cvau → dsb ish → ic ivau → dsb ish; isb` 전체 순서를 직접 해요.
   zig로 빌드하면 `__clear_cache`에 `DSB ISH`가 빠져 Cortex-A53이 새로 만든 다이나렉 코드를 옛 캐시(0 = UDF)로 읽고 SIGILL이 났어요. 이 판은 zig로 지었기 때문에 꼭 필요해요. gcc로 빌드해도 해롭지 않아요.
@@ -77,16 +82,23 @@ gpSP는 이 어댑터를 흉내 내고, RetroArch 넷플레이로 두 기기를 
   - 내용보다 짧은 방 알림(BROADCAST)은 무시해요.
 - **0004 포켓몬 3세대 통신 케이블 모드(hb6)** — gpSP는 손님 쪽 게임에 한 프레임에 한 개보다 조금 빠르게 패킷을 넘겨요. 멈칫한 뒤에 따라잡으라고요. 그런데 교환방에서는 게임이 한 프레임에 딱 하나만 읽어서, 게임 안의 50칸짜리 줄이 가득 차 끊겼어요. 이제 비어 있지 않은 패킷이 프레임보다 8개까지만 앞서가요(`MAX_UNREAD_PACKETS`).
 - **0005 오픈 바이오스(hb6)** — 바이오스 호출이 끝날 때마다 `r3`를 다시 되돌려 놓아요. 원본 `21aa8dd`는 `Div`가 `r3`로 값을 돌려주게 하려고 이것을 뺐는데, 다른 호출까지 망가진 `r3`를 게임에 넘기게 됐어요. `Div` 값은 다이나렉이 스스로 계산하므로 이 판에서 잃는 것은 없어요.
+- **0006 소리(hb7)** — 원본 [`e887ade`](https://github.com/libretro/gpsp/commit/e887ade). 매 박자마다 넘치는 타이머는 한 걸음의 크기가 0이 되어서, 소리 코드가 샘플 끝에 닿지 못하고 프런트엔드가 멈췄어요.
+- **0007 연결하는 동안의 상대(hb7)** — 연결을 부탁할 때 상대 기기의 번호를 함께 적어 두고, 그 기기의 답만 받아요. 그 기기가 나가면 바로 실패로 끝내요. 3보다 큰 자리 번호는 거절해요. 우리 `0002`가 지웠던 줄을 바로잡은 것이에요.
+- **0008 상태와 명령 캐시(hb7)** — 원본의 고침 셋([`6a3fc07`](https://github.com/libretro/gpsp/commit/6a3fc07), [`9b1da97`](https://github.com/libretro/gpsp/commit/9b1da97), [`ca24b56`](https://github.com/libretro/gpsp/commit/ca24b56))이에요. 옛 판으로 저장한 상태도 그대로 열려요.
 
-패치된 코드 속 `hb_` · `HB_`로 시작하는 이름과 `hanbang` · `한방`이라는 글자(판 글자 `6d362f6-hb6`의 `hb` 포함)는 '여기를 고쳤다'는 우리 표시일 뿐이에요. 패치 안의 주석은 한국어이고 같은 표시가 들어 있어요. 패치 · 바이너리 · 스크립트가 서로 맞도록 모두 그대로 뒀어요.
+패치된 코드 속 `hb_` · `HB_`로 시작하는 이름과 `hanbang` · `한방`이라는 글자(판 글자 `6d362f6-hb7`의 `hb` 포함)는 '여기를 고쳤다'는 우리 표시일 뿐이에요. 패치 안의 주석은 한국어이고 같은 표시가 들어 있어요. 패치 · 바이너리 · 스크립트가 서로 맞도록 모두 그대로 뒀어요.
 
 ### 확인한 것
 
-- **이 판(hb6, 바탕 `6d362f6`)**, 2026-12-25
+- **hb7(바탕 `6d362f6`)**, 2026-12-29
+  - RG35XX Pro 두 대, 와이파이: 파이어레드 무선 교환을 했어요. 이번에는 넷플레이 손님 쪽이 게임 안 리더를 맡았어요. 둘이 트레이드센터에 들어가 교환이 끝까지 됐고, 두 게임 모두 목록으로 돌아왔어요. 이 교환은 `0008` 가운데 나눗셈 코드의 캐시 비우기만 빠진 빌드로 했어요. 릴리스에 든 파일에는 들어 있어요.
+  - 맥에서 코어 두 개를 이어 파이어레드 교환을 처음부터 끝까지 여섯 번 했어요. hb7끼리, hb7과 hb6을 양쪽으로 섞은 짝, 지연 20 ~ 60ms, 지연 20 ~ 300ms에 0.5초 멈춤까지 섞은 조건이에요. 모두 교환이 저장됐고 통신 오류와 버린 패킷은 없었어요.
+  - 우리 목록의 포켓몬 게임을 RG35XX Pro에서 버튼을 아무렇게나 누르며 2,904장씩 돌렸더니, 모든 장의 그림이 hb6과 같았어요.
+- **hb6(바탕 `6d362f6`)**, 2026-12-25
   - RG DS Plus 두 대, 와이파이: 포켓몬스터 루비 ↔ 사파이어 케이블 교환(`mul_poke`). 사파이어가 교환방에 앉아 5분쯤 기다리는 동안 루비가 계속 돌아다녔는데 통신 오류가 없었고, 이어서 교환도 끝까지 됐어요.
   - RG35XX Pro 두 대, 와이파이: 파이어레드(방장) ↔ 리프그린 무선 교환. 교환방에 100초 넘게 있는 동안 게임 시간이 실제 시간의 0.983배로 흘렀고, 교환이 두 기기에서 끝까지 됐어요.
   - 같은 두 고침을 넣은 빌드로 RG DS Plus에서 GBA 게임 307개를 켜 봤고 모두 켜졌어요. Éclat Pourpre도 들어 있어요.
-- **hb5(바탕 `6d362f6`)** — 무선 코드는 이 판과 같아요.
+- **hb5(바탕 `6d362f6`)** — 무선 코드는 hb6과 같아요.
   - RG35XX Pro 두 대(2026-12-25): 포켓몬스터 파이어레드(방장) ↔ 리프그린, 와이파이. 유니온 룸에서 방이 보이고, 트레이드 센터에 둘이 들어가 포켓몬 한 마리씩 교환이 끝까지 됐어요. 연결한 채 60초 동안 두 기기 모두 게임 시간이 실제 시간의 0.985배(초당 59.1프레임)로 흘렀어요.
   - 연결 중에 한 기기의 게임을 그냥 꺼 봤어요. 남은 기기는 멈추지 않고 게임의 "통신 에러" 화면을 보여 준 뒤 게임으로 돌아왔어요.
 - **앞 판(hb4, 바탕 `5819380`)** — 줄과 기다림 코드는 이 판과 같아요.
@@ -150,9 +162,13 @@ RG35XX Pro에 우리가 한 방식이에요. 환경이 다르면 자리와 이�
 
 기기에 넣은 파일을 지은 방식 그대로예요. 맥(arm64)에서 zig 0.15.2로 aarch64 리눅스(glibc 2.17)용을 지었어요. make 값은 원본 libretro 빌드와 같은 `platform=unix CPU_ARCH=arm64 HAVE_DYNAREC=1 MMAP_JIT_CACHE=1`이에요.
 
+아래 명령을 파일(예: `build.sh`)로 저장해 `sh build.sh` 로 돌리세요. 한 줄이라도 실패하면 거기서 멈춰서, 패치가 안 얹혔는데 빌드로 넘어가는 일이 없어요.
+
 ```sh
+set -e        # 한 줄이라도 실패하면 거기서 멈춰요
+
 # 패치(이 저장소)
-git clone https://github.com/Squirbie/handheld-link-cores.git
+git clone --depth 1 https://github.com/Squirbie/handheld-link-cores.git
 CORE="$PWD/handheld-link-cores/cores/gba-gpsp-rfu"
 
 # 기준 커밋의 원본
@@ -161,9 +177,12 @@ cd gpsp
 git checkout 6d362f608b1ea758062c8a0720f921946229ecf6
 
 # (가) 개별 패치를 차례대로
-for p in $(grep -v '^#' "$CORE/patches/series"); do git apply "$CORE/patches/$p"; done
+while read -r p; do
+  case "$p" in ''|'#'*) continue ;; esac
+  git apply "$CORE/patches/$p" || exit 1
+done < "$CORE/patches/series" || exit 1
 # (나) 또는 한 덩어리(둘 다 하지 마세요)
-# git apply "$CORE/patches/all-in-one/gpsp-rfu-hb6-vs-6d362f6.patch"
+# git apply "$CORE/patches/all-in-one/gpsp-rfu-hb7-vs-6d362f6.patch"
 
 # zig 를 C 컴파일러로 감싸기(경로에 빈칸이 없어야 해요)
 printf '#!/bin/sh\nexec zig cc -target aarch64-linux-gnu.2.17 "$@"\n' > /tmp/zcc
@@ -171,7 +190,7 @@ printf '#!/bin/sh\nexec zig c++ -target aarch64-linux-gnu.2.17 "$@"\n' > /tmp/zc
 chmod +x /tmp/zcc /tmp/zcxx
 
 make -j8 platform=unix CPU_ARCH=arm64 HAVE_DYNAREC=1 MMAP_JIT_CACHE=1 CC=/tmp/zcc CXX=/tmp/zcxx \
-  SHARED="-shared -s -Wl,--version-script=link.T" GIT_VERSION='"6d362f6-hb6"'
+  SHARED="-shared -s -Wl,--version-script=link.T" GIT_VERSION='"6d362f6-hb7"'
 # 결과: ./gpsp_libretro.so  (다이나렉 포함, strip 됨)
 ```
 
@@ -182,14 +201,15 @@ make -j8 platform=unix CPU_ARCH=arm64 HAVE_DYNAREC=1 MMAP_JIT_CACHE=1 CC=/tmp/zc
 ### 다시 만들 수 있는지
 
 - 원본 `6d362f6`의 트리 해시는 `13b67727c4b099e0edd4559ef215894088081894`이에요.
-- git apply 차례 · git apply 한 덩어리, 두 방식 모두 같은 트리 `1d4c774b3f10a08713aafee8b8d14f6f8ae575c8`이 나와요. 이때 `rfu.c`의 md5는 `99514dba02256001977944cd3af8738c`예요.
-- 서로 다른 작업 폴더 두 곳에서 위 명령으로 지으니 **두 .so가 바이트까지 같았어요**(sha256 `1ebb7336…`). 기기에 넣은 것도 이 파일이에요.
+- git apply 차례 · git apply 한 덩어리, 두 방식 모두 같은 트리 `5b81181d52de2a4ea7fdf2900119856400b4d7d1`이 나와요. 이때 `rfu.c`의 md5는 `92d03ba316c4cdc5c8bd6effabd66a62`예요.
+- 서로 다른 작업 폴더 두 곳에서 위 명령으로 지으니 **두 .so가 바이트까지 같았어요**(sha256 `c0fbbf0c…`). 기기에 넣은 것도 이 파일이에요.
+- 빈 폴더에서 시작하세요. 위의 옵션 없이 `make clean`을 하면 오브젝트 파일 몇 개가 남아서 다음 빌드에 섞여요.
 - zig 판이 다르면(예: 0.17) 바이트는 달라져요.
 - 앞 바탕(`5819380`)용 패치 · 설명은 릴리스 `2026.11.24.2` 꼬리표, 더 옛 바탕(`4caf7a1`)용은 `2026.11.18` 꼬리표의 저장소에 그대로 있어요.
 
 ## 패치
 
-이 순서대로 얹어요. `patches/series`에 같은 순서가 적혀 있어요. 한 덩어리로 쓰려면 `patches/all-in-one/gpsp-rfu-hb6-vs-6d362f6.patch` 하나만 쓰세요(개별 패치와 같이 쓰면 두 번 얹혀요).
+이 순서대로 얹어요. `patches/series`에 같은 순서가 적혀 있어요. 한 덩어리로 쓰려면 `patches/all-in-one/gpsp-rfu-hb7-vs-6d362f6.patch` 하나만 쓰세요(개별 패치와 같이 쓰면 두 번 얹혀요).
 
 기준: libretro/gpsp 커밋 `6d362f608b1ea758062c8a0720f921946229ecf6`(2026-12-14), 트리 해시 `13b67727c4b099e0edd4559ef215894088081894`. 원본에는 RFU 흉내(`rfu.c`)와 넷패킷 방식이 이미 있고, 이 패치는 그 위의 견고성 고침이에요.
 
@@ -200,9 +220,12 @@ make -j8 platform=unix CPU_ARCH=arm64 HAVE_DYNAREC=1 MMAP_JIT_CACHE=1 CC=/tmp/zc
 | 3 | [`0003-rfu-bounds-and-disconnect-hb5.patch`](patches/0003-rfu-bounds-and-disconnect-hb5.patch) | 원본의 안전 고침 · 끊김 정리를 우리 줄에 맞춰 옮김 |
 | 4 | [`0004-serial-poke-slave-queue-hb6.patch`](patches/0004-serial-poke-slave-queue-hb6.patch) | 포켓몬 3세대 통신 케이블 모드: 교환방에서 기다리다 끊기지 않게 |
 | 5 | [`0005-bios-restore-r3-after-swi-hb6.patch`](patches/0005-bios-restore-r3-after-swi-hb6.patch) | 오픈 바이오스: 호출마다 `r3` 되돌리기(원본 `21aa8dd` 취소) |
+| 6 | [`0006-sound-do-not-hang-if-a-timer-overflows-in-each-cycle.patch`](patches/0006-sound-do-not-hang-if-a-timer-overflows-in-each-cycle.patch) | 소리: 매 박자 넘치는 타이머에서 멈추지 않게(원본 `e887ade`) |
+| 7 | [`0007-rfu-remember-the-host-while-connecting.patch`](patches/0007-rfu-remember-the-host-while-connecting.patch) | 무선: 연결하는 동안 어느 기기에 부탁했는지 기억하기(`0002`를 바로잡음) |
+| 8 | [`0008-states-and-code-cache-from-upstream.patch`](patches/0008-states-and-code-cache-from-upstream.patch) | 상태가 정확히 이어지기, DMA 네 개 모두 검사, 나눗셈 코드의 캐시 비우기(원본) |
 
-- 다섯 개를 다 얹은 최종판(md5 `fd30403ef21df2dd50ef7ff042bf824a`)만 만들었어요.
-- 각 패치 머리말(`Subject` · `Origin` · 짧은 요약 · 설명)에 무엇을 왜 바꿨는지 있어요.
+- 릴리스의 파일에는 여덟 개가 모두 들어 있어요(md5 `ada70d26af12f6f32edf6d2b30e9d7cf`).
+- 각 패치 머리말에 무엇을 왜 바꿨는지 있어요.
 
 ## 원본에 보내기
 
@@ -213,10 +236,10 @@ make -j8 platform=unix CPU_ARCH=arm64 HAVE_DYNAREC=1 MMAP_JIT_CACHE=1 CC=/tmp/zc
   - 4칸 줄이 몰려 온 패킷을 버리던 것(지금은 32칸 돌림 줄).
   - 상대가 말없이 사라져도 연결이 남던 것.
 - 남아 있는 것
-  - 현재 상대가 아닌 기기의 패킷도 받아들여요. 보낸 기기 확인만 떼어 [libretro/gpsp#294](https://github.com/libretro/gpsp/pull/294)로 보냈고, 원본이 12월 25일에 [`d3f32e4`](https://github.com/libretro/gpsp/commit/d3f32e4) 로 받아들였어요. 바탕을 새로 옮길 때까지는 우리 `0002`에 같은 확인이 들어 있어요.
+  - 현재 상대가 아닌 기기의 패킷도 받아들여요. 보낸 기기 확인만 떼어 [libretro/gpsp#294](https://github.com/libretro/gpsp/pull/294)로 보냈어요. 풀 리퀘스트는 닫혔고, 원본이 2026-12-25 에 같은 확인을 따로 커밋했어요([`d3f32e4`](https://github.com/libretro/gpsp/commit/d3f32e4)). 바탕을 새로 옮길 때까지는 우리 `0002`에 같은 확인이 들어 있어요.
   - `NET_RFU_DISCONNECT`가 아직 안 읽은 패킷까지 바로 지워요.
   - 시간 제한은 게임 값 그대로예요. 와이파이 지연을 무선 신호 손실로 보기 쉬워요.
-- 케이블 통신 박자(`0004`)는 [libretro/gpsp#314](https://github.com/libretro/gpsp/pull/314) 로 보냈고, 원본이 2026-12-25 에 시험까지 붙여 받아들였어요([`2fa6a6b`](https://github.com/libretro/gpsp/commit/2fa6a6bd)). 오픈 바이오스 고침(`0005`)은 아직 보내지 않았어요.
+- 케이블 통신 박자(`0004`)는 [libretro/gpsp#314](https://github.com/libretro/gpsp/pull/314) 로 보냈어요. 이것도 풀 리퀘스트는 닫혔고, 원본이 2026-12-25 에 시험까지 붙여 따로 커밋했어요([`2fa6a6b`](https://github.com/libretro/gpsp/commit/2fa6a6bd)). 오픈 바이오스 고침(`0005`)은 아직 보내지 않았어요.
 - 우리 1.2초 시간 제한 · 줄 길이 알림(ACK 넷째 칸)은 시험한 와이파이 환경에 맞춘 값이고 규약을 건드려서 보내지 않았어요.
 
 ## 라이선스

@@ -9,3 +9,7 @@ Pokemon Black (K)	pkm5
 Pokemon White (K)	pkm5
 Pokemon Black 2(K)	pkm5
 Pokemon White 2(K)	pkm5
+Digimon Story - Moonlight (K)	dgs1
+Digimon Story - Sunburst (K)	dgs1
+Digimon Story - Super Xros Wars - Blue (K)	dgsx
+Digimon Story - Super Xros Wars - Red (K)	dgsx

@@ -4,7 +4,7 @@
 
 원본에 들어가면 모두에게 좋은 버그 고침과, 바로 보낼 PR 글(영어)을 모았어요.
 2026-10-29 에 "보낸 것" 표의 고침을 원본 최신판에 맞춰 다시 떼어 빌드한 뒤 보냈어요. 보낸 것 · 아직인 것 모두 초안은 아래에 남겨요.
-원본과 견준 날: 2026-12-25 · 보낸 것의 상태를 확인한 날: 2026-12-27.
+원본과 견준 날: 2026-12-25 · 보낸 것의 상태를 확인한 날: 2026-12-29.
 
 ## 보낸 것
 
@@ -24,13 +24,14 @@
 | [libretro/mame2003-plus-libretro#2262](https://github.com/libretro/mame2003-plus-libretro/pull/2262) | 메모리를 0 에서 시작해서 켤 때마다 상태가 달라지지 않게 | 받아들여짐 (12-27) |
 | [libretro/mame2003-plus-libretro#2261](https://github.com/libretro/mame2003-plus-libretro/pull/2261) | `puzznic` 보호 칩 답 길이를 개수로 | 받아들여짐 (12-25, [`ebedfe6`](https://github.com/libretro/mame2003-plus-libretro/commit/ebedfe6d)) |
 | [libretro/libretro-fceumm#670](https://github.com/libretro/libretro-fceumm/pull/670) | FS005 작업용 램 $5000~$5FFF 읽기 | 받아들여짐 (12-27). 원본이 레지스터가 없는 $5xxx 주소에 쓰는 경우까지 [`deda449`](https://github.com/libretro/libretro-fceumm/commit/deda449) 로 더 고침 |
-| [libretro/gpsp#314](https://github.com/libretro/gpsp/pull/314) | 포켓몬 케이블 통신에서 손님 대기줄이 넘치지 않게 박자 맞추기 | 받아들여짐 (12-25, [`2fa6a6b`](https://github.com/libretro/gpsp/commit/2fa6a6bd)) |
+| [libretro/gpsp#314](https://github.com/libretro/gpsp/pull/314) | 포켓몬 케이블 통신에서 손님 대기줄이 넘치지 않게 박자 맞추기 | 닫힘 (12-25). 원본이 같은 내용을 자기 커밋 [`2fa6a6b`](https://github.com/libretro/gpsp/commit/2fa6a6bd) 로 넣었어요 |
 | [libretro/blueMSX-libretro#212](https://github.com/libretro/blueMSX-libretro/pull/212) | 끌 때 SRAM 저장 · WD2793 이름 | 닫음 (12-25, 디스크 고침은 [`64b460c`](https://github.com/libretro/blueMSX-libretro/commit/64b460c)로 원본에 들어감 · SRAM 저장은 원본이 #209 로 먼저 고침) |
 | [libretro/blueMSX-libretro#215](https://github.com/libretro/blueMSX-libretro/pull/215) | 상태를 불러온 뒤 PAC · MegaFlashROM SCC · SCC+ 카트리지의 칸 되돌리기 | 열려 있음 (12-27) |
-| [libretro/gpsp#294](https://github.com/libretro/gpsp/pull/294) | 무선 어댑터 길이 · 보낸 기기 확인 | 받아들여짐 (12-25, [`d3f32e4`](https://github.com/libretro/gpsp/commit/d3f32e4) · 보낸 기기 확인. 길이 검사는 원본이 먼저 넣음) |
+| [libretro/gpsp#294](https://github.com/libretro/gpsp/pull/294) | 무선 어댑터 길이 · 보낸 기기 확인 | 닫힘 (12-25). 원본이 보낸 기기 확인을 자기 커밋 [`d3f32e4`](https://github.com/libretro/gpsp/commit/d3f32e4) 로 넣었어요. 길이 검사는 원본이 먼저 넣었어요 |
 | [knulli-cfw/knulli-linux#153](https://github.com/knulli-cfw/knulli-linux/pull/153) | MAME 2010 에서 한 번 누른 것이 두 버튼으로 들어가던 총 버튼 겹침 끄기 | 열려 있음 (12-26) |
 | [knulli-cfw/knulli-linux#157](https://github.com/knulli-cfw/knulli-linux/pull/157) | 절전: 깨우는 시계가 빨리 가도 정한 시간이 지나면 꺼지게 | 저희가 닫음 (12-27). 4.9 커널에서만 시험했고, 개발판의 5.15 커널에는 시계가 하나뿐이라 해당되지 않아 보여요 |
 | [libretro/mame2010-libretro#178](https://github.com/libretro/mame2010-libretro/pull/178) | 화면 바탕을 '다 그렸음'으로 표시하는 조건의 줄 · 칸 바뀜 고침 | 열려 있음 (12-25) |
+| [libretro/RetroArch#20430](https://github.com/libretro/RetroArch/pull/20430) | 넷플레이: 기다리던 손님이 리셋을 받으면 한 장 뒤처진 채로 남던 것([`frontend/retroarch-netplay`](frontend/retroarch-netplay/README.ko.md) 의 패치 0002) | 열려 있음 |
 | [beebono/DSperate#34](https://github.com/beebono/DSperate/pull/34) | IPC FIFO 박자(펌웨어 없을 때 흰 화면) | 받아들여짐 (10-29) |
 
 준비만 하고 안 연 것: melonDS DS(기여 규칙이 PR 글을 사람이 직접 쓰라고 해요) — 가지 [`netpacket-wallclock-timeout`](https://github.com/Squirbie/melonds-ds/tree/netpacket-wallclock-timeout).
@@ -104,11 +105,16 @@
 
 ## 보내지 않는 것
 
-- `arcade-mahjong-pad` — 프런트엔드 쪽 패드 → 키보드 대체 문제라 우리 기기 단추에 맞춘 외부 래퍼로 풀었고, 원본 코어에 고칠 곳이 없어요. 2026-10-29 소스 확인: FBNeo 레트로아크 입력은 마작 키를 키보드 키로만 묶고 1P 에게만 줘요(retro_input.cpp, 주석이 finalburnneo/FBNeo#2117 을 가리킴). 원본에 같은 기능은 없지만 보낼 패치도 없어요.
+- `arcade-mahjong-pad` — 프런트엔드 쪽 패드 → 키보드 대체 문제라 우리 기기 버튼에 맞춘 외부 래퍼로 풀었고, 원본 코어에 고칠 곳이 없어요. 2026-10-29 소스 확인: FBNeo 레트로아크 입력은 마작 키를 키보드 키로만 묶고 1P 에게만 줘요(retro_input.cpp, 주석이 finalburnneo/FBNeo#2117 을 가리킴). 원본에 같은 기능은 없지만 보낼 패치도 없어요.
 - `gba-mgba-dual` — 원본에 보낼 만한 독립 버그 고침이 아니에요. 핵심(0001 ~ 0005)은 tangobattle/mgba 의 협력식 lockstep 코드이고, 나머지 고침은 그 코드와 새 libretro 앞단(mgba_dual) 위에서만 뜻이 있어요. 각자 세이브 · 짝 게임 · 싱글팩은 KNULLI 도우미 스크립트에 기대는 우리 기기용 기능이고, 상태 형식의 예약 칸(VRAM 경합 마스크 등)을 써서 순정 mGBA 와 상태가 호환되지 않아요. 굳이 제안한다면 tangobattle/mgba 쪽에 링크 박자(SD 선 · 시작 비트 0) 고침 정도예요.
-- `gba-gpsp-rfu` — 2026-12 에 원본이 패킷 길이 검사 · 32칸 돌림 줄 · 상대가 사라졌을 때 정리를 스스로 넣었어요. 남은 분명한 버그(지금 상대가 아닌 기기의 패킷 수용)는 libretro/gpsp#294 로 보냈고 12월 25일에 받아들여졌어요. hb6 의 통신 박자 고침(0004)은 #314 로 같은 날 받아들여졌고, 오픈 바이오스 고침(0005)은 아직 보내지 않았어요. 나머지(1.2초 시간 제한 · 줄 길이 알림)는 우리 와이파이에 맞춘 값이라 보내지 않아요.
+- `gba-gpsp-rfu` — 2026-12 에 원본이 패킷 길이 검사 · 32칸 돌림 줄 · 상대가 사라졌을 때 정리를 스스로 넣었어요. 남은 분명한 버그(지금 상대가 아닌 기기의 패킷 수용)는 libretro/gpsp#294 로 보냈고, 원본이 12월 25일에 같은 내용을 자기 커밋으로 넣었어요. hb6 의 통신 박자 고침(0004)도 #314 로 보낸 것을 같은 날 원본이 자기 커밋으로 넣었고, 오픈 바이오스 고침(0005)은 아직 보내지 않았어요. 나머지(1.2초 시간 제한 · 줄 길이 알림)는 우리 와이파이에 맞춘 값이라 보내지 않아요.
 - `gg-genesisplusgx-dual` — 한 기기 안에 코어 두 벌(ggA_/ggB_)과 케이블 모델을 얹는 구성 전용 기능이라 상류 코어(한 대 에뮬)에 넣을 단독 버그 고침이 아니에요. 확장 포트 통신은 두 인스턴스를 잇는 프런트엔드가 있어야 쓸 수 있어 받아 줄 가능성이 낮고, 옵션 글 ';' → ',' 수정(패치 0003)은 우리 옵션 이름에만 해당돼요.
 - `md-genesisplusgx` — 원작자가 같은 종류의 고침을 담은 PR([ekeeke/Genesis-Plus-GX#672](https://github.com/ekeeke/Genesis-Plus-GX/pull/672))을 닫으면서, 상태가 똑같이 이어지는 것은 libretro 판의 일이고 AI 로 만든 PR 은 그만 보내 달라고 했어요. 그 뜻을 따라 보내지 않고 이 저장소에만 둬요.
-- `ps1-pcsx-rearmed` — 저희 바탕이 1,266커밋 앞의 것이에요. 원본의 지금 코드에 타이머 고침만 넣어서는 어긋남이 멈추지 않아서, 상태 패치의 나머지를 먼저 옮겨야 해요.
+- `ps1-pcsx-rearmed`: 저희 바탕이 원본보다 1,266커밋 앞의 것이에요. 상태 고침을 2026년 10월 소스에 맞춰 옮긴 것이 `newer-base/` 에 있고, 보내지는 않았어요.
+- `ds-melonds-lan`, `ds-bananads-wireless`: LAN 같이하기 소스 패치예요. 보내지 않았어요.
+- `md32x-picodrive`: 보내지 않았어요.
+- `arcade-mame2010`: 타일맵 오타만 보냈어요([#178](https://github.com/libretro/mame2010-libretro/pull/178)). 저희 1번 패치와 같은 빌드 고침은 Rafael Ieda 님이 [#176](https://github.com/libretro/mame2010-libretro/pull/176) 으로 보내 두셨어요. 나머지는 보내지 않았어요.
+- `arcade-mame2003-plus/newer-base`: 원본 `dff0ba6`(2026년 12월)에 맞춘 패치 22장이 따로 있어요. 0014 는 이미 받아들여진 저희 #2261 이고, 0022 의 일부는 원본 #2264 에서 가져왔어요. 나머지는 보내지 않았어요.
+- `frontend/retroarch-netplay`: 패치 0001 · 0003 · 0004 는 보내지 않았어요.
 - `nes-fceumm-mapper14` — 63643ba 의 옛 구현(src/mappers/mapper014.c)에서는 분명한 결함(작업용 램 없음 · $6000~$7FFF 쓰기를 레지스터가 가로챔)이었지만, 원본이 그 뒤에 파일을 src/boards/14.c 로 옮기고 매퍼 14 를 asic_mmc3.h 기반 새 구현으로 다시 써서(2026-10-11 ac0d00a 확인) 이 패치는 더 걸리지 않아요. 새 구현에서도 같은 한글 롬이 검은 화면이면 그때 새 코드에 맞춰 작은 PR 이나 이슈로 보내면 돼요.
 - `dos-dosbox-pure-ipx` — 기기에서 난 꺼짐의 원인 줄을 확정하지 못했고(순정은 맥/VM 34세션에서 재현 안 됨) 넷플레이를 시작하면 돌던 DOS 가 다시 켜지는 동작 변경이라, RG35XX + RetroArch 1.22.2 에 맞춘 우회에 가까워요. 함께 있던 NULL 읽기 막기(control == NULL)는 원본이 이미 넣었어요(개발 때 확인: 2026-02-05 77061c2).

@@ -1,0 +1,39 @@
+Subject: [PATCH 10/15] BananaDS: wifi.local_tos, the wireless session's
+ packets marked as voice
+
+The setting (on) for the melonDS patch "the session's socket marked DSCP EF": Linux sends those packets from Wi-Fi's
+voice queue (AC_VO), for a steadier round trip through the router. off: no setsockopt at all.
+---
+ bananads/docs/SETTINGS.md | 1 +
+ bananads/src/emu.cpp      | 6 ++++++
+ 2 files changed, 7 insertions(+)
+
+diff --git a/bananads/docs/SETTINGS.md b/bananads/docs/SETTINGS.md
+index 89ff812..e9e1cc5 100644
+--- a/bananads/docs/SETTINGS.md
++++ b/bananads/docs/SETTINGS.md
+@@ -139,6 +139,7 @@ key can also come from the environment as `BANANADS_<KEY>` (dots become undersco
+ | `wifi.local_horizon_us` | `512` | `wifi.local_horizon`: a promise at most this often, of the DS's clock (us) |
+ | `wifi.local_cpu` | `top` | while this handheld's DS wireless and another's are both on (linked): `top` the CPU at its top clock (`cpugov.max_khz`) and those frames not counted against any clock (they wait on the network: a strike would cost the game played alone). `auto`: the governor as always |
+ | `wifi.local_latency_us` | `100` | while linked: the cores held out of idle states slower than this to leave (PM QoS, as `power.cpu_latency_us`; the A55s' deepest takes 220 us, and each exchange wakes both handhelds). `0`: off |
++| `wifi.local_tos` | `on` | the local wireless's packets to the other handheld (UDP 7064: the DS's wireless frames, the session's commands) marked as voice, DSCP EF (IPv4 TOS 0xB8, and priority 6): the Wi-Fi sends them in its voice queue (802.11 AC_VO), ahead of other traffic and with shorter waits for the air, and a router that honours the mark (WMM) does the same on the way to the other handheld. Small packets, tens to a couple of hundred a second; the discovery broadcast (UDP 7063) is not marked. The log says `LAN: the session's socket (UDP …) marked as voice: TOS 0xB8 (read back 0xB8)` at each session. `off`: not marked |
+ | `mic.source` | `device` | `device` (ALSA or SDL capture) or `none` (only the menu's Blow) |
+ | `mic.device` | `default` | the ALSA capture device |
+ | `mic.gain` | `10` | the mic's samples multiplied by this before the gate, its meter and the game (clipped at full scale for the game only). The RG DS Plus's rk817 gives a voice at about -40 dBFS, which the gate never let through (BananaOS #14); melonDS Android uses 10 the same way. `1`: the mic as it is |
+diff --git a/bananads/src/emu.cpp b/bananads/src/emu.cpp
+index cd20db6..70230c5 100644
+--- a/bananads/src/emu.cpp
++++ b/bananads/src/emu.cpp
+@@ -206,6 +206,12 @@ void Emu::setup_local() {
+     // ENet acks the frames, the client's packets 36 -> 93 a second; the race the same at 5 and 10 ms round trips, ~1 fps
+     // less at 17 ms, within the Mac's noise)
+     lan.SetResend(cfg_.flag("wifi.local_resend", true));
++    // wifi.local_tos (on): the session's packets (UDP 7064, the DS's wireless frames) marked as voice, DSCP EF (IPv4 TOS
++    // 0xB8): the Wi-Fi sends them in its voice queue (AC_VO), ahead of a download's and with shorter waits for the air,
++    // and a router that honours the mark does the same toward the other handheld (melonDS LAN.cpp, "the voice mark").
++    // Not the discovery broadcast. (the round trip between the two handhelds, 15-34 ms through the router, is what
++    // holds the frame rate down; the mark asks the router to hurry these, it changes nothing in the game)
++    lan.SetLocalTOS(cfg_.flag("wifi.local_tos", true) ? 0xB8 : 0);
+     local_stats_on_ = cfg_.flag("wifi.local_stats", true);
+     std::string nick = cfg_.str("firmware.nickname", "BananaDS");
+     bool ok = false;

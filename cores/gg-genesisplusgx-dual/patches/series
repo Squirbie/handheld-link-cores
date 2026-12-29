@@ -1,0 +1,5 @@
+# Apply on libretro/Genesis-Plus-GX 302fe82fccbe2e036c3e13891db6513982a497ac in this order (git apply)
+0001-GG-Dual-Gear-to-Gear-link-hooks-line-stepped-SMS-GG-.patch
+0002-GG-Dual-plain-UART-serial-NMI-on-RX-ready-enable-edg.patch
+0003-GG-Dual-option-description-uses-comma-instead-of-semicolon.patch
+0004-GG-Dual-1.1-os4-guest-own-save.patch

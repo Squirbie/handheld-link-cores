@@ -1,0 +1,9 @@
+0001-build-path-default-slash.patch
+0002-save-states-engine.patch
+0003-save-states-cpu-and-sound-chips.patch
+0004-save-states-boards.patch
+0005-save-states-ram-over-rom-subsino.patch
+0006-save-states-goldstar.patch
+0007-speed-tilemaps-wait-loops-konami-gx.patch
+0008-speed-se3208-vrender0.patch
+0009-h8-flag-string-one-byte-too-short.patch

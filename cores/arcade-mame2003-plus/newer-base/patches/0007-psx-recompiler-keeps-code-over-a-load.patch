@@ -1,0 +1,148 @@
+PS1 boards: the recompiler keeps its code over a state load
+
+Every load threw all of the translated code away, and netplay loads a state many times a
+second. Only blocks whose code is different in the loaded RAM are dropped now.
+
+diff --git a/src/cpu/mips/psxjit.c b/src/cpu/mips/psxjit.c
+index 85fea82..1547c76 100644
+--- a/src/cpu/mips/psxjit.c
++++ b/src/cpu/mips/psxjit.c
+@@ -32,7 +32,9 @@
+     Blocks only run in kernel mode with the cache not isolated and no
+     load or branch pending. Only code in fast RAM is translated; writes
+     that touch translated code (CPU stores, DMA, driver patches) flush
+-    the translation cache, and so does a state load.
++    the translation cache. A state load drops the blocks whose code is
++    different in the loaded RAM (netplay loads a state many times a
++    second, with the same code in it).
+ 
+ ***************************************************************************/
+ 
+@@ -83,6 +85,10 @@ static int jit_enabled;
+ static struct jit_block *jit_table;
+ static UINT8 *jit_codemap;
+ static int jit_code_present;
++static UINT32 *jit_shadow;			/* the RAM words as they were translated, for those marked in the codemap */
++static const UINT8 *jit_shadow_base;	/* the RAM jit_shadow follows */
++static UINT32 jit_shadow_size;		/* in bytes */
++static int jit_shadow_partial;		/* code outside of it was translated: a state load flushes everything */
+ static UINT32 jit_flushes;
+ static size_t jit_code_bytes;		/* native code generated since the last flush */
+ static int jit_nomem_logged;
+@@ -117,10 +123,28 @@ static void jit_flush( void )
+ 	}
+ 	memset( jit_codemap, 0, JIT_CODEMAP_SIZE );
+ 	jit_code_present = 0;
++	jit_shadow_partial = 0;
+ 	jit_code_bytes = 0;
+ 	jit_flushes++;
+ }
+ 
++/* a block was translated from count words at host, in the fast RAM of size bytes at base */
++static void jit_shadow_set( const UINT8 *base, UINT32 size, const UINT8 *host, int count )
++{
++	if( !jit_shadow )
++	{
++		jit_shadow = malloc( size );
++		jit_shadow_base = base;
++		jit_shadow_size = jit_shadow ? size : 0;
++	}
++	if( base != jit_shadow_base || (size_t)( host - base ) + count * 4 > jit_shadow_size )
++	{
++		jit_shadow_partial = 1;
++		return;
++	}
++	memcpy( (UINT8 *)jit_shadow + ( host - base ), host, count * 4 );
++}
++
+ /*
+ 	A CPU store over translated code (self-modifying code: some games
+ 	patch an instruction of a routine every frame). Only the blocks that
+@@ -164,6 +188,57 @@ static void jit_invalidate_host( const void *host )
+ 	}
+ }
+ 
++/*
++	A loaded state rewrote RAM behind our back. While a block is valid the
++	words it was translated from are the same in RAM as in jit_shadow (a
++	write to them drops the block), so the marked words that differ now are
++	the ones to drop blocks for.
++*/
++#define JIT_POSTLOAD_MAX	256		/* changed words: more is new code, start again */
++
++static void jit_postload( void )
++{
++	UINT32 i, words = jit_shadow_size / 4;
++	int changed = 0;
++
++	if( !jit_code_present )
++	{
++		return;
++	}
++	if( jit_shadow_partial || !jit_shadow )
++	{
++		jit_flush();
++		return;
++	}
++	for( i = 0; i < words; i++ )
++	{
++		const UINT8 *host = jit_shadow_base + i * 4;
++		UINT32 g = jit_codemap_index( host );
++
++		/* eight unmarked words at a time */
++		if( ( g & 7 ) == 0 && words - i >= 8 )
++		{
++			UINT64 m;
++			memcpy( &m, &jit_codemap[ g ], 8 );
++			if( m == 0 )
++			{
++				i += 7;
++				continue;
++			}
++		}
++		if( jit_codemap[ g ] && *(const UINT32 *)(const void *)host != jit_shadow[ i ] )
++		{
++			if( ++changed > JIT_POSTLOAD_MAX )
++			{
++				jit_flush();
++				return;
++			}
++			jit_invalidate_host( host );
++			jit_shadow[ i ] = *(const UINT32 *)(const void *)host;
++		}
++	}
++}
++
+ /* called by the fast RAM write handlers */
+ static INLINE void psx_jit_check_write( const void *host )
+ {
+@@ -203,8 +278,12 @@ static void jit_exit( void )
+ 	jit_flush();
+ 	free( jit_table );
+ 	free( jit_codemap );
++	free( jit_shadow );
+ 	jit_table = NULL;
+ 	jit_codemap = NULL;
++	jit_shadow = NULL;
++	jit_shadow_base = NULL;
++	jit_shadow_size = 0;
+ 	jit_enabled = 0;
+ }
+ 
+@@ -1603,6 +1682,7 @@ static void jit_compile( struct jit_block *block, UINT32 pc )
+ 		{
+ 			jit_codemap[ jit_codemap_index( host + i * 4 ) ] = 1;
+ 		}
++		jit_shadow_set( region->base, region->end - region->start + 1, host, count );
+ 		jit_code_present = 1;
+ 	}
+ }
+@@ -1832,7 +1912,7 @@ void psxcpu_set_jit( int enable )
+ 		/* a loaded state rewrites RAM behind our back */
+ 		if( jit_enabled )
+ 		{
+-			state_save_register_func_postload( jit_flush );
++			state_save_register_func_postload( jit_postload );
+ 		}
+ 	}
+ 	else if( !enable && jit_table )

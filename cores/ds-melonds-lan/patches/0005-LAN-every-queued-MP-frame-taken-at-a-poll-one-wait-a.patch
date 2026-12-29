@@ -1,0 +1,262 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hanbang <hanbang@localhost>
+Date: Fri, 25 Dec 2026 03:19:58 +0900
+Subject: [PATCH 05/12] LAN: every queued MP frame taken at a poll, one wait a
+ round, none to a radio that is off
+
+After DSperate's hanbang patches (lanfix, hbguest2, hbmesh). enet_host_service hands back one packet a call while its
+queue holds any, without reading the socket or sending acks: one a poll left a backlog and the link timed out. All of
+them are taken now, in order. A CMD's replies share one wait. A frame goes once to each player, and not to one whose DS
+wireless is off. Off unless SetQueueFix.
+---
+ src/net/LAN.cpp | 72 ++++++++++++++++++++++++++++++++++++++++++-------
+ src/net/LAN.h   |  8 +++++-
+ 2 files changed, 69 insertions(+), 11 deletions(-)
+
+diff --git a/src/net/LAN.cpp b/src/net/LAN.cpp
+index 4ccbef5..7026a5b 100644
+--- a/src/net/LAN.cpp
++++ b/src/net/LAN.cpp
+@@ -113,6 +113,8 @@ LAN::LAN() noexcept : Inited(false)
+     HorizonOn = false;
+     HorizonUS = 512;
+     HorizonReset();
++    RadioOffMask = 0;
++    QueueFix = false;
+ 
+     FrameCount = 0;
+ 
+@@ -418,6 +420,7 @@ void LAN::EndSession()
+     Host = nullptr;
+     IsHost = false;
+     HorizonReset();  // (BananaDS) nothing of the horizon carries over to the next session
++    RadioOffMask = 0;
+ }
+ 
+ 
+@@ -581,6 +584,7 @@ void LAN::ProcessHostEvent(ENetEvent& event)
+ 
+                 RemotePeers[id] = event.peer;
+                 KeepAll(event.peer);
++                RadioOffMask &= ~(1 << id);  // (BananaDS) a new player in this slot
+             }
+             else
+             {
+@@ -600,6 +604,7 @@ void LAN::ProcessHostEvent(ENetEvent& event)
+             int id = player->ID;
+             RemotePeers[id] = nullptr;
+             HorizonForget(id);  // (BananaDS)
++            RadioOffMask &= ~(1 << id);
+ 
+             player->ID = 0;
+             player->Status = Player_None;
+@@ -665,6 +670,7 @@ void LAN::ProcessHostEvent(ENetEvent& event)
+                     if (!player) break;
+ 
+                     ConnectedBitmask |= (1 << player->ID);
++                    RadioOffMask &= ~(1 << player->ID);  // (BananaDS) its wireless is on: frames go to it again
+                 }
+                 break;
+ 
+@@ -675,6 +681,7 @@ void LAN::ProcessHostEvent(ENetEvent& event)
+                     if (!player) break;
+ 
+                     ConnectedBitmask &= ~(1 << player->ID);
++                    RadioOffMask |= (1 << player->ID);   // (BananaDS) its wireless is off: nothing goes to it
+                 }
+                 break;
+             }
+@@ -718,6 +725,7 @@ void LAN::ProcessClientEvent(ENetEvent& event)
+             RemotePeers[playerid] = event.peer;
+             event.peer->data = &Players[playerid];
+             KeepAll(event.peer);
++            RadioOffMask &= ~(1 << playerid);
+             SendHello(event.peer);  // (BananaDS) the horizon between clients too (either can be the DS's MP host)
+         }
+         break;
+@@ -732,6 +740,7 @@ void LAN::ProcessClientEvent(ENetEvent& event)
+             int id = player->ID;
+             RemotePeers[id] = nullptr;
+             HorizonForget(id);  // (BananaDS)
++            RadioOffMask &= ~(1 << id);
+ 
+             Platform::Mutex_Lock(PlayersMutex);
+             player->Status = Player_Disconnected;
+@@ -794,6 +803,7 @@ void LAN::ProcessClientEvent(ENetEvent& event)
+                     if (!player) break;
+ 
+                     ConnectedBitmask |= (1 << player->ID);
++                    RadioOffMask &= ~(1 << player->ID);  // (BananaDS) its wireless is on: frames go to it again
+                 }
+                 break;
+ 
+@@ -804,6 +814,7 @@ void LAN::ProcessClientEvent(ENetEvent& event)
+                     if (!player) break;
+ 
+                     ConnectedBitmask &= ~(1 << player->ID);
++                    RadioOffMask |= (1 << player->ID);   // (BananaDS) its wireless is off: nothing goes to it
+                 }
+                 break;
+ 
+@@ -830,8 +841,8 @@ void LAN::ProcessEvent(ENetEvent& event)
+ 
+ // 0 = per-frame processing of events and eventual misc. frame
+ // 1 = checking if a misc. frame has arrived
+-// 2 = waiting for a MP frame
+-void LAN::ProcessLAN(int type)
++// 2 = waiting for a MP frame (up to waitms, or the MP wait when -1)
++void LAN::ProcessLAN(int type, int waitms)
+ {
+     if (!Host) return;
+ 
+@@ -871,9 +882,16 @@ void LAN::ProcessLAN(int type)
+         }
+     }
+ 
+-    int timeout = (type == 2) ? CurMPTimeout() : 0;
++    int timeout = (type == 2) ? (waitms >= 0 ? waitms : CurMPTimeout()) : 0;
+     time_last = (u32)Platform::GetMSCount();
+ 
++    // (BananaDS, after DSperate hanbang's 'hbguest2') every MP frame ENet has, not one a call: while ENet's own queue
++    // holds packets it has read, enet_host_service hands back one and returns -- no socket read, no acks or pings
++    // sent. One a call left a backlog behind a console that polled about once a frame (DSperate: a Download Play
++    // guest's link timed out, its socket overflowed). They are stamped as they come off ENet, so the stale age stays
++    // right; the order is kept; only the wait for the first one waits
++    const int kDrainMax = 4096;
++    int taken = 0;
+     ENetEvent event;
+     while (enet_host_service(Host, &event, timeout) > 0)
+     {
+@@ -925,9 +943,12 @@ void LAN::ProcessLAN(int type)
+                     if (HorizonFrom == (int)sender && header->Timestamp < HorizonT) HorizonT = 0;
+                 }
+ 
+-                // return now -- if we are receiving MP frames, if we keep going
+-                // we'll consume too many even if we have no timeout set
+-                return;
++                // (melonDS returned here, one frame a call; see above) the rest that has come, without waiting
++                if (!QueueFix) return;
++                if (++taken >= kDrainMax) return;
++                if (taken > 1) Stats.Drained++;
++                timeout = 0;
++                continue;
+             }
+         }
+         else
+@@ -935,7 +956,7 @@ void LAN::ProcessLAN(int type)
+             ProcessEvent(event);
+         }
+ 
+-        if (type == 2)
++        if (type == 2 && !taken)
+         {
+             u32 time = (u32)Platform::GetMSCount();
+             if (time < time_last) return;
+@@ -1041,8 +1062,27 @@ int LAN::SendPacketGeneric(u32 type, u8* packet, int len, u64 timestamp)
+ 
+     if (((type & 0xFFFF) == 2) && LastHostPeer)
+         enet_peer_send(LastHostPeer, Chan_MP, enetpacket);
+-    else
++    else if (!QueueFix)
+         enet_host_broadcast(Host, Chan_MP, enetpacket);
++    else
++    {
++        // (BananaDS, after DSperate hanbang's 'hbguest2' and 'hbmesh') once to each player (two clients that dialled
++        // each other hold two ENet links: enet_host_broadcast sent the frame twice), and not to a player whose DS
++        // wireless is off (Cmd_PlayerDisconnect: a real DS hears nothing then; DSperate: a host polling a guest that
++        // was booting a Download Play child ~1,700 times a second overran it and the link timed out)
++        bool sent = false;
++        for (int i = 0; i < 16; i++)
++        {
++            if (i == MyPlayer.ID || !RemotePeers[i]) continue;
++            if (RadioOffMask & (1 << i))
++            {
++                Stats.Gated++;
++                continue;
++            }
++            if (enet_peer_send(RemotePeers[i], Chan_MP, enetpacket) == 0) sent = true;
++        }
++        if (!sent) enet_packet_destroy(enetpacket);
++    }
+     enet_host_flush(Host);
+ 
+     return len;
+@@ -1142,6 +1182,14 @@ int LAN::RecvHostPacket(int inst, u8* packet, u64* timestamp)
+ // other on the command channel (Cmd_HbHello); a promise goes only to a player that did, so with another build (melonDS,
+ // DSperate, BananaDS without it) nothing changes. Promises are sent only within 100 ms of the host's last CMD and
+ // past what its last frame already lets a client run to, at most every HorizonUS of its clock.
++// (BananaDS) DSperate hanbang's queue and send fixes, together (see ProcessLAN, RecvReplies, SendPacketGeneric): every
++// MP frame ENet has taken in one go, one wait for a CMD's replies, each frame once to each player and not to one whose
++// wireless is off. Off: melonDS's own
++void LAN::SetQueueFix(bool on) noexcept
++{
++    QueueFix = on;
++}
++
+ void LAN::SetHorizon(bool on, int us) noexcept
+ {
+     HorizonOn = on;
+@@ -1222,7 +1270,7 @@ void LAN::SendHorizon(int inst, u64 t)
+     bool sent = false;
+     for (int i = 0; i < 16; i++)
+     {
+-        if (i == MyPlayer.ID || !RemotePeers[i] || !(HorizonPeers & (1 << i))) continue;
++        if (i == MyPlayer.ID || !RemotePeers[i] || !(HorizonPeers & (1 << i)) || (RadioOffMask & (1 << i))) continue;
+         if (enet_peer_send(RemotePeers[i], Chan_MP, pkt) == 0) sent = true;
+     }
+     if (!sent)
+@@ -1361,9 +1409,13 @@ u16 LAN::RecvReplies(int inst, u8* packets, u64 timestamp, u16 aidmask)
+         return r;
+     };
+ 
++    // (BananaDS, after DSperate hanbang's 'lanfix') one wait for the CMD's replies, not one per packet: a stale reply
++    // (an earlier CMD's, late) no longer starts the wait over
++    const int wait = CurMPTimeout();
+     for (;;)
+     {
+-        ProcessLAN(2);
++        const int left = wait - (int)((u32)Platform::GetMSCount() - t0);
++        ProcessLAN(2, !QueueFix ? -1 : left > 0 ? left : 0);
+         if (RXQueue.empty())
+         {
+             // no more replies available
+diff --git a/src/net/LAN.h b/src/net/LAN.h
+index ca2b5b9..0804125 100644
+--- a/src/net/LAN.h
++++ b/src/net/LAN.h
+@@ -112,6 +112,8 @@ public:
+     // (BananaDS) the horizon, see "the horizon" in LAN.cpp: on, and its promises at most every this many us of the
+     // MP host's clock. Both ends have to have it on (they say so to each other); otherwise nothing changes
+     void SetHorizon(bool on, int us) noexcept;
++    // (BananaDS) the queue and send fixes (LAN.cpp): on, or melonDS's own
++    void SetQueueFix(bool on) noexcept;
+     // (BananaDS) this one's DS wireless is on and so is another player's in the session (both said Cmd_PlayerConnect,
+     // the DS's MP_Begin): the two exchange MP frames now or may at any moment. Not just in the session: a game whose
+     // wireless is off (Pokémon outside its Union Room) is in it too
+@@ -140,6 +142,8 @@ public:
+         // DS (an MP client at its sync point with every frame taken), and client waits a newer promise ended
+         u32 HzSent, HzHeard, HzTaken, HzUsed, HzWoke;
+         u16 HzPeers;        // the players that speak it (bits)
++        u32 Drained;        // MP frames taken from ENet past the first in one go
++        u32 Gated;          // frames not sent to a player whose wireless is off
+     };
+     MPStats TakeMPStats() noexcept;   // since the last call
+     // (BananaDS) ENet's throttle never throws away the MP frames (see LAN.cpp)
+@@ -179,6 +183,8 @@ private:
+     ENetPeer* LastHostPeer;
+     std::queue<ENetPacket*> RXQueue;
+ 
++    u16 RadioOffMask;       // (BananaDS) players whose DS wireless is off (Cmd_PlayerDisconnect): no MP frames to them
++    bool QueueFix;          // (BananaDS) SetQueueFix
+     // the horizon (LAN.cpp)
+     bool HorizonOn;
+     int HorizonUS;
+@@ -208,7 +214,7 @@ private:
+     void ProcessHostEvent(ENetEvent& event);
+     void ProcessClientEvent(ENetEvent& event);
+     void ProcessEvent(ENetEvent& event);
+-    void ProcessLAN(int type);
++    void ProcessLAN(int type, int waitms = -1);
+ 
+     int SendPacketGeneric(u32 type, u8* packet, int len, u64 timestamp);
+     int RecvPacketGeneric(u8* packet, bool block, u64* timestamp);

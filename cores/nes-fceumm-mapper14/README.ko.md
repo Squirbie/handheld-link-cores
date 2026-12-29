@@ -8,13 +8,13 @@
 
 | | |
 |---|---|
-| 코어 파일 | `fceumm_libretro.so` (리눅스 aarch64, 4,261,968 바이트, strip 안 한 파일) |
-| 판 | 코어가 알리는 판 `(SVN)-63643ba-hb5` (코어 이름 `FCEUmm`) |
-| md5 | `f753d98ce2e3d75142c4fe0d5eda1d79` |
-| sha256 | `79bb10c6ad2c6131688483cfd4d9d5bec872a9e454a2fde58fac009bdf156670` |
+| 코어 파일 | `fceumm_libretro.so` (리눅스 aarch64, 4,262,168 바이트, strip 안 한 파일) |
+| 판 | 코어가 알리는 판 `(SVN)-63643ba-hb6` (코어 이름 `FCEUmm`) |
+| md5 | `43fb3729cbae0d9b6f533c890b9ccb5c` |
+| sha256 | `88ecc5107edbfad9904b4389c0a39526b1816eae61c2c044ab5477a6b51cee70` |
 | 원본 | [libretro/libretro-fceumm](https://github.com/libretro/libretro-fceumm) `63643ba` ("Remove FCEUD_SoundToggle", 2024-01-25). 시험한 기기에 든 순정 FCEUmm 도 같은 커밋이에요 |
 | 라이선스 | GPL-2.0-or-later (GPL 2.0 이상) |
-| 시험한 기기 | Anbernic RG35XX Pro · KNULLI |
+| 시험한 기기 | Anbernic RG35XX Pro · KNULLI 에서 `hb5` 로 시험했어요. `hb6` 은 상태 저장 검사를 하나 더한 판이고, 아직 PC 에서만 시험했어요(아래 참고) |
 
 ## 무엇을 하나
 
@@ -50,9 +50,16 @@
 - **고친 것.** 화면 여덟 칸이 실제로 무엇을 보여 주고 있는지도 상태에 담아요.
 - **결과.** 이 게임의 저장을 세 시점에서 불러와 뒤이은 300프레임을 견줬어요. 고치기 전에는 첫 시점에서 300프레임이 모두 달랐고, 지금은 하나도 다르지 않아요. 저희가 가진 다른 매퍼 19 게임 셋과 2인용 105개는 전과 같아요. 옛 판으로 저장한 것도 열리지만 빠진 값은 들어 있지 않아서, 게임이 글자를 다시 그릴 때까지는 깨진 채로 보여요.
 
+### 깨진 상태를 거절해요 (hb6, 2026-12-29)
+
+- **뭐가 문제였나.** 코어는 무엇을 주든 "불러왔다"고 답했어요. 13,726바이트짜리 상태에서 끝의 한 바이트가 빠져도 성공이라고 했고, 0 으로 채운 16바이트도 상태로 쳤어요. 다 오지 않은 상태를 받으면 게임의 반은 이때, 반은 저때가 될 수 있는데 레트로아크가 알아챌 길이 없었어요.
+- **고친 것.** 이제 아무것도 바꾸기 전에 상태를 끝까지 살펴봐요. 머리, 부분마다의 길이, 코어가 저장하는 값이 모두 들어 있는지를 봐요. 빠진 것이 있거나 길이가 안 맞으면 "실패"라고 답하고, 하던 게임은 그대로 이어져요. 길이는 맞는데 값만 틀린 것은 알아채지 못해요.
+- **결과.** 가진 게임에서 매퍼마다 하나 이상과 디스크 시스템 게임 전부, 모두 84개를 `hb5` 와 나란히 900프레임씩 돌리면서 5프레임마다 저장하고 불러왔어요. 화면과 소리가 모든 프레임에서 같았어요. 게임마다 세 시점에서 상태를 14가지 길이로 잘라 줘 봤는데 모두 거절했고, 게임은 아무 일 없이 이어졌어요. `hb3` 로 저장한 상태도 그대로 열려요.
+- 이 시험은 가상 머신(aarch64 리눅스)에서 했어요. 게임기에서는 RG35XX Pro 두 대에 `hb6` 을 넣어 두 사람 게임 하나를 넷플레이로 해 봤어요(2026-12-29). 부품 파일(.o) 322개 가운데 `hb5` 와 다른 것은 검사가 들어간 둘(`src/state.o` · `libretro/libretro.o`)뿐이에요. 상태의 꼴은 그대로라서 `hb5` 와 `hb6` 은 서로의 상태를 열 수 있어요.
+
 ## 무엇을 고쳤나
 
-패치는 네 장이에요. 첫째는 [`patches/mapper14_wram.patch`](patches/mapper14_wram.patch), `src/mappers/mapper014.c` 두 곳이에요. 우리가 넣은 주석은 `hanbang:` 으로 시작하는데, '우리가 고친 곳' 표시일 뿐이에요.
+패치는 다섯 장이에요. 첫째는 [`patches/mapper14_wram.patch`](patches/mapper14_wram.patch), `src/mappers/mapper014.c` 두 곳이에요. 우리가 넣은 주석은 `hanbang:` 으로 시작하는데, '우리가 고친 곳' 표시일 뿐이에요.
 
 1. `UNLSL1632_Init` 에서 `GenMMC3_Init(info, 256, 512, 0, 0)` 를 `GenMMC3_Init(info, 512, 512, 8, info->battery)` 로 바꿔요. 프로그램 크기는 256 → 512KB, 작업용 램은 0 → 8KB 이고, 배터리는 롬 머리 값을 따라요.
 2. `UNLSL1632Power` 에서 쓰기 처리 `SetWriteHandler(0x4100, 0xFFFF, UNLSL1632CMDWrite)` 를 `0x4100`~`0x5FFF` 와 `0x8000`~`0xFFFF` 둘로 나눠요. 그러면 `$6000`~`$7FFF` 는 `GenMMC3Power` 가 정해 둔 작업용 램 처리에 맡겨져요.
@@ -184,6 +191,8 @@
  void UNLT230_Init(CartInfo *info) {
 ```
 
+나머지 두 장 [`patches/netplay_states.patch`](patches/netplay_states.patch) · [`patches/state_checks.patch`](patches/state_checks.patch) 은 위 설명과 [아래 표](#패치)를 봐 주세요.
+
 ## KNULLI 에 넣기
 
 우리가 쓰는 방식이에요. [Releases](https://github.com/Squirbie/handheld-link-cores/releases) 에서 `nes-fceumm-mapper14-linux-aarch64.zip` 을 받아 풀어 주세요.
@@ -193,7 +202,7 @@
 ```sh
 HB=/userdata/system/hanbang_cores/fceumm_libretro.so
 mkdir -p /userdata/system/hanbang_cores
-cat > $HB.new < fceumm_libretro.so       # md5 가 f753d98c… 인지 먼저 확인하세요
+cat > $HB.new < fceumm_libretro.so       # md5 가 43fb3729… 인지 먼저 확인하세요
 chmod 755 $HB.new && mv -f $HB.new $HB && sync
 mount -o remount,rw /
 ln -sfn $HB /usr/lib/libretro/fceumm_libretro.so
@@ -206,26 +215,39 @@ knulli-save-overlay
 
 ### 다른 기기 · OS 에서 쓸 때
 
-- `.so` 는 **aarch64 리눅스**(glibc 2.33 이하 기호, `libm` · `libc` 필요)용이에요. 다른 CPU · OS 는 패치로 다시 빌드해야 해요.
+- `.so` 는 **aarch64 리눅스**용이에요. glibc 2.33 이상(`libc` · `libm`)이 필요해요. 다른 CPU · OS 는 패치로 다시 빌드해야 해요.
 - **최신 원본에는 이 패치가 그대로 걸리지 않아요.** 원본은 그 뒤에 `src/mappers/` 를 `src/boards/` 로 옮기고, 매퍼 14 를 `asic_mmc3.h` 기반 새 구현(`src/boards/14.c`)으로 다시 썼어요(2026-10-11 의 `ac0d00a` 에서 확인). 새 구현에서도 이 롬이 도는지는 확인하지 않았어요.
 - 알려진 한계(이 패치와 무관): 여신전생 2(Megami Tensei II) 한글판은 시험한 세 코어 모두 제목 그림이 깨져요. 그림 램을 256KB 로 늘린 특이한 패치라서 그래요. 한글 글은 FCEUmm 에서만 바르게 나와서 FCEUmm 그대로 쓰고 있어요. 오리사냥(Duck Hunt)처럼 빛총(Zapper)은 마우스로만 받아서 이 기기에서는 못 써요.
 
 ## 소스에서 빌드
 
+아래 명령을 파일(예: `build.sh`)로 저장해 `sh build.sh` 로 돌리세요. 한 줄이라도 실패하면 거기서 멈춰서, 패치가 안 얹혔는데 빌드로 넘어가는 일이 없어요.
+
 ```sh
-git clone https://github.com/libretro/libretro-fceumm
+set -e        # 한 줄이라도 실패하면 거기서 멈춰요
+
+# 패치(이 저장소)
+git clone --depth 1 https://github.com/Squirbie/handheld-link-cores.git
+CORE="$PWD/handheld-link-cores/cores/nes-fceumm-mapper14"
+
+# 기준 커밋의 원본
+git clone https://github.com/libretro/libretro-fceumm.git
 cd libretro-fceumm
 git checkout 63643ba02c8eaea15dbe167ef907f3da7a3e6fd7
-patch -p1 < /path/to/patches/mapper14_wram.patch
-patch -p1 < /path/to/patches/mapper176_fs005_wram.patch
-patch -p1 < /path/to/patches/vrc4_512k_prg.patch
-patch -p1 --binary < /path/to/patches/netplay_states.patch
-make -f Makefile.libretro platform=unix GIT_VERSION="-63643ba-hb5"      # Debian 12 aarch64, gcc 12, -O2
+
+# 패치를 차례대로 얹기
+while read -r p; do
+  case "$p" in ''|'#'*) continue ;; esac
+  git apply "$CORE/patches/$p" || exit 1
+done < "$CORE/patches/series" || exit 1
+
+make -f Makefile.libretro platform=unix GIT_VERSION="-63643ba-hb6"      # Debian 12 aarch64, gcc 12, -O2
 # → fceumm_libretro.so
 ```
 
-- 코어가 알리는 판 글자 `(SVN)-63643ba-hb5` 는 `GIT_VERSION` 으로 넣은 거예요. 레트로아크 넷플레이는 코어 **이름**(`FCEUmm`)만 같으면 붙고 판 글자가 다르면 경고만 하므로(레트로아크 소스 확인), 아직 순정인 기기와도 붙어요.
-- 개발 때 가상 머신(Debian 12, gcc 12.2.0, `-O2`)에서 빌드했어요. CPU 플래그는 따로 주지 않았어요. 2026-12-25 에 위 명령을 첫 패치만 걸고 `hb1` 이름으로 돌려 보니, 앞 릴리즈 파일이 바이트까지 똑같이 나왔어요.
+- 코어가 알리는 판 글자 `(SVN)-63643ba-hb6` 는 `GIT_VERSION` 으로 넣은 거예요. 레트로아크 넷플레이는 코어 **이름**(`FCEUmm`)만 같으면 붙고 판 글자가 다르면 경고만 하므로(레트로아크 소스 확인), 아직 순정인 기기와도 붙어요.
+- 개발 때 가상 머신(Debian 12, gcc 12.2.0, `-O2`)에서 빌드했어요. CPU 플래그는 따로 주지 않았어요. 2026-12-25 에 위 명령을 첫 패치만 걸고 `hb1` 이름으로 돌려 보니, 앞 릴리즈 파일이 바이트까지 똑같이 나왔어요. 2026-12-29 에도 앞의 세 장으로 `hb3`, 앞의 네 장으로 `hb5` 가 바이트까지 똑같이 나왔어요.
+- `netplay_states.patch` 는 줄바꿈이 윈도우 꼴인 파일도 고쳐요. `git apply` 대신 `patch` 를 쓴다면 `patch -p1 --binary` 로 얹으세요.
 
 ## 패치
 
@@ -234,7 +256,8 @@ make -f Makefile.libretro platform=unix GIT_VERSION="-63643ba-hb5"      # Debian
 | 1 | [`mapper14_wram.patch`](patches/mapper14_wram.patch) | 매퍼 14 에 작업용 램 8KB 를 붙이고 매퍼 레지스터 쓰기 구간을 나눠 `$6000`~`$7FFF` 가 램에 닿게 해요(`src/mappers/mapper014.c` 두 곳). 이 패치만 건 빌드가 `hb1`, md5 `d944c5c6451efea1aaab950317886426` 이에요 |
 | 2 | [`mapper176_fs005_wram.patch`](patches/mapper176_fs005_wram.patch) | 매퍼 176 서브매퍼 2 가 `$5000`~`$5FFF` 의 늘린 작업용 램을 읽게 해요(`src/mappers/mapper176.c`). 앞의 둘을 건 빌드가 `hb2`, md5 `086d17747d3922b1939ea85b5279fe53` 이에요 |
 | 3 | [`vrc4_512k_prg.patch`](patches/vrc4_512k_prg.patch) | 매퍼 21 · 25 에서 프로그램이 512KB 이면 고정된 두 칸을 롬의 맨 끝에서 가져와요(`src/mappers/hw/vrc2and4.c`). 앞의 셋을 건 빌드가 `hb3`, md5 `e53ae89d5cf36050d76ca9aaee46e8eb` 이에요 |
-| 4 | [`netplay_states.patch`](patches/netplay_states.patch) | 매퍼 64 의 IRQ 나눗셈, 누르고 있는 디스크 버튼, 매퍼 19 가 실제로 보여 주는 그림 칸을 상태에 담고(`src/mappers/mapper064.c` · `src/mappers/mapper210.c` · `src/fds.c` · `src/fds.h` · `libretro/libretro.c`), 조금 작은 옛 상태도 받아요. 네 장을 다 건 빌드가 `hb5`, md5 `f753d98ce2e3d75142c4fe0d5eda1d79` 이에요 |
+| 4 | [`netplay_states.patch`](patches/netplay_states.patch) | 매퍼 64 의 IRQ 나눗셈, 누르고 있는 디스크 버튼, 매퍼 19 가 실제로 보여 주는 그림 칸을 상태에 담고(`src/mappers/mapper064.c` · `src/mappers/mapper210.c` · `src/fds.c` · `src/fds.h` · `libretro/libretro.c`), 조금 작은 옛 상태도 받아요. 앞의 넷을 건 빌드가 `hb5`, md5 `f753d98ce2e3d75142c4fe0d5eda1d79` 이에요 |
+| 5 | [`state_checks.patch`](patches/state_checks.patch) | 상태를 불러오기 전에 끝까지 살펴보고, 잘렸거나 깨진 것은 거절해요(`src/state.c` · `src/state.h` · `libretro/libretro.c`). 다섯 장을 다 건 빌드가 `hb6`, md5 `43fb3729cbae0d9b6f533c890b9ccb5c` 예요 |
 
 - **확인함**(웹, 2026-10-29): 원본 `63643ba` 의 `src/mappers/mapper014.c`(110줄)에 패치가 지우는 두 줄 — `SetWriteHandler(0x4100, 0xFFFF, UNLSL1632CMDWrite);` 와 `GenMMC3_Init(info, 256, 512, 0, 0);` — 이 그대로 있어요.
 - **확인함**(2026-12-25): `hb1` 과 `hb2` 를 나란히 빌드해 부품 파일(.o) 322개를 모두 견줬더니 **`mapper176.o` 와 `libretro.o`(판 글자) 둘만 달랐어요.** 다른 매퍼는 전과 같은 코드예요. 같은 매퍼 176 을 쓰는 'Hiryuu no Ken II' · 'Hiryuu no Ken Special' 한글화 롬(서브매퍼 0)도 전처럼 켜지고, 'Hiryuu no Ken Special' 은 두 기기 넷플레이에서 초당 59프레임으로 똑같이 맞물렸어요.
@@ -242,7 +265,7 @@ make -f Makefile.libretro platform=unix GIT_VERSION="-63643ba-hb5"      # Debian
 
 ## 원본에 보내기
 
-지금은 보내지 않아요. `63643ba` 의 옛 구현(`src/mappers/mapper014.c`)에서는 분명한 결함이었어요(작업용 램이 없고, `$6000`~`$7FFF` 쓰기를 레지스터가 가로챔). 하지만 원본이 그 뒤에 파일을 `src/boards/14.c` 로 옮기고 매퍼 14 를 `asic_mmc3.h` 기반 새 구현으로 다시 써서(2026-10-11 `ac0d00a` 확인) 이 패치는 더 걸리지 않아요. 새 구현에서도 같은 한글 롬이 검은 화면이면 그때 새 코드에 맞춰 작은 PR 이나 이슈로 보내면 돼요. 매퍼 176 쪽 빈틈은 원본에 아직 있어요. 2026-12-25 에 본 `src/boards/fk23c.c` 에도 `$5000`~`$5FFF` 읽기 처리가 없어서, 새 파일에 맞춘 작은 PR 로 보냈어요([#670](https://github.com/libretro/libretro-fceumm/pull/670), 열려 있음). 512KB VRC4 고침은 보낼 것이 없어요. 원본이 새로 쓴 VRC4(`src/boards/21_22_23_25.c`, 2026-12-26 에 `8fdf9a1` 에서 읽음)는 이 크기의 프로그램을 이미 받아 줘요. 자세한 것은 [`cores/MANIFEST.misc.jsonl`](../MANIFEST.misc.jsonl) 의 `upstream_pr_candidate` 에 있어요.
+지금은 보내지 않아요. `63643ba` 의 옛 구현(`src/mappers/mapper014.c`)에서는 분명한 결함이었어요(작업용 램이 없고, `$6000`~`$7FFF` 쓰기를 레지스터가 가로챔). 하지만 원본이 그 뒤에 파일을 `src/boards/14.c` 로 옮기고 매퍼 14 를 `asic_mmc3.h` 기반 새 구현으로 다시 써서(2026-10-11 `ac0d00a` 확인) 이 패치는 더 걸리지 않아요. 새 구현에서도 같은 한글 롬이 검은 화면이면 그때 새 코드에 맞춰 작은 PR 이나 이슈로 보내면 돼요. 매퍼 176 쪽 빈틈은 원본에도 있었어요. 2026-12-25 에 본 `src/boards/fk23c.c` 에도 `$5000`~`$5FFF` 읽기 처리가 없어서, 새 파일에 맞춘 작은 PR 로 보냈고([#670](https://github.com/libretro/libretro-fceumm/pull/670)), 2026-12-27 에 원본에 합쳐졌어요. 512KB VRC4 고침은 보낼 것이 없어요. 원본이 새로 쓴 VRC4(`src/boards/21_22_23_25.c`, 2026-12-26 에 `8fdf9a1` 에서 읽음)는 이 크기의 프로그램을 이미 받아 줘요. 자세한 것은 [`cores/MANIFEST.misc.jsonl`](../MANIFEST.misc.jsonl) 의 `upstream_pr_candidate` 에 있어요.
 
 ## 라이선스
 

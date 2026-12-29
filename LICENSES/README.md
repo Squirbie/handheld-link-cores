@@ -7,6 +7,7 @@ Each core keeps its upstream license, and its patches in this repository are und
 | Upstream | File | License |
 |---|---|---|
 | melonDS DS | `melonds-ds_LICENSE` | GPL-3.0 |
+| melonDS (`ds-melonds-lan`) and BananaDS (`ds-bananads-wireless`) | `melonds-ds_LICENSE` (the same GPL version 3 text) | GPL-3.0-or-later |
 | DSperate | `DSperate_LICENSE` | GPL-3.0 |
 | gambatte-libretro | `gambatte-libretro_COPYING` | GPL-2.0 |
 | mGBA | `mgba_LICENSE` | MPL-2.0 |
@@ -16,10 +17,13 @@ Each core keeps its upstream license, and its patches in this repository are und
 | Genesis Plus GX | `Genesis-Plus-GX_LICENSE.txt` | **Non-commercial**; modified versions must ship their full source |
 | blueMSX | `blueMSX-libretro_license.txt` | Per file (BSD-style, GPL, zlib …) |
 | FCEUmm | `libretro-fceumm_Copying` | GPL-2.0 |
-| PCSX ReARMed | `pcsx_rearmed_COPYING` | GPL-2.0 |
+| PicoDrive | [`COPYING`](../cores/md32x-picodrive/COPYING) in the core's folder | **Non-commercial**; modified versions must ship their full source |
+| PCSX ReARMed | `pcsx_rearmed_COPYING` | GPL-2.0-or-later |
 | DOSBox Pure | `dosbox-pure_LICENSE` | GPL-2.0 |
 | MAME 2003-Plus | `mame2003-plus-libretro_LICENSE.md` | **Non-commercial** (the classic MAME license) |
-| FinalBurn Neo | `FBNeo_src_license.txt` (+ `FBNeo_LICENSE.md`) | **Non-commercial**; source changes must be published; ship the text unchanged |
+| MAME 2010 | [`LICENSE.txt`](../cores/arcade-mame2010/LICENSE.txt) in the core's folder | **Non-commercial** (the classic MAME license) |
+| FinalBurn Neo | [`74a9797_license.txt`](../cores/arcade-fbneo/licenses/74a9797_license.txt) for the old build, [`a559778_license.txt`](../cores/arcade-fbneo/licenses/a559778_license.txt) for the new one (+ `FBNeo_LICENSE.md`) | **Non-commercial**; source changes must be published; ship the text unchanged |
+| RetroArch (`frontend/retroarch-netplay`) | [`../LICENSE`](../LICENSE) (the same GPL version 3 text) | GPL-3.0-or-later |
 
 Cores marked **non-commercial** may not be sold or shipped on devices that are sold.
 

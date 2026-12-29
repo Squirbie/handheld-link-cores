@@ -1,0 +1,195 @@
+Sound clicks, the i8080's interrupt enable, the pens of Shackled
+
+- MSM5205/MSM6295 and TMS5110/TMS5220: when a block ended exactly on a sample, one sample more
+  than was made was read, heard as a click
+- i8080/i8085: the interrupt enable was not in the state
+- shackled: transparent pens; taitoic: a layer that was drawn from the wrong place
+The same as parts of 0016-0018 of cores/arcade-mame2003-plus.
+
+diff --git a/src/cpu/i8085/i8085.c b/src/cpu/i8085/i8085.c
+index 02168fc..e48c3fa 100644
+--- a/src/cpu/i8085/i8085.c
++++ b/src/cpu/i8085/i8085.c
+@@ -1314,6 +1314,7 @@ void i8085_init(void)
+ 	state_save_register_UINT32("i8085", cpu, "IRQ1", &I.IRQ1, 1);
+ 	state_save_register_INT8("i8085", cpu, "NMI_STATE", &I.nmi_state, 1);
+ 	state_save_register_INT8("i8085", cpu, "IRQ_STATE", I.irq_state, 4);
++	state_save_register_UINT8("x:i8085", cpu, "RIM_IEN", &RIM_IEN, 1);
+ }
+ 
+ /****************************************************************************
+@@ -1711,6 +1712,7 @@ void i8080_init(void)
+ 	state_save_register_UINT32("i8080", cpu, "IRQ1", &I.IRQ1, 1);
+ 	state_save_register_INT8("i8080", cpu, "nmi_state", &I.nmi_state, 1);
+ 	state_save_register_INT8("i8080", cpu, "irq_state", I.irq_state, 1);
++	state_save_register_UINT8("x:i8080", cpu, "IM", &I.IM, 1); /* interrupt enable */
+ }
+ 
+ void i8080_reset(void *param) { i8085_reset(param); }
+diff --git a/src/drivers/dec8.c b/src/drivers/dec8.c
+index a134b59..5f8e321 100644
+--- a/src/drivers/dec8.c
++++ b/src/drivers/dec8.c
+@@ -2912,12 +2912,13 @@ ROM_START( lastmsnj )
+ ROM_END
+ 
+ ROM_START( shackled )
+-	ROM_REGION( 0x48000, REGION_CPU1, 0 )
++	ROM_REGION( 0x50000, REGION_CPU1, 0 )
+ 	ROM_LOAD( "dk-02.rom", 0x08000, 0x08000, CRC(87f8fa85) SHA1(1cb93a60eefdb453a3cc6ec9c5cc2e367fb8aeb0) )
+ 	ROM_LOAD( "dk-06.rom", 0x10000, 0x10000, CRC(69ad62d1) SHA1(1aa23b12ab4f1908cddd25f091e1f9bd70a5113c) )
+ 	ROM_LOAD( "dk-05.rom", 0x20000, 0x10000, CRC(598dd128) SHA1(10843c5352eef03c8675df6abaf23c9c9c795aa3) )
+ 	ROM_LOAD( "dk-04.rom", 0x30000, 0x10000, CRC(36d305d4) SHA1(17586c316aff405cf20c1467d69c98fa2a3c2630) )
+ 	ROM_LOAD( "dk-03.rom", 0x40000, 0x08000, CRC(6fd90fd1) SHA1(2f8db17e5545c82d243a7e23e7bda2c2a9101360) )
++	ROM_RELOAD(          0x48000, 0x08000 )	/* banks 14 and 15 would be outside the region */
+ 
+ 	ROM_REGION( 0x10000, REGION_CPU2, 0 )	/* CPU 2, 1st 16k is empty */
+ 	ROM_LOAD( "dk-01.rom", 0x00000, 0x10000, CRC(71fe3bda) SHA1(959cce01362b2c670c2e15b03a78a1ff9cea4ee9) )
+@@ -2946,12 +2947,13 @@ ROM_START( shackled )
+ ROM_END
+ 
+ ROM_START( breywood )
+-	ROM_REGION( 0x48000, REGION_CPU1, 0 )
++	ROM_REGION( 0x50000, REGION_CPU1, 0 )
+ 	ROM_LOAD( "7.bin", 0x08000, 0x08000, CRC(c19856b9) SHA1(766994703bb59879c311675353d7231ad27c7c16) )
+ 	ROM_LOAD( "3.bin", 0x10000, 0x10000, CRC(2860ea02) SHA1(7ac090c3ae9d71baa6227ec9555f1c9f2d25ea0d) )
+ 	ROM_LOAD( "4.bin", 0x20000, 0x10000, CRC(0fdd915e) SHA1(262df956dfc727c710ade28af7f33fddaafd7ee2) )
+ 	ROM_LOAD( "5.bin", 0x30000, 0x10000, CRC(71036579) SHA1(c58ff3222b5bcd75d58c5f282554e92103e80916) )
+ 	ROM_LOAD( "6.bin", 0x40000, 0x08000, CRC(308f4893) SHA1(539c138ff01c5718cc8a982482b989468d532699) )
++	ROM_RELOAD(          0x48000, 0x08000 )	/* banks 14 and 15 would be outside the region */
+ 
+ 	ROM_REGION( 0x10000, REGION_CPU2, 0 )	/* CPU 2, 1st 16k is empty */
+ 	ROM_LOAD( "8.bin", 0x0000, 0x10000,  CRC(3d9fb623) SHA1(6e5eaad9bb0a432e2da5da5b18a2ed36617bdde2) )
+diff --git a/src/sound/5110intf.c b/src/sound/5110intf.c
+index 08f3673..e27ca8a 100644
+--- a/src/sound/5110intf.c
++++ b/src/sound/5110intf.c
+@@ -201,8 +201,11 @@ static void tms5110_update(int ch, INT16 *buffer, int length)
+ 
+ 	/* generate them into our buffer */
+ 	tms5110_process(sample_data, new_samples);
+-	prev = curr;
+-	curr = *curr_data++;
++	if (new_samples)
++	{
++		prev = curr;
++		curr = *curr_data++;
++	}
+ 
+ 	/* then sample-rate convert with linear interpolation */
+ 	while (length > 0)
+@@ -220,7 +223,9 @@ static void tms5110_update(int ch, INT16 *buffer, int length)
+ 		{
+ 			source_pos -= FRAC_ONE;
+ 			prev = curr;
+-			curr = *curr_data++;
++			/* when the buffer ends exactly on a sample, the next one is made by the next update */
++			if (curr_data < sample_data + new_samples)
++				curr = *curr_data++;
+ 		}
+ 	}
+ 
+diff --git a/src/sound/5220intf.c b/src/sound/5220intf.c
+index 1688f56..cd1d945 100644
+--- a/src/sound/5220intf.c
++++ b/src/sound/5220intf.c
+@@ -218,8 +218,11 @@ static void tms5220_update(int ch, INT16 *buffer, int length)
+ 
+ 	/* generate them into our buffer */
+ 	tms5220_process(sample_data, new_samples);
+-	prev = curr;
+-	curr = *curr_data++;
++	if (new_samples)
++	{
++		prev = curr;
++		curr = *curr_data++;
++	}
+ 
+ 	/* then sample-rate convert with linear interpolation */
+ 	while (length > 0)
+@@ -237,7 +240,9 @@ static void tms5220_update(int ch, INT16 *buffer, int length)
+ 		{
+ 			source_pos -= FRAC_ONE;
+ 			prev = curr;
+-			curr = *curr_data++;
++			/* when the buffer ends exactly on a sample, the next one is made by the next update */
++			if (curr_data < sample_data + new_samples)
++				curr = *curr_data++;
+ 		}
+ 	}
+ 
+diff --git a/src/sound/adpcm.c b/src/sound/adpcm.c
+index ee0227b..bf70a5d 100644
+--- a/src/sound/adpcm.c
++++ b/src/sound/adpcm.c
+@@ -230,8 +230,11 @@ static void adpcm_update(int num, INT16 *buffer, int length)
+ 
+ 	/* generate them into our buffer */
+ 	generate_adpcm(voice, sample_data, new_samples);
+-	prev = curr;
+-	curr = *curr_data++;
++	if (new_samples)
++	{
++		prev = curr;
++		curr = *curr_data++;
++	}
+ 
+ 	/* then sample-rate convert with linear interpolation */
+ 	while (length > 0)
+@@ -249,7 +252,9 @@ static void adpcm_update(int num, INT16 *buffer, int length)
+ 		{
+ 			voice->source_pos -= FRAC_ONE;
+ 			prev = curr;
+-			curr = *curr_data++;
++			/* when the buffer ends exactly on a sample, the next one is made by the next update */
++			if (curr_data < sample_data + new_samples)
++				curr = *curr_data++;
+ 		}
+ 	}
+ 
+diff --git a/src/vidhrdw/taitoic.c b/src/vidhrdw/taitoic.c
+index 62a072f..b7d4120 100644
+--- a/src/vidhrdw/taitoic.c
++++ b/src/vidhrdw/taitoic.c
+@@ -5188,6 +5188,17 @@ static void TC0110PCR_restore_cols_2(void)
+ }
+ 
+ 
++/* The palette RAM starts at zero, so start with black pens too. Otherwise pens the game has not
++   written yet show the default colours, and turn black as soon as a state is loaded. */
++static void TC0110PCR_clear_pens(int chip)
++{
++	int i;
++
++	for (i = 0; i < 256*16; i++)
++		if (i + (chip << 12) < Machine->drv->total_colors)
++			palette_set_color(i + (chip << 12), 0, 0, 0);
++}
++
+ int TC0110PCR_vh_start(void)
+ {
+ 	TC0110PCR_ram[0] = auto_malloc(TC0110PCR_RAM_SIZE * sizeof(*TC0110PCR_ram[0]));
+@@ -5201,6 +5212,7 @@ int TC0110PCR_vh_start(void)
+ 	state_save_register_func_postload(TC0110PCR_restore_cols_0);
+ 
+ 	TC0110PCR_type = 0;	/* default, xBBBBBGGGGGRRRRR */
++	TC0110PCR_clear_pens(0);
+ 
+ 	return 0;
+ }
+@@ -5214,6 +5226,7 @@ int TC0110PCR_1_vh_start(void)
+ 	state_save_register_UINT16("TC0110PCR-1", 0, "memory", TC0110PCR_ram[1],
+ 		TC0110PCR_RAM_SIZE * sizeof(*TC0110PCR_ram[1])/2);
+ 	state_save_register_func_postload(TC0110PCR_restore_cols_1);
++	TC0110PCR_clear_pens(1);
+ 
+ 	return 0;
+ }
+@@ -5227,6 +5240,7 @@ int TC0110PCR_2_vh_start(void)
+ 	state_save_register_UINT16("TC0110PCR-2", 0, "memory", TC0110PCR_ram[2],
+ 		TC0110PCR_RAM_SIZE * sizeof(*TC0110PCR_ram[2])/2);
+ 	state_save_register_func_postload(TC0110PCR_restore_cols_2);
++	TC0110PCR_clear_pens(2);
+ 
+ 	return 0;
+ }

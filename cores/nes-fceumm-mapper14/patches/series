@@ -1,0 +1,7 @@
+# Apply on libretro/libretro-fceumm 63643ba02c8eaea15dbe167ef907f3da7a3e6fd7 in this order (git apply)
+# With patch, use: patch -p1 --binary
+mapper14_wram.patch
+mapper176_fs005_wram.patch
+vrc4_512k_prg.patch
+netplay_states.patch
+state_checks.patch

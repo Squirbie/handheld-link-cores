@@ -3,6 +3,7 @@
 # hb_wifimem.py - Turns off background Wi-Fi scanning while connected (fewer netplay stalls). The Wi-Fi memory part is off (MEMORY = False).
 #   2026-11-18: after waking from sleep it no longer re-attaches; if Wi-Fi was connected before sleep and is not back
 #   25 s / 70 s after waking, it switches Wi-Fi off and on once each (only within 3 minutes of waking).
+#   2026-12-29: when switching Wi-Fi off gets no answer within 20 s, it is still switched on again (up to three tries).
 # (2026-10-13) 와이파이 여러 개 기억 — 스마트폰처럼, 한 번 연결한 와이파이는 다음에 보이면 저절로 붙게
 # 기기: /userdata/system/claude/hb_wifimem.py · 서비스: /userdata/system/services/hb_wifimem
 # 왜: KNULLI 메뉴에서 와이파이에 연결하면 knulli.conf 의 wifi.ssid·wifi.key 한 쌍을 덮어써서 그 전 와이파이를 잊는다.
@@ -263,10 +264,25 @@ def uptime():
 
 
 def wifi_cycle():
-    """10/19: 메뉴에서 와이파이를 껐다 켠 것과 같은 일(connman). 출력은 버림(이름 · 비번 없음)."""
-    subprocess.run(['connmanctl', 'disable', 'wifi'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
+    """10/19: 메뉴에서 와이파이를 껐다 켠 것과 같은 일(connman). 출력은 버림(이름 · 비번 없음).
+    12/29: 끄기 답이 20초 넘게 안 와도 켜기는 꼭 함(예전엔 여기서 멈춰 와이파이가 꺼진 채 남음) · 그래도 꺼져 있으면 두 번까지 더 켬."""
+    def ask(word):
+        try:
+            subprocess.run(['connmanctl', word, 'wifi'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
+            return True
+        except subprocess.TimeoutExpired:
+            log(f'connmanctl {word}: 20초 동안 답 없음')
+            return False
+    slow = not ask('disable')
     time.sleep(2)
-    subprocess.run(['connmanctl', 'enable', 'wifi'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
+    for rest in (3, 3, 0):
+        slow = not ask('enable') or slow
+        if slow:
+            time.sleep(5)                  # 늦은 끄기가 켜기 뒤에 먹을 수 있어 조금 뒤에 봄
+        on = wifi_powered()
+        if on or (on is None and not slow):
+            return
+        time.sleep(rest)                   # 무선 장치가 아직 준비 안 됐을 수 있어 쉬었다 다시 켬
 
 
 def slept_total():

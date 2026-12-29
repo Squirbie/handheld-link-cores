@@ -1,0 +1,21 @@
+Namco System 10 uses the MIPS recompiler that System 11/12 and ZN use already
+
+diff --git a/src/mame2003/core_options.c b/src/mame2003/core_options.c
+index 7dce4eb..9adcd38 100644
+--- a/src/mame2003/core_options.c
++++ b/src/mame2003/core_options.c
+@@ -1681,11 +1681,12 @@ void set_content_flags(void)
+ }
+ #endif
+ 
+-  /************ NAMCO SYSTEM 11/12, SONY ZN: PSX CPU RECOMPILER ************/
++  /************ NAMCO SYSTEM 10/11/12, SONY ZN: PSX CPU RECOMPILER ************/
+   /* the option means nothing where the recompiler is compiled out */
+ #if (HAS_PSXCPU)
+   if (game_driver->source_file && psxcpu_jit_available()
+-   && (strstr(game_driver->source_file, "namcos11.c") || strstr(game_driver->source_file, "namcos12.c")
++   && (strstr(game_driver->source_file, "namcos10.c")
++    || strstr(game_driver->source_file, "namcos11.c") || strstr(game_driver->source_file, "namcos12.c")
+     || strstr(game_driver->source_file, "zn.c")))
+     options.content_flags[CONTENT_MIPS_DYNAREC] = true;
+ #endif

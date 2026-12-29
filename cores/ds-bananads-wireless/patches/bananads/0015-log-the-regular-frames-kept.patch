@@ -1,0 +1,26 @@
+Subject: [PATCH 15/15] BananaDS: the wireless line counts the regular frames
+ kept while waiting for replies
+
+LAN's Stats.Kept (the melonDS patch "a regular frame that comes while the host waits for replies is kept").
+---
+ bananads/src/emu.cpp | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/bananads/src/emu.cpp b/bananads/src/emu.cpp
+index ff29e05..b937f06 100644
+--- a/bananads/src/emu.cpp
++++ b/bananads/src/emu.cpp
+@@ -382,11 +382,11 @@ void Emu::local_stats() {
+     if (s.Exchanges || s.ClientWaits)
+         Log(LogLevel::Info, "[wifi] local wireless %.0f s: %.1f fps, host %u exchanges (waited %.1f ms each, longest %u, "
+             "%u missed), client %u waits (%.1f ms each, %u timed out), %u stale, ping %u ms, wait %d ms, "
+-            "horizon %s %u sent %u heard %u taken %u given %u woke %u ran, late %u (%llu us), drained %u, gated %u\n", secs,
++            "horizon %s %u sent %u heard %u taken %u given %u woke %u ran, late %u (%llu us), drained %u, gated %u, kept %u\n", secs,
+             local_stats_frames_ / secs, s.Exchanges, s.Exchanges ? (double)s.WaitMS / s.Exchanges : 0.0,
+             s.LongestWaitMS, s.Missed, s.ClientWaits, s.ClientWaits ? (double)s.ClientWaitMS / s.ClientWaits : 0.0,
+             s.ClientTimeouts, s.Stale, s.PingMS, s.WaitNow, s.HzPeers ? "on" : "off", s.HzSent, s.HzHeard, s.HzTaken,
+-            s.HzUsed, s.HzWoke, runs, late, late_us, s.Drained, s.Gated);
++            s.HzUsed, s.HzWoke, runs, late, late_us, s.Drained, s.Gated, s.Kept);
+     local_stats_ms_ = now;
+     local_stats_frames_ = 0;
+ }

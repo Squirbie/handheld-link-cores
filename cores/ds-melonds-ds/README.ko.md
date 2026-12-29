@@ -6,6 +6,15 @@
 
 [![Download](https://img.shields.io/badge/download-linux%20aarch64-2f81f7?style=for-the-badge&logo=github)](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/ds-melonds-ds-linux-aarch64.zip) &nbsp; [← 전체 코어](../../README.ko.md)
 
+**어느 melonDS 인가요?** 여기 있는 패치는 [JesseTG/melonds-ds](https://github.com/JesseTG/melonds-ds), 곧 "melonDS DS"라는 레트로아크(libretro) 코어에 얹는 거예요. 이 코어는 자기 저장소가 따로 있고 거기서 개발되니, 이 폴더의 원본도 그 저장소예요. 이름이 아주 비슷한 다른 프로젝트들이 있어요.
+
+| 프로젝트 | 무엇인가 | 이 폴더와의 관계 |
+|---|---|---|
+| [JesseTG/melonds-ds](https://github.com/JesseTG/melonds-ds) | 레트로아크 코어 "melonDS DS"(`melondsds_libretro`) | **이 폴더의 원본** |
+| [melonDS-emu/melonDS](https://github.com/melonDS-emu/melonDS) | 에뮬레이터 본체. PC 용 프로그램이 따로 있어요 | melonDS DS 는 이 엔진으로 만들어져요. 빌드할 때 엔진을 [JesseTG/melonDS](https://github.com/JesseTG/melonDS) 에서 받아 오는데, melonDS-emu 의 `906e9eb` 에 커밋 하나를 더한 것이에요. 엔진은 고치지 않았어요. 이 프로젝트의 LAN 같이하기에 얹는 패치는 [`ds-melonds-lan`](../ds-melonds-lan/README.ko.md) 에 있어요 |
+| [libretro/melonDS](https://github.com/libretro/melonDS) | 더 오래된 레트로아크 코어 "melonDS"(`melonds_libretro`) | 다른 코어예요. 이 패치는 여기에 맞지 않아요 |
+| [rafaelvcaetano/melonDS-android](https://github.com/rafaelvcaetano/melonDS-android) | 안드로이드 앱 | 별개의 프로그램이에요. 이 파일도 이 패치도 쓸 수 없어요 |
+
 | | |
 |---|---|
 | 코어 파일 | `melondsds_libretro.so` (리눅스 aarch64, 5,546,496 바이트) |
@@ -132,15 +141,32 @@
 
 Debian 12 (aarch64, glibc 2.36) 가상 머신에서 CMake + Ninja 로 빌드했어요.
 
+아래 명령을 파일(예: `build.sh`)로 저장해 `sh build.sh` 로 돌리세요. 한 줄이라도 실패하면 거기서 멈춰서, 패치가 안 얹혔는데 빌드로 넘어가는 일이 없어요.
+
 ```sh
+set -e        # 한 줄이라도 실패하면 거기서 멈춰요
+
+# 패치(이 저장소)
+git clone --depth 1 https://github.com/Squirbie/handheld-link-cores.git
+CORE="$PWD/handheld-link-cores/cores/ds-melonds-ds"
+
+# 기준 커밋의 원본
 git clone https://github.com/JesseTG/melonds-ds.git
 cd melonds-ds
-git checkout v1.4.0            # f394adbacb5722ee97c1b37c8064da9a25818310
-while read -r p; do git apply --check "/path/to/patches/$p" && git apply "/path/to/patches/$p" || break; done < /path/to/patches/series
+git checkout f394adbacb5722ee97c1b37c8064da9a25818310        # v1.4.0
 
-# 엔진은 CMake 가 받아 와요. 원본 가지가 움직였으면 16f127db 로 고정하세요.
-#   -DFETCHCONTENT_SOURCE_DIR_MELONDS=<melonDS 를 16f127dbb587a73371827ce79689c5d237c4b59b 로 받은 폴더>
+# 패치를 차례대로 얹기
+while read -r p; do
+  case "$p" in ''|'#'*) continue ;; esac
+  git apply "$CORE/patches/$p" || exit 1
+done < "$CORE/patches/series" || exit 1
+
+# 엔진. 그냥 두면 CMake 가 가지 끝을 받아 오므로, 우리가 쓴 커밋으로 고정해요
+git clone https://github.com/JesseTG/melonDS.git ../melonDS
+git -C ../melonDS checkout 16f127dbb587a73371827ce79689c5d237c4b59b
+
 cmake -S . -B build -G Ninja \
+  -DFETCHCONTENT_SOURCE_DIR_MELONDS="$PWD/../melonDS" \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_C_FLAGS="-mcpu=cortex-a53" -DCMAKE_CXX_FLAGS="-mcpu=cortex-a53" \
   -DCMAKE_C_FLAGS_RELEASE="-O3 -DNDEBUG" -DCMAKE_CXX_FLAGS_RELEASE="-O3 -DNDEBUG" \
@@ -151,7 +177,7 @@ cmake --build build --target melondsds_libretro
 readelf -d build/src/libretro/melondsds_libretro.so | grep FLAGS_1     # NODELETE 가 보여야 해요
 ```
 
-- 엔진은 [JesseTG/melonDS](https://github.com/JesseTG/melonDS) 의 `jtg/fix-uninitialized-opengl` 가지예요. v1.4.0 의 `cmake/FetchDependencies.cmake` 44번 줄이 가리켜요. 우리가 빌드한 때의 커밋은 `16f127dbb587a73371827ce79689c5d237c4b59b`(부모 `906e9ebb27da8c6a715cd7abab4abfe8a8d29427`)이고, 2026-10-29 에도 가지 끝이 같은 커밋이었어요. 가지는 움직일 수 있으니 다시 빌드할 때는 이 커밋으로 고정하세요.
+- 엔진은 [JesseTG/melonDS](https://github.com/JesseTG/melonDS) 의 `jtg/fix-uninitialized-opengl` 가지예요. v1.4.0 의 `cmake/FetchDependencies.cmake` 44번 줄이 가리켜요. 우리가 빌드한 때의 커밋은 `16f127dbb587a73371827ce79689c5d237c4b59b`(부모 `906e9ebb27da8c6a715cd7abab4abfe8a8d29427`)이고, 2026-10-29 에도 가지 끝이 같은 커밋이었어요. 가지는 움직일 수 있어서, 위 명령은 이 커밋을 직접 받아 CMake 에 넘겨요.
 - 컴파일러와 옵션: GCC 12.2 (Debian 12, aarch64), `-O3 -mcpu=cortex-a53`, JIT 켬, OpenGL 끔, `-Wl,-z,nodelete`.
 - 위 `cmake` 줄은 우리 빌드 폴더의 CMake 설정값(`CMakeCache.txt`)을 옮겨 정리한 거예요. 처음 설정할 때 친 명령줄 자체는 기록에 남아 있지 않아요.
 - **`-Wl,-z,nodelete` 는 그대로 넣으세요.** RG35XX Pro 에서 이 플래그가 없는 빌드(zig 로 빌드해 본 것)는 게임을 끌 때마다 레트로아크 종료 값 -11 로 끝났고, 이 플래그로 0 이 됐어요. GCC 빌드에도 같은 이유로 남겨 뒀어요. 다 빌드한 뒤 `NODELETE` 가 있는지 확인하세요.
@@ -181,7 +207,8 @@ readelf -d build/src/libretro/melondsds_libretro.so | grep FLAGS_1     # NODELET
 **확인한 것과 못 한 것**
 
 - 확인함: 패치 6장의 시작 파일 지문 20개가 모두 v1.4.0 트리의 같은 파일 지문과 같아요(2026-10-29, 저장소 정보만 읽어 대조). 패치 사이 지문 사슬 끊김은 0 이에요. 코어 파일 안 글자가 마지막 판과 맞고, `NODELETE` 와 필요 라이브러리도 확인했고, 패치 형식(`git apply --numstat`)이 깨지지 않았어요.
-- 못 함: 이번 정리에서 원본 소스를 새로 받아 `git apply --check` 를 돌려 보지는 않았어요(지문으로만 확인). 최신 `main` 과의 비교도 안 했어요.
+- 2026-12-29 에 확인함: 새로 받은 v1.4.0 에 패치 6장이 `git apply` 로 차례대로 얹혀요. 아래 파일 21개 가운데 19개가 적힌 최종 지문과 같아요. 나머지 둘, `hanbang.hpp`(`34cd441`)와 `input/joypad.cpp`(`75adf57`)는 공개하면서 주석을 고쳐서 달라요.
+- 못 함: 공개한 이 패치로 릴리즈 파일을 다시 빌드해 보지는 않았어요. 최신 `main` 과의 비교도 안 했어요.
 
 <details>
 <summary>파일별 지문 사슬 (확인용)</summary>

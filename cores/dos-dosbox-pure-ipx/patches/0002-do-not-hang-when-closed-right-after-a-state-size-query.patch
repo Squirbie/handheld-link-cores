@@ -1,0 +1,26 @@
+Do not hang when the core is closed right after a state size query
+
+retro_serialize_size pauses the emulation thread in the middle of a frame and leaves it paused. If the
+game was closed at that moment, TCM_SHUTDOWN waited for the same signal a second time. It had been taken
+already, so the core never came back and the frontend hung. The wait is skipped now if the thread is
+paused. The code is the same in upstream's 0.9.9 and is not related to IPX.
+
+diff --git a/dosbox_pure_libretro.cpp b/dosbox_pure_libretro.cpp
+index 998f79a..b322a0a 100644
+--- a/dosbox_pure_libretro.cpp
++++ b/dosbox_pure_libretro.cpp
+@@ -484,8 +484,12 @@ static void DBP_ThreadControl(DBP_ThreadCtlMode m)
+ 		case TCM_SHUTDOWN:
+ 			if (dbp_frame_pending)
+ 			{
+-				dbp_pause_events = true;
+-				semDidPause.Wait();
++				// retro_serialize_size leaves the thread paused mid frame, in which case semDidPause was already consumed
++				if (!dbp_pause_events)
++				{
++					dbp_pause_events = true;
++					semDidPause.Wait();
++				}
+ 				dbp_pause_events = dbp_frame_pending = false;
+ 			}
+ 			if (dbp_state == DBPSTATE_EXITED) return;

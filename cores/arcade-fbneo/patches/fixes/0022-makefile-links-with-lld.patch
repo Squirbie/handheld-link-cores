@@ -1,0 +1,71 @@
+Makefile: spell the linker option --no-undefined, so that LLD accepts it too
+
+Base: libretro/FBNeo a559778bdc4566fe6fa6c27947a320200faf7778, after 0021
+
+diff --git a/src/burner/libretro/Makefile b/src/burner/libretro/Makefile
+index 61a2864..d8e1f70 100644
+--- a/src/burner/libretro/Makefile
++++ b/src/burner/libretro/Makefile
+@@ -73,7 +73,7 @@ endif
+ ifneq (,$(findstring unix,$(platform)))
+ 	TARGET := $(TARGET_NAME)_libretro.so
+ 	fpic := -fPIC
+-	SHARED := -shared -Wl,-no-undefined -Wl,--version-script=$(VERSION_SCRIPT)
++	SHARED := -shared -Wl,--no-undefined -Wl,--version-script=$(VERSION_SCRIPT)
+ 	ENDIANNESS_DEFINES := -DLSB_FIRST
+ 	LDFLAGS += -lpthread
+ 
+@@ -124,7 +124,7 @@ ifneq (,$(findstring unix,$(platform)))
+ else ifeq ($(platform), webos)
+ 	TARGET := $(TARGET_NAME)_libretro.so
+ 	fpic := -fPIC
+-	SHARED := -shared -Wl,-no-undefined -Wl,--version-script=$(VERSION_SCRIPT)
++	SHARED := -shared -Wl,--no-undefined -Wl,--version-script=$(VERSION_SCRIPT)
+ 	ENDIANNESS_DEFINES := -DLSB_FIRST
+ 	LDFLAGS += -lpthread -ldl
+ 	ifneq (,$(findstring arm,$(CROSS_COMPILE)))
+@@ -222,7 +222,7 @@ else ifeq ($(platform), theos_ios)
+ else ifeq ($(platform), qnx)
+ 	TARGET := $(TARGET_NAME)_libretro_$(platform).so
+ 	fpic := -fPIC
+-	SHARED := -lcpp -lm -shared -Wl,-no-undefined -Wl,--version-script=$(VERSION_SCRIPT)
++	SHARED := -lcpp -lm -shared -Wl,--no-undefined -Wl,--version-script=$(VERSION_SCRIPT)
+ 	ENDIANNESS_DEFINES := -DLSB_FIRST
+ 	CC = qcc -Vgcc_ntoarmv7le
+ 	CXX = QCC -Vgcc_ntoarmv7le_cpp
+@@ -338,7 +338,7 @@ else ifeq ($(platform), libounce)
+ else ifeq ($(platform), funkey)
+ 	TARGET := $(TARGET_NAME)_libretro.so
+ 	fpic := -fPIC
+-	SHARED := -shared -Wl,-no-undefined -Wl,--version-script=$(VERSION_SCRIPT)
++	SHARED := -shared -Wl,--no-undefined -Wl,--version-script=$(VERSION_SCRIPT)
+ 	PLATFORM_FLAGS = -marm -mtune=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard
+ 	USE_EXPERIMENTAL_FLAGS = 1
+ 	HAVE_NEON = 1
+@@ -366,7 +366,7 @@ else ifeq ($(platform), funkey)
+ else ifeq ($(platform), classic_armv7_a7)
+ 	TARGET := $(TARGET_NAME)_libretro.so
+ 	fpic := -fPIC
+-	SHARED := -shared -Wl,-no-undefined -Wl,--version-script=$(VERSION_SCRIPT)
++	SHARED := -shared -Wl,--no-undefined -Wl,--version-script=$(VERSION_SCRIPT)
+ 	PLATFORM_FLAGS = -marm -mtune=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard
+ 	USE_EXPERIMENTAL_FLAGS = 1
+ 	HAVE_NEON = 1
+@@ -390,7 +390,7 @@ else ifeq ($(platform), classic_armv7_a7)
+ else ifeq ($(platform), classic_armv8_a35)
+ 	TARGET := $(TARGET_NAME)_libretro.so
+ 	fpic := -fPIC
+-	SHARED := -shared -Wl,-no-undefined -Wl,--version-script=$(VERSION_SCRIPT)
++	SHARED := -shared -Wl,--no-undefined -Wl,--version-script=$(VERSION_SCRIPT)
+ 	PLATFORM_FLAGS = -marm -mtune=cortex-a35 -mfpu=neon-fp-armv8 -mfloat-abi=hard -march=armv8-a
+ 	USE_EXPERIMENTAL_FLAGS = 1
+ 	HAVE_NEON = 1
+@@ -536,7 +536,7 @@ else
+ 	TARGET := $(TARGET_NAME)_libretro.dll
+ 	CC ?= gcc
+ 	CXX ?= g++
+-	SHARED := -shared -Wl,-no-undefined -Wl,--version-script=$(VERSION_SCRIPT)
++	SHARED := -shared -Wl,--no-undefined -Wl,--version-script=$(VERSION_SCRIPT)
+ 	LDFLAGS += -static-libgcc -static-libstdc++
+ 	ENDIANNESS_DEFINES := -DLSB_FIRST
+ 	SPLIT_UP_LINK = 1

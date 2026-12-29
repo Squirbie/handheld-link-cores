@@ -19,7 +19,7 @@
 
 DSperate 원작자가 이 판의 통신 고침을 원본으로 가져갔어요(커밋마다 출처를 적어 줬어요). 기다림 시간, 패킷 버리기 막기, 한 번에 온 무선 프레임 모두 읽기, 소켓을 보는 쉬기, "horizon", 세 대 통신, 혼자일 때 방장이 아닌 것으로 치기예요. **v4.3.0(2026-12-06)부터** 들어 있어요. 그래서 대부분은 [원본 릴리스](https://github.com/beebono/DSperate/releases)로 시작하는 편이 나아요.
 
-이 폴더가 3.0.3에 머무는 까닭은 우리 기기 두 대가 아직 이 판을 쓰기 때문이에요.
+이 폴더가 3.0.3에 머무는 이유는 우리 기기 두 대가 아직 이 판을 쓰기 때문이에요.
 
 - 우리만의 것(L2로 띄우는 화면, 방 묶음, `glue/`의 실행기 파일)이 들어 있어요.
 - RG35XX Pro에서 진짜 펌웨어 파일을 쓰면, 원본 공식 v4.6.0은 한국판 슈퍼 마리오 64 DS가 흰 화면에 멈추고 이 판은 괜찮아요. 펌웨어 파일이 없으면 둘 다 잘 켜져요(2026-12-25 확인).
@@ -156,7 +156,7 @@ screen_swap_hold = +lefttrigger      # L2 (hb_popup.cfg 에 mode=popup 이 없�
    hb_base=`basename "$1"`; hb_base="${hb_base%.*}"
    [ ! -e $HB_DSP/off ] && [ -f $HB_DSP/dsperate ] && grep -qxF "$hb_base" $HB_DSP/games.txt 2>/dev/null && exec /bin/bash $HB_DSP/hb_dsperate_run.sh "$1"
    ```
-   `games.txt` 에는 롬 이름(확장자 뺀 것)이 한 줄씩 있어요(89줄: 게임 88개 + 받기 메뉴 `BootMenu`). `BootMenu` 는 빈 파일(`roms/nds/BootMenu.nds`)이고, DSperate 가 본체 메뉴(펌웨어)로 켜서 다운로드 플레이 "받기" 쪽으로 써요. 폴더에 `off` 파일 하나를 만들면 모든 DS 게임이 DraStic 으로 가고, `net_off` 파일이면 같이하기 없이 혼자만 켜져요.
+   `games.txt` 에는 롬 이름(확장자 뺀 것)이 한 줄씩 있어요(99줄: 게임 98개 + 받기 메뉴 `BootMenu`). `BootMenu` 는 빈 파일(`roms/nds/BootMenu.nds`)이고, DSperate 가 본체 메뉴(펌웨어)로 켜서 다운로드 플레이 "받기" 쪽으로 써요. 폴더에 `off` 파일 하나를 만들면 모든 DS 게임이 DraStic 으로 가고, `net_off` 파일이면 같이하기 없이 혼자만 켜져요.
 2. **설정.** [코어 옵션](#코어-옵션)에 적은 대로 `dsperate.ini` 를 고치고, L2 팝업을 쓰려면 `hb_popup.cfg` 도 만들어요.
 3. **켤 때 쓰는 값.** `hb_dsperate_run.sh` 가 `DSPERATE_MP_HORIZON=1`, `DSPERATE_MP_TIMEOUT_MS=400` 을 정하고 `--netplay`, `--lan-group <그룹>`, `--clear-cache` 를 넘겨요. 게임마다 다르게 하려면 `mpenv.txt` 에 `롬이름<탭>DSPERATE_MP_*=숫자 …` 줄을 넣어요(받는 이름은 `DSPERATE_MP_*` 와 `DS_WIFI_SKIP` 뿐이에요). 지금 들어 있는 건 소닉 러시 두 게임이 원래 값(지평선 · hbmp 끔, 기다림 25ms)으로 도는 줄이에요.
 4. **도우미 스크립트 (선택).** 실행 스크립트는 아래 파일이 있으면 쓰고, 없으면 그냥 건너뛰어요. [`knulli-scripts/`](../../knulli-scripts/) 에 있고, `/userdata/system/claude/`(미리 빌드한 파일이 쓰는 기본 자리)에 복사하면 돼요. 실행 스크립트가 `hb_direct.py` 와 `hb_joinask.py` 를 거기서 찾아요.

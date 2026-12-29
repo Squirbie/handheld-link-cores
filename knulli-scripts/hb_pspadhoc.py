@@ -5,6 +5,8 @@
 #   hook tells this service when such a game starts and stops. Every device picks the same server by the same rules, a
 #   server with players keeps the job (also after its own game ends), and a device with guests does not go to sleep.
 #   Works together with v1 devices on the same Wi-Fi (same HBPSP1 message, same server protocol).
+#   2026-12-29: a device whose Wi-Fi drops while it has guests may sleep again once they time out (15 s), and a clock that is
+#   set while people play no longer logs them out.
 #   KNULLI setup in knulli.conf: psp.ppsspp.Network.proAdhocServer=hbpsp, plus
 #   psp["<ROM file name>"].ppsspp.Network.EnableWlan=True for each ad-hoc game, and hb_pspadhoc in system.services.
 """PSP 같이하기(애드혹) 집 안 서버 + 서버 고르기 — v2 (판 2.1 · 11/24 · v1 과 같은 와이파이에서 섞여도 됨)
@@ -77,7 +79,8 @@ SIM_IP = os.environ.get('HB_PSP_SIM_IP')
 NAME = 'hbpsp'
 TAG = '# hanbang-psp'
 
-USER_TIMEOUT = 15          # 초, PPSSPP 는 2초마다 핑을 보냄(serve 는 v1 처럼 벽시계)
+USER_TIMEOUT = 15          # 초, PPSSPP 는 2초마다 핑을 보냄
+USER_CLOCK = getattr(time, 'CLOCK_BOOTTIME', time.CLOCK_MONOTONIC)   # (12/29) 벽시계 대신: 인터넷 시각 맞춤에 안 흔들리고 잠든 시간은 v1 처럼 셈
 V1_EVERY = 15              # HBPSP1(서버 기기만)
 V2_EVERY = 3               # HBPSP2(G · L · 로그인 있을 때)
 EXPIRE_V1 = 50             # v1 · 쉬는 기기
@@ -112,7 +115,7 @@ def log(*a):
 class User:
     def __init__(self, sock, ip):
         self.sock, self.ip = sock, ip
-        self.rx, self.last = b'', time.time()
+        self.rx, self.last = b'', time.clock_gettime(USER_CLOCK)
         self.mac = self.name = self.game = self.group = None
 
     def label(self):
@@ -265,7 +268,7 @@ def serve():
             socks = [srv] + [u.sock for u in users]
         r, _, _ = select.select(socks, [], [], 1.0)
         with lock:
-            now = time.time()
+            now = time.clock_gettime(USER_CLOCK)
             for s in r:
                 if s is srv:
                     try:
@@ -751,6 +754,8 @@ class Node:
             log('gone', ip)
         if not net:
             self.L, self.leader = False, None
+            if self.io.users(self.last_ip)[1] == 0:    # (12/29) 와이파이가 끊긴 채 손님이 빠지면(15초 말 없음) 잠 막기도 놓음 — 다시 붙으면 아래에서 또 잡음
+                self.io.guests(0)
             self.next_full = now + TICK_IDLE
             self.write_status(now)
             return

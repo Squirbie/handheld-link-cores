@@ -1,0 +1,75 @@
+Netplay saves: leave a SIGSEGV handler alone that was installed after ours
+
+When netplay ended, the handler from before was put back even if somebody else had installed one after
+ours, and theirs was gone. It stays now, the core stays in memory because it may still be called through
+it, and pages are not tracked again in that process (the states are the same, saving is slower).
+
+diff --git a/src/state.c b/src/state.c
+--- a/src/state.c
++++ b/src/state.c
+@@ -1,4 +1,7 @@
+ /* State save/load functions */
++#ifndef _GNU_SOURCE
++#define _GNU_SOURCE	/* dladdr */
++#endif
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
+@@ -127,6 +130,7 @@
+ 
+ #if defined( __linux__ ) && defined( __aarch64__ )
+ #define SS_TRACK		1
++#include <dlfcn.h>
+ #include <errno.h>
+ #include <signal.h>
+ #include <stdint.h>
+@@ -167,6 +171,7 @@
+ 
+ static ss_track ss_tracks[SS_TRACK_MAX];
+ static volatile int ss_track_count;
++static int ss_track_off;				/* somebody else took over SIGSEGV after us */
+ static size_t ss_page_size;
+ static UINT64 ss_session;
+ static UINT32 ss_saves;					/* count of the last save */
+@@ -248,7 +253,23 @@
+ 	}
+ 	memset(ss_tracks, 0, sizeof(ss_tracks));
+ }
++
++/* give SIGSEGV back. A handler that was installed after ours stays, and it may still
++   call ours: then the core must stay in memory, and it does not track pages again. */
++static void ss_restore_segv(void)
++{
++	struct sigaction now;
++	Dl_info self;
+ 
++	if(!sigaction(SIGSEGV, NULL, &now) && (now.sa_flags & SA_SIGINFO) && now.sa_sigaction == ss_segv) {
++		sigaction(SIGSEGV, &ss_old_segv, NULL);
++		return;
++	}
++	ss_track_off = 1;
++	if(!dladdr((void *)ss_segv, &self) || !dlopen(self.dli_fname, RTLD_NOW | RTLD_NOLOAD | RTLD_NODELETE))
++		sigaction(SIGSEGV, &ss_old_segv, NULL);	/* it cannot stay: better none than one that calls freed memory */
++}
++
+ /* before the memory of the items is freed or they change */
+ void state_save_track_stop(void)
+ {
+@@ -260,7 +281,7 @@
+ 	for(i=0; i<ss_track_count; i++)
+ 		ss_open(&ss_tracks[i], 0, ss_tracks[i].pages);
+ 	ss_track_count = 0;
+-	sigaction(SIGSEGV, &ss_old_segv, NULL);
++	ss_restore_segv();
+ 	ss_track_free();
+ }
+ 
+@@ -274,6 +295,8 @@
+ 
+ 	if(ss_track_count)
+ 		return 1;
++	if(ss_track_off)
++		return 0;
+ 	ss_page_size = sysconf(_SC_PAGESIZE);
+ 	for(m = ss_registry; m; m=m->next)
+ 		for(i=0; i<MAX_INSTANCES; i++) {

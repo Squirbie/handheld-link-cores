@@ -1,0 +1,145 @@
+diff --git a/src/emu/cpu/m68000/m68k_in.c b/src/emu/cpu/m68000/m68k_in.c
+index 2830b8c..b95de43 100644
+--- a/src/emu/cpu/m68000/m68k_in.c
++++ b/src/emu/cpu/m68000/m68k_in.c
+@@ -3146,6 +3146,9 @@ M68KMAKE_OP(bra, 16, ., .)
+ 	m68ki_branch_16(m68k, offset);
+ 	if(REG_PC == REG_PPC && m68k->remaining_cycles > 0)
+ 		m68k->remaining_cycles = 0;
++	/* "nop; bra back to the nop" waits for an interrupt exactly like "bra *" */
++	else if(REG_PC == REG_PPC - 2 && m68k->remaining_cycles > 0 && m68k->memory.readimm16(m68k->program, REG_PC) == 0x4e71)
++		m68k->remaining_cycles = 0;
+ }
+ 
+ 
+diff --git a/src/emu/cpu/m68000/m68kops.c b/src/emu/cpu/m68000/m68kops.c
+index 2b6ec6a..4be8658 100644
+--- a/src/emu/cpu/m68000/m68kops.c
++++ b/src/emu/cpu/m68000/m68kops.c
+@@ -8091,6 +8091,9 @@ static void m68k_op_bra_16(m68ki_cpu_core *m68k)
+ 	m68ki_branch_16(m68k, offset);
+ 	if(REG_PC == REG_PPC && m68k->remaining_cycles > 0)
+ 		m68k->remaining_cycles = 0;
++	/* "nop; bra back to the nop" waits for an interrupt exactly like "bra *" */
++	else if(REG_PC == REG_PPC - 2 && m68k->remaining_cycles > 0 && m68k->memory.readimm16(m68k->program, REG_PC) == 0x4e71)
++		m68k->remaining_cycles = 0;
+ }
+ 
+ 
+diff --git a/src/emu/tilemap.c b/src/emu/tilemap.c
+index 1a7e4c7..d1d09de 100644
+--- a/src/emu/tilemap.c
++++ b/src/emu/tilemap.c
+@@ -400,11 +400,14 @@ static tilemap_t *tilemap_create_common(running_machine *machine, void *get_info
+ 	tmap->colscroll = auto_alloc_array_clear(machine, int32_t, tmap->width);
+ 
+ 	/* allocate the pixel data cache */
+-	tmap->pixmap = auto_bitmap_alloc(machine, tmap->width, tmap->height, BITMAP_FORMAT_INDEXED16);
++	/* one cache line of slop per row: with a power of two row pitch, walking down a
++	   column (rotated ROZ layers) puts every row in the same few cache sets, and
++	   small cores then miss the cache on every pixel */
++	tmap->pixmap = auto_alloc(machine, bitmap_t(tmap->width, tmap->height, BITMAP_FORMAT_INDEXED16, 16));
+ 
+ 	/* allocate transparency mapping data */
+ 	tmap->tileflags = auto_alloc_array(machine, uint8_t, tmap->max_logical_index);
+-	tmap->flagsmap = auto_bitmap_alloc(machine, tmap->width, tmap->height, BITMAP_FORMAT_INDEXED8);
++	tmap->flagsmap = auto_alloc(machine, bitmap_t(tmap->width, tmap->height, BITMAP_FORMAT_INDEXED8, 32));
+ 	tmap->pen_to_flags = auto_alloc_array_clear(machine, uint8_t, MAX_PEN_TO_FLAGS * TILEMAP_NUM_GROUPS);
+ 	for (group = 0; group < TILEMAP_NUM_GROUPS; group++)
+ 		tilemap_map_pens_to_layer(tmap, group, 0, 0, TILEMAP_PIXEL_LAYER0);
+@@ -1336,7 +1339,7 @@ static void pixmap_update(tilemap_t *tmap, const rectangle *cliprect)
+ 	}
+ 
+ 	/* mark it all clean */
+-	if (mincol == 0 && minrow == 0 && maxcol == tmap->cols - 1 && maxcol == tmap->rows - 1)
++	if (mincol == 0 && minrow == 0 && maxcol == tmap->cols - 1 && maxrow == tmap->rows - 1)
+ 		tmap->all_tiles_clean = TRUE;
+ }
+ 
+@@ -1922,6 +1925,11 @@ static void tilemap_draw_roz_core(tilemap_t *tmap, const blit_parameters *blit,
+ 			/* loop over columns */
+ 			while (x <= ex)
+ 			{
++				/* a rotated walk lands on another cache line for nearly every pixel:
++				   ask for the ones needed a few pixels from now */
++				__builtin_prefetch(BITMAP_ADDR8(flagsmap, ((cy + 12 * incxy) >> 16) & ymask, ((cx + 12 * incxx) >> 16) & xmask));
++				__builtin_prefetch(BITMAP_ADDR16(srcbitmap, ((cy + 12 * incxy) >> 16) & ymask, ((cx + 12 * incxx) >> 16) & xmask));
++
+ 				/* plot if we match the mask */
+ 				if ((*BITMAP_ADDR8(flagsmap, (cy >> 16) & ymask, (cx >> 16) & xmask) & mask) == value)
+ 				{
+diff --git a/src/mame/drivers/konamigx.c b/src/mame/drivers/konamigx.c
+index b424eca..9ed8831 100644
+--- a/src/mame/drivers/konamigx.c
++++ b/src/mame/drivers/konamigx.c
+@@ -1280,9 +1280,27 @@ static WRITE16_HANDLER( sndcomm68k_w )
+ 	sndto020[offset] = data;
+ }
+ 
+-static INTERRUPT_GEN(tms_sync)
++/* The K054539s feed the speakers directly in this driver: nothing reads what the
++   DASP computes.  All the sound CPU can see is the "host value ready" bit and
++   the value itself, and it only asks for them while it tests the DASP at boot.
++   So the DASP gets its 48 kHz sync pulse only while (and shortly after) it is
++   asked: running its program for every sample took a third of the emulation
++   time, and the pulse alone cut every other CPU's time slices to 1/48000 s. */
++static emu_timer *dasp_timer;
++static int dasp_syncs_left;
++
++static TIMER_CALLBACK( dasp_sync_callback )
+ {
+-	tms57002_sync(device);
++	tms57002_sync(machine->device("dasp"));
++	if (--dasp_syncs_left <= 0)
++		timer_adjust_oneshot(dasp_timer, attotime_never, 0);
++}
++
++static void dasp_wake(running_machine *machine)
++{
++	if (dasp_syncs_left <= 0)
++		timer_adjust_periodic(dasp_timer, ATTOTIME_IN_HZ(48000), 0, ATTOTIME_IN_HZ(48000));
++	dasp_syncs_left = 48000/10;
+ }
+ 
+ static READ16_HANDLER(tms57002_data_word_r)
+@@ -1298,6 +1316,7 @@ static WRITE16_HANDLER(tms57002_data_word_w)
+ 
+ static READ16_HANDLER(tms57002_status_word_r)
+ {
++	dasp_wake(space->machine);
+ 	return (tms57002_dready_r(space->machine->device("dasp"), 0) ? 4 : 0) |
+ 		(tms57002_empty_r(space->machine->device("dasp"), 0) ? 1 : 0);
+ }
+@@ -1797,7 +1816,6 @@ static MACHINE_DRIVER_START( konamigx )
+ 
+ 	MDRV_CPU_ADD("dasp", TMS57002, 12500000)
+ 	MDRV_CPU_DATA_MAP(gxtmsmap)
+-	MDRV_CPU_PERIODIC_INT(tms_sync, 48000)
+ 
+ 	MDRV_QUANTUM_TIME(HZ(1920))
+ 
+@@ -3635,6 +3653,7 @@ static MACHINE_START( konamigx )
+ 	state_save_register_global(machine, last_prot_clk);
+ 	state_save_register_global_array(machine, sndto020);
+ 	state_save_register_global_array(machine, sndto000);
++	state_save_register_global(machine, dasp_syncs_left);
+ }
+ 
+ static MACHINE_RESET(konamigx)
+@@ -3660,6 +3679,8 @@ static MACHINE_RESET(konamigx)
+ 	// sound CPU initially disabled?
+ 	cputag_set_input_line(machine, "soundcpu", INPUT_LINE_HALT, ASSERT_LINE);
+ 	cputag_set_input_line(machine, "dasp", INPUT_LINE_RESET, ASSERT_LINE);
++	timer_adjust_oneshot(dasp_timer, attotime_never, 0);
++	dasp_syncs_left = 0;
+ 
+ 	if (!strcmp(machine->gamedrv->name, "tkmmpzdm"))
+ 	{
+@@ -3746,6 +3767,7 @@ static DRIVER_INIT(konamigx)
+ 	resume_trigger = 0;
+ 
+ 	dmadelay_timer = timer_alloc(machine, dmaend_callback, NULL);
++	dasp_timer = timer_alloc(machine, dasp_sync_callback, NULL);
+ 
+ 	i = match = 0;
+ 	while ((gameDefs[i].cfgport != -1) && (!match))

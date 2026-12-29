@@ -120,9 +120,13 @@ RG35XX Pro에 우리가 한 방식이에요. 환경이 다르면 자리와 이�
 기록된 방식 그대로예요. 빌드 기계는 Debian 12(aarch64, gcc 12.2, cmake 3.25)였어요.
 결과 .so는 libc · libm만 쓰고, glibc 심볼 판은 GLIBC_2.35까지만 쓰고, `retro_*` 심볼 25개만 내보내요.
 
+아래 명령을 파일(예: `build.sh`)로 저장해 `sh build.sh` 로 돌리세요. 한 줄이라도 실패하면 거기서 멈춰서, 패치가 안 얹혔는데 빌드로 넘어가는 일이 없어요.
+
 ```sh
+set -e        # 한 줄이라도 실패하면 거기서 멈춰요
+
 # 패치(이 저장소)
-git clone https://github.com/Squirbie/handheld-link-cores.git
+git clone --depth 1 https://github.com/Squirbie/handheld-link-cores.git
 CORE="$PWD/handheld-link-cores/cores/gba-mgba-dual"
 
 # 기준 커밋의 원본
@@ -131,7 +135,10 @@ cd mgba
 git checkout 7a12d6d4b9acb14c0ae62c9166b6a2f3d08007f6
 
 # (가) 개별 패치를 차례대로
-for p in $(grep -v '^#' "$CORE/patches/series"); do git apply "$CORE/patches/$p"; done
+while read -r p; do
+  case "$p" in ''|'#'*) continue ;; esac
+  git apply "$CORE/patches/$p" || exit 1
+done < "$CORE/patches/series" || exit 1
 # (나) 또는 한 덩어리(둘 다 하지 마세요)
 # git apply "$CORE/patches/all-in-one/mgba-dual-1.6-os5-vs-libretro-mgba-7a12d6d4.patch"
 

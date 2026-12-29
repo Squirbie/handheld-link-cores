@@ -1,0 +1,46 @@
+Subject: [PATCH 01/1] Net_Slirp: the DS's address can be chosen
+
+An argument for slirp's DHCP start address; 0 keeps 10.64.0.16. For BananaDS's wifi.home_wfc, where the two DSes need
+addresses of their own.
+---
+ src/net/Net_Slirp.cpp | 4 ++--
+ src/net/Net_Slirp.h   | 4 +++-
+ 2 files changed, 5 insertions(+), 3 deletions(-)
+
+diff --git a/src/net/Net_Slirp.cpp b/src/net/Net_Slirp.cpp
+index 128a79d..bca6cb0 100644
+--- a/src/net/Net_Slirp.cpp
++++ b/src/net/Net_Slirp.cpp
+@@ -143,7 +143,7 @@ const SlirpCb Net_Slirp::cb =
+     .notify = SlirpCbNotify
+ };
+ 
+-Net_Slirp::Net_Slirp(const Platform::SendPacketCallback& callback) noexcept : Callback(callback)
++Net_Slirp::Net_Slirp(const Platform::SendPacketCallback& callback, u32 clientIP) noexcept : Callback(callback)
+ {
+     SlirpConfig cfg {};
+     memset(&cfg, 0, sizeof(cfg));
+@@ -154,7 +154,7 @@ Net_Slirp::Net_Slirp(const Platform::SendPacketCallback& callback) noexcept : Ca
+     *(u32*)&cfg.vnetmask = htonl(0xFFFFFF00);
+     *(u32*)&cfg.vhost = htonl(kServerIP);
+     cfg.vhostname = "melonServer";
+-    *(u32*)&cfg.vdhcp_start = htonl(kClientIP);
++    *(u32*)&cfg.vdhcp_start = htonl(clientIP ? clientIP : kClientIP);
+     *(u32*)&cfg.vnameserver = htonl(kDNSIP);
+ 
+     Ctx = slirp_new(&cfg, &cb, this);
+diff --git a/src/net/Net_Slirp.h b/src/net/Net_Slirp.h
+index 09a82d8..07b1f30 100644
+--- a/src/net/Net_Slirp.h
++++ b/src/net/Net_Slirp.h
+@@ -39,7 +39,9 @@ namespace melonDS
+ class Net_Slirp : public NetDriver
+ {
+ public:
+-    explicit Net_Slirp(const Platform::SendPacketCallback& callback) noexcept;
++    // clientIP: the address slirp's DHCP gives the DS (host order); 0 = melonDS's own 10.64.0.16 (kClientIP).
++    // (BananaDS wifi.home_wfc: one address per handheld, so two DSes behind one router are not both 10.64.0.16)
++    explicit Net_Slirp(const Platform::SendPacketCallback& callback, u32 clientIP = 0) noexcept;
+     Net_Slirp(const Net_Slirp&) = delete;
+     Net_Slirp& operator=(const Net_Slirp&) = delete;
+     Net_Slirp(Net_Slirp&& other) noexcept;

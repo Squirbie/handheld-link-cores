@@ -7,6 +7,7 @@
 | 원본 | 파일 | 조건 |
 |---|---|---|
 | melonDS DS | `melonds-ds_LICENSE` | GPL-3.0 |
+| melonDS(`ds-melonds-lan`) · BananaDS(`ds-bananads-wireless`) | `melonds-ds_LICENSE`(같은 GPL 3판 글) | GPL-3.0-or-later |
 | DSperate | `DSperate_LICENSE` | GPL-3.0 |
 | gambatte-libretro | `gambatte-libretro_COPYING` | GPL-2.0 |
 | mGBA | `mgba_LICENSE` | MPL-2.0 |
@@ -16,10 +17,13 @@
 | Genesis Plus GX | `Genesis-Plus-GX_LICENSE.txt` | **비상업** · 고친 판은 소스 전체 공개 |
 | blueMSX | `blueMSX-libretro_license.txt` | 파일마다 다름(BSD 계열 · GPL · zlib 등) |
 | FCEUmm | `libretro-fceumm_Copying` | GPL-2.0 |
-| PCSX ReARMed | `pcsx_rearmed_COPYING` | GPL-2.0 |
+| PicoDrive | 코어 폴더의 [`COPYING`](../cores/md32x-picodrive/COPYING) | **비상업** · 고친 판은 소스 전체 공개 |
+| PCSX ReARMed | `pcsx_rearmed_COPYING` | GPL-2.0-or-later |
 | DOSBox Pure | `dosbox-pure_LICENSE` | GPL-2.0 |
 | MAME 2003-Plus | `mame2003-plus-libretro_LICENSE.md` | **비상업**(MAME 옛 라이선스) |
-| FinalBurn Neo | `FBNeo_src_license.txt`(+ `FBNeo_LICENSE.md`) | **비상업** · 소스 고침 공개 · 원문 그대로 함께 |
+| MAME 2010 | 코어 폴더의 [`LICENSE.txt`](../cores/arcade-mame2010/LICENSE.txt) | **비상업**(MAME 옛 라이선스) |
+| FinalBurn Neo | 옛 판은 [`74a9797_license.txt`](../cores/arcade-fbneo/licenses/74a9797_license.txt), 새 판은 [`a559778_license.txt`](../cores/arcade-fbneo/licenses/a559778_license.txt)(+ `FBNeo_LICENSE.md`) | **비상업** · 소스 고침 공개 · 원문 그대로 함께 |
+| 레트로아크(`frontend/retroarch-netplay`) | [`../LICENSE`](../LICENSE)(같은 GPL 3판 글) | GPL-3.0-or-later |
 
 **비상업** 표시된 코어는 돈을 받고 팔거나, 파는 기기에 넣으면 안 돼요.
 

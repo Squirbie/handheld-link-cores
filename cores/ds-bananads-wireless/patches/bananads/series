@@ -1,0 +1,16 @@
+# Apply on Bananalinux/SuperDrastic b735f96b3acf8bfaba12004c7a7d53a3e95d5355 in this order (git apply)
+0001-keep-the-wfc-settings-between-sessions-pr19.patch
+0002-find-each-other-on-one-network.patch
+0003-settings-for-the-wireless-waits.patch
+0004-settings-for-the-horizon.patch
+0005-top-cpu-clock-while-linked.patch
+0006-queue-fix-and-longer-waits.patch
+0007-send-a-lost-frame-again.patch
+0008-horizon-and-resending-on-by-default.patch
+0009-cpugov-rebases-only-after-a-link.patch
+0010-mark-wireless-packets-as-voice.patch
+0011-two-handhelds-behind-one-router-over-wfc.patch
+0012-mark-wfc-bridge-packets-as-voice.patch
+0013-auto-and-home-wfc-on-by-default.patch
+0014-direct-wifi-link-while-playing.patch
+0015-log-the-regular-frames-kept.patch

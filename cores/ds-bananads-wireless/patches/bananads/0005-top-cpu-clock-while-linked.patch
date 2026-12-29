@@ -1,0 +1,271 @@
+Subject: [PATCH 05/15] BananaDS: top CPU clock and shallow idle while two DS
+ radios are linked
+
+While two handhelds' DS wireless is on in one session (LAN::Linked), and only then: the governor holds the top clock
+(wifi.local_cpu=top) and counts no late frame against a clock, as those come from the network and it remembered them
+against the game; /dev/cpu_dma_latency is held at wifi.local_latency_us (100), as the A55's deep idle takes 220 us to
+leave and both consoles wake at every exchange. KMS front end only. With a check in tests/cpugov_test.cpp.
+---
+ bananads/docs/SETTINGS.md      |  2 ++
+ bananads/src/cpugov.cpp        | 24 ++++++++++++++++-----
+ bananads/src/cpugov.h          |  5 +++++
+ bananads/src/emu.cpp           | 13 +++++++++++-
+ bananads/src/emu.h             |  8 +++++++
+ bananads/src/frontend_kms.cpp  | 31 +++++++++++++++++++++++++++
+ bananads/tests/cpugov_test.cpp | 38 ++++++++++++++++++++++++++++++++++
+ 7 files changed, 115 insertions(+), 6 deletions(-)
+
+diff --git a/bananads/docs/SETTINGS.md b/bananads/docs/SETTINGS.md
+index 2dcb462..2fcf196 100644
+--- a/bananads/docs/SETTINGS.md
++++ b/bananads/docs/SETTINGS.md
+@@ -135,6 +135,8 @@ key can also come from the environment as `BANANADS_<KEY>` (dots become undersco
+ | `wifi.local_stats` | `on` | a log line every 10 s while the wireless exchanges frames: fps, the exchanges and their waits, the round trip |
+ | `wifi.local_horizon` | `off` | the DS's MP host promises its clients how far it has got ("nothing more from me before this time"), so a client runs on meanwhile instead of standing at the end of what the host's last frame let it run (from DSperate's hanbang patches). The game sees the same frames at the same times. Both handhelds have it on (they tell each other); with another build nothing changes |
+ | `wifi.local_horizon_us` | `512` | `wifi.local_horizon`: a promise at most this often, of the DS's clock (us) |
++| `wifi.local_cpu` | `top` | while this handheld's DS wireless and another's are both on (linked): `top` the CPU at its top clock (`cpugov.max_khz`) and those frames not counted against any clock (they wait on the network: a strike would cost the game played alone). `auto`: the governor as always |
++| `wifi.local_latency_us` | `100` | while linked: the cores held out of idle states slower than this to leave (PM QoS, as `power.cpu_latency_us`; the A55s' deepest takes 220 us, and each exchange wakes both handhelds). `0`: off |
+ | `mic.source` | `device` | `device` (ALSA or SDL capture) or `none` (only the menu's Blow) |
+ | `mic.device` | `default` | the ALSA capture device |
+ | `mic.gain` | `10` | the mic's samples multiplied by this before the gate, its meter and the game (clipped at full scale for the game only). The RG DS Plus's rk817 gives a voice at about -40 dBFS, which the gate never let through (BananaOS #14); melonDS Android uses 10 the same way. `1`: the mic as it is |
+diff --git a/bananads/src/cpugov.cpp b/bananads/src/cpugov.cpp
+index ad6f9d4..5ff95a5 100644
+--- a/bananads/src/cpugov.cpp
++++ b/bananads/src/cpugov.cpp
+@@ -92,6 +92,7 @@ static int strikes[NF], proof_ms[NF];
+ static int retry_ms;  // clean time at the current clock while the clock just below it is banned (the retry below)
+ static bool verbose, soft_max, mem_on = true;
+ static std::atomic<long long> boost_until{0};
++static std::atomic<bool> link_on{false};  // cpugov_link
+ static std::atomic<bool> gov_on{false}, gov_run{false};
+ static std::mutex gov_mu;  // gov_cv: cpugov_stop wakes the loop out of its window's wait (a quit waited up to a window)
+ static std::condition_variable gov_cv;
+@@ -232,6 +233,7 @@ static void gov_loop() {
+         for (int k = 0; k < FPS_WINDOWS; k++) fps_t[k] = 0;
+     };
+     int fi = 0, low = 0, rescan = 0, boosted = 0, edge = 0;
++    bool boost_link = false;  // (the hold is the link's, not a savestate's: for the line at its end)
+     {
+         timespec n;
+         clock_gettime(CLOCK_MONOTONIC, &n);
+@@ -301,18 +303,25 @@ static void gov_loop() {
+         fps_p[fi] = pres;
+         fi = (fi + 1) % FPS_WINDOWS;
+         if (!dt) continue;
+-        if (boost_until > t || boosted) {  // a savestate: the top clock, nothing counts meanwhile
+-            if (boost_until > t) {
++        // a savestate, or local wireless linked (cpugov_link): the top clock, nothing counts meanwhile
++        const bool linked = link_on.load(std::memory_order_relaxed);
++        if (boost_until > t || linked || boosted) {
++            if (boost_until > t || linked) {
++                const int want = boost_until > t ? hwmax_ : fmax_;
+                 if (!boosted) {
+                     boosted = cur;
+-                    Log(LogLevel::Info, "[cpugov] savestate: %d MHz until it's done\n", hwmax_ / 1000);
++                    if (boost_until > t) Log(LogLevel::Info, "[cpugov] savestate: %d MHz until it's done\n", hwmax_ / 1000);
++                    else Log(LogLevel::Info, "[cpugov] local wireless linked: %d MHz while it lasts, its frames not counted\n", want / 1000);
+                 }
+-                cur = hwmax_;
++                if (cur != want && wr_int(pol("scaling_max_freq").c_str(), want) == 0) cur = want;
++                boost_link = linked;
+             } else {
+-                Log(LogLevel::Info, "[cpugov] savestate done: back to %d MHz\n", boosted / 1000);
++                Log(LogLevel::Info, "[cpugov] %s: back to %d MHz\n", boost_link ? "local wireless unlinked" : "savestate done",
++                    boosted / 1000);
+                 if (wr_int(pol("scaling_max_freq").c_str(), boosted) == 0) cur = boosted;
+                 boosted = 0;
+                 restart_fps();
++                feed_->rebase = true;  // (the pacer's lag from the linked frames: the old clock's, not counted)
+             }
+             late_prev = feed_->late;
+             rep_prev = feed_->repeats;
+@@ -535,6 +544,11 @@ void cpugov_boost(int ms) {
+     if (fresh) wr_int(pol("scaling_max_freq").c_str(), hwmax_);  // at once, not at the next window
+ }
+ 
++void cpugov_link(bool on) {
++    if (link_on.exchange(on) == on || !gov_on) return;
++    if (on) wr_int(pol("scaling_max_freq").c_str(), fmax_);  // at once, not at the next window (back: the loop's)
++}
++
+ void cpugov_stop() {
+     if (!gov_on) return;
+     {
+diff --git a/bananads/src/cpugov.h b/bananads/src/cpugov.h
+index 298eda8..374e2bb 100644
+--- a/bananads/src/cpugov.h
++++ b/bananads/src/cpugov.h
+@@ -62,6 +62,11 @@ private:
+ 
+ void cpugov_start(const Config& cfg, GovFeed* feed);
+ void cpugov_boost(int ms);  // the top clock for ms from now: savestates (a stall that isn't the clock's fault)
++// local wireless linked with another handheld (Emu::set_link_hook, wifi.local_cpu=top): the top clock (cpugov.max_khz)
++// while it lasts, and the frames meanwhile not counted against any clock -- they wait on the other handheld and the
++// network (a round trip per exchange), which no clock makes up for, and a strike for them would cost the game's
++// clocks when played alone. Back to the clock from before when it ends
++void cpugov_link(bool on);
+ void cpugov_stop();         // the limit from before the game, back
+ 
+ }  // namespace bananads
+diff --git a/bananads/src/emu.cpp b/bananads/src/emu.cpp
+index cb1bc93..903b610 100644
+--- a/bananads/src/emu.cpp
++++ b/bananads/src/emu.cpp
+@@ -351,6 +351,15 @@ void Emu::local_stop() {
+     lan.EndDiscovery();
+     local_ = false;
+     local_auto_ = 0;
++    local_linked_ = false;  // (the frontend puts its CPU holds back itself at the quit)
++}
++
++// LAN::Linked changed (run_frame): said in the log, and the frontend told (set_link_hook)
++void Emu::local_link(bool on) {
++    local_linked_ = on;
++    Log(LogLevel::Info, "[wifi] local wireless: %s\n", on ? "linked (this DS's wireless and another's both on)"
++                                                          : "not linked any more");
++    if (link_hook_) link_hook_(on);
+ }
+ #endif
+ 
+@@ -1516,7 +1525,9 @@ void Emu::run_frame() {
+     if (local_) {
+         MPInterface::Get().Process();
+         if (local_stats_on_) local_stats();
+-    }
++        if (const bool l = static_cast<LAN&>(MPInterface::Get()).Linked(); l != local_linked_) local_link(l);
++    } else if (local_linked_)
++        local_link(false);
+ #endif
+     if (const double sk = skew_req_.load(std::memory_order_relaxed); sk != skew_cur_) {
+         skew_cur_ = sk;
+diff --git a/bananads/src/emu.h b/bananads/src/emu.h
+index be917ee..a65a326 100644
+--- a/bananads/src/emu.h
++++ b/bananads/src/emu.h
+@@ -146,6 +146,11 @@ public:
+     // the core turned the DS's wireless on or off (Platform::MP_Begin / MP_End): a local wireless session that
+     // wifi.local=auto starts or changes later is told it is on (LAN::Begin) as the core's own call would have
+     void mp_power(bool on) { mp_on_ = on; }
++    // local wireless: called (on the emulator's thread, from run_frame) when this handheld's DS wireless and another's
++    // in the session are both on, and again when not any more or at the quit (LAN::Linked) -- the frontend holds the
++    // CPU at its top clock and out of its deep idle states meanwhile (wifi.local_cpu, wifi.local_latency_us)
++    void set_link_hook(std::function<void(bool)> f) { link_hook_ = std::move(f); }
++    bool linked() const { return local_linked_; }
+     void stop_requested() { stop_ = true; }
+     bool stopped() const { return stop_; }
+ 
+@@ -162,6 +167,9 @@ private:
+     void local_auto_look(uint64_t now);
+     void local_stop();
+     void local_stats();
++    void local_link(bool on);
++    std::function<void(bool)> link_hook_;
++    bool local_linked_ = false;      // LAN::Linked() when last looked (set_link_hook)
+     bool local_stats_on_ = true;     // wifi.local_stats
+     uint64_t local_stats_ms_ = 0;    // the last stats line
+     long local_stats_frames_ = 0;    // frames since
+diff --git a/bananads/src/frontend_kms.cpp b/bananads/src/frontend_kms.cpp
+index dcd233c..279199e 100644
+--- a/bananads/src/frontend_kms.cpp
++++ b/bananads/src/frontend_kms.cpp
+@@ -2121,6 +2121,34 @@ int run_kms(Emu& emu, const Config& cfg) {
+     feed.scale = emu.scale();
+     cpugov_start(cfg, &feed);
+     start_mark("cpugov");
++    // local wireless (Emu::set_link_hook, on the emulator's thread): while this handheld's DS wireless and another's
++    // in the session are both on, the CPU at its top clock (wifi.local_cpu = top, cpugov_link: those frames wait on the
++    // network, which no clock makes up for, and a strike for them would cost the game's clocks played alone) and held
++    // out of idle states slower than wifi.local_latency_us to leave (PM QoS: the A55s' cpu-sleep takes 220 us to wake
++    // from, and each exchange wakes both ends: the host from its wait for the reply, the client from its wait for the
++    // host's next frame; DSperate's hanbang patches pinned the clock for the same reason). Off: auto / 0
++    static int link_qos = -1;
++    {
++        const bool top = cfg.str("wifi.local_cpu", "top") == "top";
++        const long lat = cfg.num("wifi.local_latency_us", 100);
++        emu.set_link_hook([top, lat](bool on) {
++            if (top) cpugov_link(on);
++            if (on && lat > 0 && link_qos < 0) {
++                link_qos = ::open("/dev/cpu_dma_latency", O_WRONLY | O_CLOEXEC);
++                int32_t v = (int32_t)lat;
++                if (link_qos < 0 || ::write(link_qos, &v, sizeof v) != sizeof v) {
++                    Log(LogLevel::Warn, "[kms] wifi.local_latency_us: %s\n", strerror(errno));
++                    if (link_qos >= 0) ::close(link_qos);
++                    link_qos = -1;
++                } else
++                    Log(LogLevel::Info, "[kms] local wireless linked: cores kept out of idle states slower than %ld us\n", lat);
++            } else if (!on && link_qos >= 0) {
++                ::close(link_qos);
++                link_qos = -1;
++                Log(LogLevel::Info, "[kms] local wireless unlinked: idle states as before\n");
++            }
++        });
++    }
+ 
+     // the presenter's (this thread's) requests for the emulator's thread, applied before its next frame
+     std::atomic<uint32_t> in_keys{0};
+@@ -2927,6 +2955,9 @@ int run_kms(Emu& emu, const Config& cfg) {
+     start_mark("quit: screenshot");
+     for (auto& d : devs) ::close(d.fd);
+     if (qos >= 0) ::close(qos);
++    emu.set_link_hook(nullptr);  // (the emulator's thread has ended: local wireless's holds let go here)
++    if (link_qos >= 0) ::close(link_qos);
++    link_qos = -1;
+     emu.set_lazy_2d(false);  // render.2d_lazy: the last frame's lines drawn before its buffers go
+     start_mark("quit: 2d");
+     if (!dp.trace.empty()) {  // kms.lowlat_trace: the frames' times, oldest first
+diff --git a/bananads/tests/cpugov_test.cpp b/bananads/tests/cpugov_test.cpp
+index 0ba7832..6c95330 100644
+--- a/bananads/tests/cpugov_test.cpp
++++ b/bananads/tests/cpugov_test.cpp
+@@ -88,6 +88,41 @@ static Result session(const std::string& dir, const std::string& pol, long min_k
+     return r;
+ }
+ 
++// (BananaDS) local wireless linked (cpugov_link): the top clock at once, the frames late meanwhile strike no clock,
++// and the clock from before back when it ends
++static void session_link(const std::string& dir, const std::string& pol, const std::string& game_name) {
++    put(pol + "scaling_max_freq", "1992000");
++    Config cfg;
++    cfg.set("cpugov.sysfs", pol);
++    cfg.set("cpugov.window_ms", "125");
++    cfg.set("cpugov.dir", dir + "/memory");
++    cfg.set("cpugov.min_khz", "1104000");
++    GovFeed feed;
++    feed.scale = 2;
++    std::atomic<bool> run{true};
++    std::thread th([&] { game(pol, feed, run); });
++    cpugov_start(cfg, &feed);
++    std::this_thread::sleep_for(std::chrono::seconds(22));
++    const long settled = khz_now(pol);
++    cpugov_link(true);
++    std::this_thread::sleep_for(std::chrono::milliseconds(50));
++    CHECK(khz_now(pol) == 1992000);  // at once
++    feed.late += 5;                  // (frames late meanwhile: the network's, not the clock's)
++    std::this_thread::sleep_for(std::chrono::seconds(1));
++    CHECK(khz_now(pol) == 1992000);
++    cpugov_link(false);
++    std::this_thread::sleep_for(std::chrono::milliseconds(600));
++    const long back = khz_now(pol);
++    CHECK(back == settled);
++    const std::string mem = get(dir + "/memory/" + game_name + ".2x");
++    CHECK(mem.find(std::to_string(settled) + " ") == std::string::npos);  // no strike for the clock it was at
++    cpugov_stop();
++    run = false;
++    th.join();
++    fprintf(stderr, "[test] linked: 1992 MHz at once, then back to %ld MHz (settled at %ld), memory \"%s\"\n", back / 1000,
++            settled / 1000, mem.c_str());
++}
++
+ int main(int argc, char** argv) {
+     if (argc < 3) {
+         fprintf(stderr, "usage: bananads-cpugov-test <scratch dir> <game>.nds\n");
+@@ -117,6 +152,9 @@ int main(int argc, char** argv) {
+     CHECK(r.khz == 1104000);
+     CHECK(r.late == 0);
+ 
++    // (BananaDS) local wireless linked
++    session_link(dir, pol, argv[argc - 1]);
++
+     if (fails) {
+         fprintf(stderr, "%d governor checks failed\n", fails);
+         return 1;

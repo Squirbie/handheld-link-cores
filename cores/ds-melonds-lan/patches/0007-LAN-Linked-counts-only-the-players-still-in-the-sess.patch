@@ -1,0 +1,31 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hanbang <hanbang@localhost>
+Date: Fri, 25 Dec 2026 03:19:58 +0900
+Subject: [PATCH 07/12] LAN: Linked() counts only the players still in the
+ session
+
+A client whose host quit and that then hosts alone kept its old bit in ConnectedBitmask next to its new one, and was
+"linked" with nobody: the top clock was held until the game's end.
+---
+ src/net/LAN.h | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/src/net/LAN.h b/src/net/LAN.h
+index 197c770..95300dc 100644
+--- a/src/net/LAN.h
++++ b/src/net/LAN.h
+@@ -121,7 +121,13 @@ public:
+     // wireless is off (Pokémon outside its Union Room) is in it too
+     bool Linked() const noexcept
+     {
+-        return Active && (ConnectedBitmask & (1 << MyPlayer.ID)) && (ConnectedBitmask & ~(1 << MyPlayer.ID));
++        // only a player still in the session counts: ConnectedBitmask keeps a player's bit past EndSession and
++        // StartHost (nothing clears it), so a client whose host quit and that then hosts alone (wifi.local=auto: its
++        // player ID 1 -> 0, the DS's wireless still on) had its old bit and its new one and was 'linked' with nobody
++        if (!Active || !Host || !(ConnectedBitmask & (1 << MyPlayer.ID))) return false;
++        for (int i = 0; i < 16; i++)
++            if (i != MyPlayer.ID && RemotePeers[i] && (ConnectedBitmask & (1 << i))) return true;
++        return false;
+     }
+ 
+     // (BananaDS) the MP exchange's waits, see "MP timing" in LAN.cpp. wait: how long the host waits for the

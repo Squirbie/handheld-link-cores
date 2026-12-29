@@ -1,0 +1,38 @@
+States: check the size of the buffer, a load ends a pending reset
+
+The save functions always use the whole buffer size the core reported. A smaller buffer was written and
+read past its end. And a reset that was asked for before a load was done after it, in the next frame, so
+the loaded state was lost (the second part is libretro/pcsx_rearmed 67be4b2 by gwendall).
+
+diff --git a/frontend/libretro.c b/frontend/libretro.c
+index 78f4fe06..82b297b9 100644
+--- a/frontend/libretro.c
++++ b/frontend/libretro.c
+@@ -1123,6 +1123,9 @@ static void check_netplay(void)
+ bool retro_serialize(void *data, size_t size)
+ {
+    int ret;
++   // the functions above always use the whole size
++   if (!data || size < retro_serialize_size())
++      return false;
+    check_netplay();
+    CdromFrontendId = disk_current_index;
+    ret = SaveState(data);
+@@ -1134,6 +1137,8 @@ static bool disk_set_image_index(unsigned int index);
+ bool retro_unserialize(const void *data, size_t size)
+ {
+    int ret;
++   if (!data || size < retro_serialize_size())
++      return false;
+    check_netplay();
+    CdromFrontendId = -1;
+    ret = LoadState(data);
+@@ -1141,6 +1146,8 @@ bool retro_unserialize(const void *data, size_t size)
+       return false;
+    if (CdromFrontendId != -1 && CdromFrontendId != disk_current_index)
+       disk_set_image_index(CdromFrontendId);
++   // a reset asked for before the load is over
++   rebootemu = 0;
+    return true;
+ }
+ 

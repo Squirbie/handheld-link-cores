@@ -1,0 +1,96 @@
+TMS34010 (Midway games): the states of both sides are the same again after a rollback
+
+Every load raised a number that goes into the parameter of the interrupt timers, and that is in the
+state since the timers are. Two devices that had rolled back a different number of times had different
+states for the same frame (Mortal Kombat 2, Battletoads: one byte), and netplay sent the state again.
+A state of the same build brings these timers with it, so nothing is queued again after its load, and
+the number is now in the state too.
+
+The Android build has its own version string: it is another build, and a state only brings a part of the
+timers across. RetroArch tells the players when the versions differ.
+
+diff --git a/src/cpu/tms34010/tms34010.c b/src/cpu/tms34010/tms34010.c
+--- a/src/cpu/tms34010/tms34010.c
++++ b/src/cpu/tms34010/tms34010.c
+@@ -153,11 +153,13 @@
+ static void *			dpyint_timer[MAX_CPU];		  /* Display interrupt timer */
+ static void *			vsblnk_timer[MAX_CPU];		  /* VBLANK start timer */
+ 
+-/* internal interrupts are delivered through TIME_NOW timers, which the */
+-/* core does not save; remember the queued ones so a save state taken  */
+-/* while one is pending does not lose it                               */
++/* internal interrupts are delivered through TIME_NOW timers. A state of    */
++/* another build comes without them: remember the queued ones, so that they */
++/* are not lost. The top byte is a number that the timers queued before     */
++/* such a load do not have; it is in the state, like the timers with it.    */
++#define PENDING_NUMBER	0x7f000000
+ static UINT32 pending_internal[MAX_CPU];
+-static int pending_generation[MAX_CPU];
++static UINT32 pending_last[MAX_CPU];	/* the number last used, not in the state */
+ 
+ 
+ /* default configuration */
+@@ -885,7 +887,7 @@
+ 	state_save_register_int("tms34010", cpunum, "luvcount",     &state.last_update_vcount);
+ 	state_save_register_int("tms34010", cpunum, "ICount",       &tms34010_ICount);
+ 	pending_internal[cpunum] = 0;
+-	pending_generation[cpunum] = 0;
++	pending_last[cpunum] = 0;
+ 	state_save_register_UINT32("tms34010", cpunum, "PENDINT",   &pending_internal[cpunum], 1);
+ 	state_save_register_func_presave(tms34010_state_presave);
+ 	state_save_register_func_postload(tms34010_state_postload);
+@@ -1219,7 +1221,8 @@
+ static void queue_internal_interrupt(int cpunum, int type)
+ {
+ 	pending_internal[cpunum] |= type;
+-	timer_set(TIME_NOW, cpunum | (type << 8) | ((pending_generation[cpunum] & 0x7f) << 24), internal_interrupt_callback);
++	pending_last[cpunum] = pending_internal[cpunum] & PENDING_NUMBER;
++	timer_set(TIME_NOW, cpunum | (type << 8) | pending_last[cpunum], internal_interrupt_callback);
+ }
+ 
+ static void internal_interrupt_callback(int param)
+@@ -1227,8 +1230,8 @@
+ 	int cpunum = param & 0xff;
+ 	int type = (param >> 8) & 0xffff;
+ 
+-	/* ignore interrupts queued before a state load, they were re-queued */
+-	if (((param >> 24) & 0x7f) != (pending_generation[cpunum] & 0x7f))
++	/* ignore interrupts queued before the load of a state without timers, they were re-queued */
++	if ((param ^ pending_internal[cpunum]) & PENDING_NUMBER)
+ 		return;
+ 	pending_internal[cpunum] &= ~type;
+ 
+@@ -2180,14 +2183,14 @@
+ 	set_raster_op();
+ 	set_pixel_function();
+ 
+-	/* re-queue the internal interrupts that were pending at save time */
++	/* re-queue the internal interrupts that were pending at save time, unless their timers came with the state */
++	if (!timer_state_loaded())
+ 	{
+ 		int cpunum = cpu_getactivecpu();
+ 		UINT32 pending = pending_internal[cpunum];
+ 		int bit;
+ 
+-		pending_generation[cpunum]++;
+-		pending_internal[cpunum] = 0;
++		pending_internal[cpunum] = (pending_last[cpunum] + 0x01000000) & PENDING_NUMBER;
+ 		for (bit = 0; bit < 16; bit++)
+ 			if (pending & (1 << bit))
+ 				queue_internal_interrupt(cpunum, 1 << bit);
+diff --git a/src/mame2003/mame2003.c b/src/mame2003/mame2003.c
+--- a/src/mame2003/mame2003.c
++++ b/src/mame2003/mame2003.c
+@@ -177,7 +177,11 @@
+ #ifndef GIT_VERSION
+ #define GIT_VERSION ""
+ #endif
+-  info->library_version = GIT_VERSION "-hb15";
++#ifdef __ANDROID__	/* another build: a state brings only a part of the timers across (see timer.c) */
++  info->library_version = GIT_VERSION "-hb16 Android";
++#else
++  info->library_version = GIT_VERSION "-hb16";
++#endif
+   info->valid_extensions = "zip";
+   info->need_fullpath = true;
+   info->block_extract = true;

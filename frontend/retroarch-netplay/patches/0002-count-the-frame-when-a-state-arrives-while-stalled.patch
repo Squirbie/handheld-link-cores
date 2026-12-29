@@ -1,0 +1,45 @@
+From 25ac889f2e30d7457f1572320fb2658d4343b432 Mon Sep 17 00:00:00 2001
+From: Squirbie <246656821+Squirbie@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 14:08:03 +0900
+Subject: [PATCH 2/3] netplay: do not stay one frame behind when a state
+ arrives while stalled
+
+When a client is given a state for a frame it has not reached yet, its frame
+counter is set one short of that frame and the frame about to finish makes up
+for it. With netplay_input_latency_frames_min at 1 or more, the same poll sets
+NETPLAY_STALL_INPUT_LATENCY, so no frame finishes and the client stays one
+frame behind. The two games then drift apart as soon as a button is pressed,
+and with netplay_check_frames at 0 nothing ever corrects it.
+
+It shows up with large states, which take long enough to arrive that they are
+ahead of the client.
+---
+ network/netplay/netplay_frontend.c | 12 ++++++++++++
+ 1 file changed, 12 insertions(+)
+
+diff --git a/network/netplay/netplay_frontend.c b/network/netplay/netplay_frontend.c
+index e74fd97c..11a801d1 100644
+--- a/network/netplay/netplay_frontend.c
++++ b/network/netplay/netplay_frontend.c
+@@ -3815,6 +3815,18 @@ static void netplay_sync_input_post_frame(netplay_t *netplay, bool stalled)
+    uint32_t lo_frame_count, hi_frame_count;
+    NETPLAY_ASSERT_MODUS(NETPLAY_MODUS_INPUT_FRAME_SYNC);
+ 
++   /* A client that was given a state (or a reset) for a frame it has not
++    * reached yet is set one frame short of it, and the frame that is about to
++    * finish makes up for that. With input latency the same poll can stall us,
++    * no frame finishes, and we would stay one frame behind for the rest of the
++    * session: every button lands one frame late on our side. Count that frame
++    * as finished. */
++   if (     stalled
++         && !netplay->is_server
++         && (netplay->force_rewind || netplay->force_reset)
++         && netplay->run_frame_count + 1 == netplay->other_frame_count)
++      stalled = false;
++
+    /* Unless we're stalling, we've just finished running a frame */
+    if (!stalled)
+    {
+-- 
+2.53.0
+

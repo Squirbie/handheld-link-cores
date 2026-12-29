@@ -1,0 +1,49 @@
+rfu: remember the host while connecting
+
+Between the request and its answer the core did not know which device it had asked: host_id was still 0 or
+that of the last session. If the host was not player 0 and left meanwhile, the game kept waiting, and a late
+answer of another device connected it to the wrong one. The number is now set with the request, and only the
+answer of that device counts. A slot number above 3 is refused.
+
+libretro/gpsp sets host_id at this place. Our own 0002 had removed that line.
+
+diff --git a/rfu.c b/rfu.c
+--- a/rfu.c
++++ b/rfu.c
+@@ -321,6 +321,7 @@
+   rfu_timeout = RFU_DEF_TIMEOUT;
+   rfu_rtx_max = RFU_DEF_RTXMAX;
+   memset(&rfu_host, 0, sizeof(rfu_host));
++  memset(&rfu_client, 0, sizeof(rfu_client));
+ 
+   // Clear all the received broadcasts.
+   memset(&rfu_peer_bcst, 0, sizeof(rfu_peer_bcst));
+@@ -495,6 +496,9 @@
+             rfu_peer_bcst[i].device_id == reqid) {
+ 
+           // Send a request to the host to connect
++          // Known while waiting, too: a late answer of another device is dropped, and if this one leaves, connecting fails at once
++          memset(&rfu_client, 0, sizeof(rfu_client));
++          rfu_client.host_id = i;
+           rfu_net_send_cmd(i, NET_RFU_CONNECT_REQ, reqid);
+           rfu_state = RFU_STATE_CONNECTING;
+           RFU_DEBUG_LOG("Requesting connection to client %d (%x)\n", i, reqid);
+@@ -959,7 +963,8 @@
+     case NET_RFU_CONNECT_ACK:
+       RFU_DEBUG_LOG("Received connection ACK from client ID: %d\n", client_id);
+       // Only ok if we are not connected (not hosting)
+-      if (rfu_state == RFU_STATE_CONNECTING) {
++      if (rfu_state == RFU_STATE_CONNECTING && client_id == rfu_client.host_id &&
++          (hdata >> 16) < 4) {
+         // Clear state and install device ID and slot number.
+         memset(&rfu_client, 0, sizeof(rfu_client));
+         rfu_client.devid = hdata & 0xffff;
+@@ -972,7 +977,7 @@
+ 
+     case NET_RFU_CONNECT_NACK:
+       // When receiving a NACK just return to Idle state.
+-      if (rfu_state == RFU_STATE_CONNECTING)
++      if (rfu_state == RFU_STATE_CONNECTING && client_id == rfu_client.host_id)
+         rfu_state = RFU_STATE_IDLE;
+       RFU_DEBUG_LOG("Received CONN NACK\n");
+       break;

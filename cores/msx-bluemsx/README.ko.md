@@ -20,7 +20,7 @@
 MSX/MSX2 코어 blueMSX 의 libretro 판은 휴대기기에서 세 가지가 문제였어요. 이 빌드는 셋 다 고쳐요.
 
 1. **게임 안 저장이 파일로 남아요.** 게임을 끌 때 카트리지 배터리 SRAM · 플래시를 파일에 쓰지 않아서, 코에이 게임 같은 게임 속 저장이 껐다 켜면 사라졌어요.
-2. **디스크 바꾸기 단추가 먹어요.** 여러 장짜리 디스크 게임에서 레트로아크 1.22 의 '다음/이전 디스크'가 반응하지 않았어요.
+2. **디스크 바꾸기 버튼이 먹어요.** 여러 장짜리 디스크 게임에서 레트로아크 1.22 의 '다음/이전 디스크'가 반응하지 않았어요.
 3. **두 기기 같이하기에서 장면이 갈라지지 않아요.** 상태 저장 · 불러오기가 타이머 · 보드 · 플로피 헤드 · 소리칩 상태를 제대로 다루지 못해서, 넷플레이 중 두 기기의 장면이 서로 달라졌어요.
 
 **hbnp2 에서 새로 고친 것(2026-12-27).** 상태를 불러오면 게임이 그대로 멈춰 버릴 수 있었어요(MSX2 의 쿼스와 알레스테 등). 우리가 만든 패치 03 의 잘못이니, 앞 판을 쓰고 있다면 이 판으로 바꿔 주세요. 불러온 뒤 상태가 틀어지던 카트리지 여섯 종류도 같이 고쳤어요.
@@ -42,7 +42,7 @@ MSX/MSX2 코어 blueMSX 의 libretro 판은 휴대기기에서 세 가지가 문
 
 1. **끌 때 SRAM · 플래시 저장과 디스크 트레이 (패치 01, `libretro.c`).**
    - `retro_unload_game` 이 보드를 해체하지 않아 매퍼의 `destroy` 콜백(안에서 `sramSave()`)이 한 번도 안 불렸어요. `boardInfo.destroy()` 를 부르게 해서 배터리 SRAM · 플래시(코에이 · ASCII8/16 SRAM · MegaFlashROM 등)가 저장 폴더에 쓰여요. 원본 최신 master 에서도 이 호출은 없었어요(2026-10-29 확인).
-   - `get_eject_state()` 를 늘 '열림'으로 돌려줘요. 레트로아크 1.22 는 트레이가 닫혀 있으면 디스크 번호를 바꾸지 않아서 단추 한 번으로는 안 바뀌었어요. (휴대기기 구성 전용 우회예요.)
+   - `get_eject_state()` 를 늘 '열림'으로 돌려줘요. 레트로아크 1.22 는 트레이가 닫혀 있으면 디스크 번호를 바꾸지 않아서 버튼 한 번으로는 안 바뀌었어요. (휴대기기 구성 전용 우회예요.)
 2. **플래시 저장 불러오기 (패치 02, `AmdFlash.c` · `MegaromCartridge.c`).**
    - 켤 때 저장된 `.sram` 을 롬 복사 **뒤에** 읽도록 되살렸어요. `#if 0` 로 막혀 있어서, 지난번에 저장한 플래시가 롬 안의 빈 영역으로 덮였어요.
    - `MegaFlashRomSccPlus` 가 롬 1MB 를 넘으면 플래시를 2MB 로 잡아요(야마노오토식 플래시 카트 한글 변환판용).
@@ -51,7 +51,7 @@ MSX/MSX2 코어 blueMSX 의 libretro 판은 휴대기기에서 세 가지가 문
      1. `retro_unserialize` 가 장치 상태만 불러오고 **타이머를 비우지 않아** 불러오기 전 시간줄의 타이머가 엉뚱한 때 터졌어요(blueMSX 자체 되감기는 `boardTimerCleanup` 을 먼저 불러요).
      2. 보드의 끼어들기 대기 칸 · 64비트 시각이 되살아나지 않았어요.
      3. '시각은 지났지만 아직 안 터진' 타이머를 불러올 때 버렸어요(소리 믹서 타이머가 영영 멈추기도 했어요).
-     4. 플로피 제어기 WD2793 의 이름표가 틀렸어요. `diskTracks[0]` 로 저장하고 `diskTracks0` 으로 읽어서 헤드 위치가 늘 0 이 됐어요(뮬의 램이 갈라지던 까닭). **원본 최신 master 에도 그대로 있어요(2026-10-29 확인).**
+     4. 플로피 제어기 WD2793 의 이름표가 틀렸어요. `diskTracks[0]` 로 저장하고 `diskTracks0` 으로 읽어서 헤드 위치가 늘 0 이 됐어요(뮬의 램이 갈라지던 이유). **원본 최신 master 에도 그대로 있어요(2026-10-29 확인).**
      5. RTC 의 모드 · CMOS 기억이 상태에 없었어요.
    - 상태 바이트 · 소리가 일정하지 않던 것:
      6. 상태에 쓰레기가 섞였어요 — 파일 이름 칸, 4바이트 맞춤 빈칸, 기종 이름, 초기화 안 된 메모리(malloc 약 150곳 · C++ 소리칩 객체), 그리고 상태마다 넣던 '저장한 시각'(기기 · 초마다 달랐어요). C++ 객체는 **새 파일 `Src/Libretro/HbZeroNew.cpp`**(패치 안에 들어 있어요)로 전역 `operator new` 가 0 으로 채운 메모리를 주게 바꿨어요. 코어 안에서만 쓰이는 거친 우회라, 원본에는 생성자에서 칸을 비우는 쪽이 맞아요.
@@ -140,7 +140,7 @@ msx1.retroarchcore.bluemsx_key_r3=F5
 
 **시작하기 전에**
 
-- 미리 빌드한 `.so` 는 **aarch64 리눅스**용이에요. glibc 2.33 이하 기호만 쓰고 `libstdc++` · `libm` · `libc` 가 필요해요. 다른 CPU · OS 는 패치로 다시 빌드해야 해요.
+- 미리 빌드한 `.so` 는 **aarch64 리눅스**용이에요. glibc 2.33 이상(`libc` · `libm`)과, `GLIBCXX_3.4.21` 을 제공하는 libstdc++ 가 필요해요. 다른 CPU · OS 는 패치로 다시 빌드해야 해요.
 - 확인한 환경은 **KNULLI + RetroArch 1.22.2** 뿐이에요.
 - 넣기 전에 두 기기의 코어 · 레트로아크 · 바이오스 · 롬 DB · `blueMSX.cfg` 가 같은지 읽기만 하며 견줘 보세요. 우리는 108개 항목을 견줘서 다름 2개(한 기기에 롬이 없는 것과 CMOS 파일)를 확인하고 넣었어요.
 - 푼 파일을 확인하세요: md5 는 위 표와 같고, sha256 은 `adc4cb04157e646009d7a8eb895364a0c39398ac2d1b2526f3ffbe8aac6b6525` 예요.
@@ -165,12 +165,26 @@ knulli-save-overlay                             # 바로가기를 재부팅 뒤�
 
 ## 소스에서 빌드
 
+아래 명령을 파일(예: `build.sh`)로 저장해 `sh build.sh` 로 돌리세요. 한 줄이라도 실패하면 거기서 멈춰서, 패치가 안 얹혔는데 빌드로 넘어가는 일이 없어요.
+
 ```sh
-git clone https://github.com/libretro/blueMSX-libretro
+set -e        # 한 줄이라도 실패하면 거기서 멈춰요
+
+# 패치(이 저장소)
+git clone --depth 1 https://github.com/Squirbie/handheld-link-cores.git
+CORE="$PWD/handheld-link-cores/cores/msx-bluemsx"
+
+# 기준 커밋의 원본
+git clone https://github.com/libretro/blueMSX-libretro.git
 cd blueMSX-libretro
 git checkout 572c91856a5288b7433c619af651e31f00f3ce7e
-PATCHES=/path/to/handheld-link-cores/cores/msx-bluemsx/patches
-for p in "$PATCHES"/*.patch; do patch -p1 < "$p" || break; done
+
+# 패치를 차례대로 얹기
+while read -r p; do
+  case "$p" in ''|'#'*) continue ;; esac
+  git apply "$CORE/patches/$p" || exit 1
+done < "$CORE/patches/series" || exit 1
+
 make -f Makefile.libretro platform=unix GIT_VERSION=" 572c918" -j2     # Debian 12 aarch64, gcc 12.2.0 기준
 # -> bluemsx_libretro.so
 ```
@@ -212,4 +226,4 @@ make -f Makefile.libretro platform=unix GIT_VERSION=" 572c918" -j2     # Debian 
 ## 라이선스
 
 - 원본 blueMSX 소스 트리는 **파일마다 라이선스가 달라요**(원본 `license.txt`, 사본은 [`LICENSES/blueMSX-libretro_license.txt`](../../LICENSES/blueMSX-libretro_license.txt)): blueMSX 팀이 만든 파일은 BSD 계열 조항, `Fmopl` · `Ymdeltat` · openMSX 에서 온 `OpenMsx*` / `R800Dasm` 등은 GPL, `TinyXML` · `Unzip` 은 ZLIB, `V9938` 은 프리웨어, `Scale2x` 계열은 BSD 로 적혀 있어요.
-- 패치는 고친 파일의 **원래 조건**을 그대로 따라요. 합쳐진 바이너리에는 GPL 파일이 들어 있으므로 GPL 조건(소스 공개)을 지키는 것으로 보고, 이 패치와 원본 커밋 정보를 소스로 공개해요.
+- 패치는 고친 파일의 **원래 조건**을 그대로 따라요. 합쳐진 바이너리에는 GPL 파일이 들어 있어서, 바이너리 전체를 **GPL** 로 배포해요. 판이 적힌 파일 머리에는 "2판 또는 (원하면) 그 뒤의 판"이라고 되어 있어요. 원문은 [`COPYING.GPL-2.0.txt`](COPYING.GPL-2.0.txt) 에 있어요. 소스는 위 원본 커밋에 이 패치를 더한 것이에요.

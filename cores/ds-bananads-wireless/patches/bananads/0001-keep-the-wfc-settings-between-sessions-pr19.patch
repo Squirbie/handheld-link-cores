@@ -1,0 +1,469 @@
+Subject: [PATCH 01/15] BananaDS: keep the Nintendo WFC settings between
+ sessions (PR #19)
+
+SuperDrastic PR #19 by pixeladodev, at a8f170f (open on 2026-12-29), merged onto b735f96. Not our work; the patches after
+this one build on it. It keeps the friend code when the game is closed, also
+saves the WFC settings written in a run-ahead frame, and has a host test (test_wfc). Drop this patch once the
+official source has wfc_settings_load (bananads/src/wifi.cpp).
+---
+ bananads/docs/SETTINGS.md |   1 +
+ bananads/src/emu.cpp      |  45 ++++++++++++++++
+ bananads/src/emu.h        |  19 ++++---
+ bananads/src/platform.cpp |   6 ++-
+ bananads/src/wifi.cpp     |  95 +++++++++++++++++++++++++++++++++
+ bananads/src/wifi.h       |  19 +++++++
+ bananads/tests/tests.cpp  | 108 +++++++++++++++++++++++++++++++++++++-
+ 7 files changed, 285 insertions(+), 8 deletions(-)
+
+diff --git a/bananads/docs/SETTINGS.md b/bananads/docs/SETTINGS.md
+index 131f7aa..068595d 100644
+--- a/bananads/docs/SETTINGS.md
++++ b/bananads/docs/SETTINGS.md
+@@ -124,6 +124,7 @@ key can also come from the environment as `BANANADS_<KEY>` (dots become undersco
+ | `debug.dump` | (none) | with `debug.pc`, once at its third report: memory as a CPU reads it, `c:addr:len,...` (c 7 or 9, hex address or `sp`, hex length; `[dump7]`/`[dump9]` lines). Not the TCMs |
+ | `rtc.fixed` | none | the DS clock's start, `YYYY-MM-DD HH:MM:SS` (or `T` or `_` for the space), instead of the current time: two runs of a game that seeds its random numbers from the clock then go the same way (for tests) |
+ | `wifi.dns` | `kaeru` | `kaeru`, `altwfc`, `wiilink`, an IPv4 address, `system` (the handheld's own DNS) or `off` (no Wi-Fi at all) |
++| `wifi.wfc_settings` | `wfcsettings.bin` | where the Nintendo WFC settings the game writes (its WFC ID) are kept between sessions, melonDS's 2304-byte file (under `BANANADS_DATA`; `off`: not kept, a new WFC ID every session). Copied from another handheld, the file brings that handheld's WFC ID (its friend code) along; two handhelds using one file share one ID |
+ | `wifi.local` | `off` | `host`, or `join:<the host's address>`: local wireless with another handheld (builds with `BANANADS_LAN`) |
+ | `wifi.local_players` | `4` | how many can join a host |
+ | `mic.source` | `device` | `device` (ALSA or SDL capture) or `none` (only the menu's Blow) |
+diff --git a/bananads/src/emu.cpp b/bananads/src/emu.cpp
+index 0dfcfad..9ccf333 100644
+--- a/bananads/src/emu.cpp
++++ b/bananads/src/emu.cpp
+@@ -8,6 +8,7 @@
+ #include <sys/stat.h>
+ #include <unistd.h>
+ 
++#include <cerrno>
+ #include <chrono>
+ #include <cstdio>
+ #include <cstring>
+@@ -800,7 +801,9 @@ bool Emu::load_rom(const std::string& path) {
+ #endif
+ 
+     auto& hdr = args.Firmware.GetHeader();
++    // the DS's MAC (wifi_mac(): from /etc/machine-id, one per handheld)
+     auto mac = wifi_mac();
++    Log(LogLevel::Info, "[wifi] the DS's MAC: %s\n", format_mac(mac).c_str());
+     memcpy(hdr.MacAddr.data(), mac.data(), 6);
+     auto& user = args.Firmware.GetEffectiveUserData();
+     std::string nick = cfg_.str("firmware.nickname", "BananaDS");
+@@ -809,6 +812,7 @@ bool Emu::load_rom(const std::string& path) {
+     long lang = cfg_.num("firmware.language", -1);  // 0 ja, 1 en, 2 fr, 3 de, 4 it, 5 es
+     if (lang >= 0 && lang <= 5) user.Settings = (u16)((user.Settings & ~7) | lang);
+     args.Firmware.UpdateChecksums();
++    load_wfc_settings(args.Firmware);
+ 
+     // jit.iofast=on|off sets MELONDS_IOFAST (melonDS patch 0005: the JIT slow paths' direct routes for main RAM,
+     // the GX FIFO and IE/IF/IME/DISPSTAT/VCOUNT/KEYINPUT), which the NDS reads as it's created; unset, the
+@@ -1488,6 +1492,47 @@ bool Emu::run_ahead(int n, const std::function<void()>& before_last, const std::
+     return true;
+ }
+ 
++// The Nintendo WFC settings the game saved last time (wifi.wfc_settings, melonDS's wfcsettings.bin): without them
++// the game makes a new WFC ID (a new friend code) at the first connection of every session (BananaLinux #174).
++// Apart from load_rom so the host tests can start a session's firmware without a ROM.
++void Emu::load_wfc_settings(melonDS::Firmware& fw) {
++    const std::string wfc = cfg_.str("wifi.wfc_settings", "wfcsettings.bin");
++    wfc_path_ = wfc == "off" ? "" : Platform::GetLocalFilePath(wfc);
++    wfc_last_.clear();
++    if (wfc_path_.empty()) return;
++    const int r = wfc_settings_load(fw, wfc_path_);
++    if (r > 0) {
++        bool id = false;
++        for (const auto& ap : fw.GetAccessPoints())
++            for (u8 b : ap.NintendoWFCID) id |= b != 0;
++        Log(LogLevel::Info, "[wifi] WFC settings loaded from %s (%s)\n", wfc_path_.c_str(),
++            id ? "with a Nintendo WFC ID" : "no Nintendo WFC ID yet");
++    } else if (r == 0)
++        Log(LogLevel::Info, "[wifi] no WFC settings saved yet (%s): the game makes them at its first WFC "
++            "connection\n", wfc_path_.c_str());
++    fw.UpdateChecksums();
++    if (!wfc_settings_get(fw, wfc_last_)) {
++        Log(LogLevel::Warn, "[wifi] the generated firmware's access points aren't where they should be: the WFC "
++            "settings won't be kept\n");
++        wfc_path_.clear();
++    }
++}
++
++void Emu::write_firmware(const melonDS::Firmware& fw) {
++    // Also from a frame run ahead (hidden_), unlike write_save: melonDS's savestates leave the firmware out, so the
++    // run-ahead's undo keeps what the game wrote, and when the frame runs for real the game finds its WFC ID already
++    // there and doesn't write again. Skipped, the WFC settings were never saved with runahead=2 (BananaLinux #174).
++    if (wfc_path_.empty()) return;
++    if (fw.GetHeader().Identifier != GENERATED_FIRMWARE_IDENTIFIER) return;  // (a real firmware isn't ours to keep)
++    std::vector<uint8_t> now;
++    if (!wfc_settings_get(fw, now) || now == wfc_last_) return;
++    if (write_file_durable(wfc_path_, now.data(), now.size())) {
++        wfc_last_ = std::move(now);
++        Log(LogLevel::Info, "[wifi] WFC settings saved to %s\n", wfc_path_.c_str());
++    } else
++        Log(LogLevel::Warn, "[wifi] couldn't save the WFC settings to %s (%s)\n", wfc_path_.c_str(), strerror(errno));
++}
++
+ void Emu::set_cheats(std::vector<melonDS::ARCode> codes) { nds_->AREngine.Cheats = std::move(codes); }
+ void Emu::set_keys(uint32_t pressed) { nds_->SetKeyMask(~pressed & 0xFFF); }
+ void Emu::set_lid(bool closed) { lid_closed_ = closed; nds_->SetLidClosed(closed); }
+diff --git a/bananads/src/emu.h b/bananads/src/emu.h
+index 01f2208..d8aa1e6 100644
+--- a/bananads/src/emu.h
++++ b/bananads/src/emu.h
+@@ -18,7 +18,7 @@
+ #include "mic.h"
+ #include "prof.h"
+ 
+-namespace melonDS { class NDS; class Net; class BananaRenderer; }
++namespace melonDS { class NDS; class Net; class BananaRenderer; class Firmware; }
+ 
+ namespace bananads {
+ // with log.time: "[start] <what>" in the log, the start of a game timed step by step (platform.cpp)
+@@ -105,14 +105,19 @@ public:
+     // Run-ahead (runahead = 1 or 2, experimental): right after run_frame(), the state kept in memory, n more frames
+     // run with the same buttons (the last one's picture is the one shown: before_last() points draw_into at it,
+     // after_last() may copy it), and the state put back, so the game answers a press n frames sooner than its own
+-    // lag. Those frames are undone: no sound, no save writes, no microphone or network traffic (hidden()), and the
+-    // JIT's blocks compiled meanwhile are dropped (melonDS patch 0091). Within ~2 s of a display capture the 3D frame
+-    // is drawn again from the state put back (the capture would otherwise carry the frame ahead's 3D into the game's
+-    // VRAM). False when it couldn't run: the picture is run_frame()'s then. runahead_ok(): whether it can (not with
+-    // local wireless, on a DSi, or with melonDS's own 3D renderer on its thread).
++    // lag. Those frames are undone: no sound, no save writes, no microphone or network traffic (hidden()), but the
++    // game's firmware writes (the WFC settings) are saved, as the undo leaves the firmware as the game wrote it; and
++    // the JIT's blocks compiled meanwhile are dropped (melonDS patch 0091). Within ~2 s of a display capture the 3D
++    // frame is drawn again from the state put back (the capture would otherwise carry the frame ahead's 3D into the
++    // game's VRAM). False when it couldn't run: the picture is run_frame()'s then. runahead_ok(): whether it can (not
++    // with local wireless, on a DSi, or with melonDS's own 3D renderer on its thread).
+     bool runahead_ok() const;
+     bool run_ahead(int n, const std::function<void()>& before_last, const std::function<void()>& after_last);
+     bool hidden() const { return hidden_; }
++    // the generated firmware's WFC settings from wifi.wfc_settings (load_rom; after its UpdateChecksums)
++    void load_wfc_settings(melonDS::Firmware& fw);
++    // the game wrote the firmware (Platform::WriteFirmware): the WFC settings out to wifi.wfc_settings if changed
++    void write_firmware(const melonDS::Firmware& fw);
+     double runahead_save_ms() const { return ra_save_ms_; }  // the last snapshot's save and load, ms
+     double runahead_load_ms() const { return ra_load_ms_; }
+     size_t runahead_bytes() const { return ra_len_; }
+@@ -205,6 +210,8 @@ private:
+     std::vector<uint8_t> ra_buf_;
+     size_t ra_len_ = 0;
+     bool hidden_ = false, ra_broken_ = false;
++    std::string wfc_path_;             // wifi.wfc_settings: where the WFC settings are kept ("" off)
++    std::vector<uint8_t> wfc_last_;    // the settings as last loaded or saved (a write that changes nothing: no file)
+     bool ra_soft_threaded_ = false;  // render.renderer=soft with render.threaded: no run-ahead (emu.cpp)
+     uint32_t ra_captures_ = 0;   // GPU::CaptureFrames when last seen
+     long ra_capture_at_ = -100000;  // frames_run_ then
+diff --git a/bananads/src/platform.cpp b/bananads/src/platform.cpp
+index 9434cae..d9e96b5 100644
+--- a/bananads/src/platform.cpp
++++ b/bananads/src/platform.cpp
+@@ -203,7 +203,11 @@ void WriteNDSSave(const u8* data, u32 len, u32 off, u32 n, void* userdata) {
+     if (userdata) Emu::from(userdata)->write_save(data, len, off, n);
+ }
+ void WriteGBASave(const u8*, u32, u32, u32, void*) {}       // no GBA slot on the handhelds
+-void WriteFirmware(const Firmware&, u32, u32, void*) {}      // the firmware is generated at every start
++// The firmware is generated at every start; of what the game writes into it only the Wi-Fi access points (with
++// the Nintendo WFC ID) are kept, in wifi.wfc_settings (Emu::write_firmware), as melonDS's own frontend does
++void WriteFirmware(const Firmware& fw, u32, u32, void* userdata) {
++    if (userdata) Emu::from(userdata)->write_firmware(fw);
++}
+ void WriteDateTime(int, int, int, int, int, int, void*) {}   // the DS's clock follows the handheld's
+ 
+ // --- local wireless (DS to DS) ---
+diff --git a/bananads/src/wifi.cpp b/bananads/src/wifi.cpp
+index 368f65d..8377e84 100644
+--- a/bananads/src/wifi.cpp
++++ b/bananads/src/wifi.cpp
+@@ -7,13 +7,18 @@
+ #include <unistd.h>
+ 
+ #include <algorithm>
++#include <cerrno>
+ #include <cstring>
++#include <cstdio>
+ #include <fstream>
+ 
+ #include "Platform.h"
+ 
+ using melonDS::Platform::Log;
+ using melonDS::Platform::LogLevel;
++using melonDS::u8;
++using melonDS::u16;
++using melonDS::u32;
+ 
+ namespace bananads {
+ 
+@@ -42,6 +47,96 @@ std::array<uint8_t, 6> wifi_mac() {
+     return wifi_mac_from_id(id);
+ }
+ 
++std::string format_mac(const std::array<uint8_t, 6>& m) {
++    char b[24];
++    snprintf(b, sizeof b, "%02x:%02x:%02x:%02x:%02x:%02x", m[0], m[1], m[2], m[3], m[4], m[5]);
++    return b;
++}
++
++bool write_file_durable(const std::string& path, const void* data, size_t len) {
++    const std::string tmp = path + ".tmp";
++    int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
++    if (fd < 0) return false;
++    const uint8_t* p = (const uint8_t*)data;
++    size_t done = 0;
++    while (done < len) {
++        ssize_t n = write(fd, p + done, len - done);
++        if (n <= 0) {
++            close(fd);
++            unlink(tmp.c_str());
++            return false;
++        }
++        done += (size_t)n;
++    }
++    if (fsync(fd) != 0 || close(fd) != 0) {
++        unlink(tmp.c_str());
++        return false;
++    }
++    if (rename(tmp.c_str(), path.c_str()) != 0) {
++        unlink(tmp.c_str());
++        return false;
++    }
++    size_t s = path.find_last_of('/');
++    const std::string dir = s == std::string::npos ? "." : s == 0 ? "/" : path.substr(0, s);
++    int d = open(dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
++    if (d >= 0) {
++        fsync(d);
++        close(d);
++    }
++    return true;
++}
++
++// ---- the Nintendo WFC settings --------------------------------------------------------------------------------
++
++static bool wfc_layout_ok(const melonDS::Firmware& fw) {
++    const u32 eap = fw.GetExtendedAccessPointOffset(), ap = fw.GetWifiAccessPointOffset();
++    return eap + 3 * sizeof(melonDS::Firmware::ExtendedWifiAccessPoint) == ap &&
++           ap + 3 * sizeof(melonDS::Firmware::WifiAccessPoint) <= fw.Length() &&
++           eap + kWfcSettingsSize <= fw.Length();
++}
++
++bool wfc_settings_get(const melonDS::Firmware& fw, std::vector<uint8_t>& out) {
++    if (!fw.Buffer() || !wfc_layout_ok(fw)) return false;
++    const u8* p = fw.GetExtendedAccessPointPosition();
++    out.assign(p, p + kWfcSettingsSize);
++    return true;
++}
++
++int wfc_settings_load(melonDS::Firmware& fw, const std::string& path) {
++    FILE* f = fopen(path.c_str(), "rb");
++    if (!f) return 0;
++    std::vector<uint8_t> b(kWfcSettingsSize + 1);
++    const size_t n = fread(b.data(), 1, b.size(), f);
++    fclose(f);
++    if (n != kWfcSettingsSize) {
++        Log(LogLevel::Warn, "[wifi] %s is %zu%s bytes, not %zu: set aside as %s.bad, the WFC settings start empty\n",
++            path.c_str(), n, n > kWfcSettingsSize ? "+" : "", kWfcSettingsSize, path.c_str());
++        rename(path.c_str(), (path + ".bad").c_str());
++        return -1;
++    }
++    if (!fw.Buffer() || !wfc_layout_ok(fw)) {
++        Log(LogLevel::Warn, "[wifi] the firmware's access points aren't where %s expects them: not loaded\n",
++            path.c_str());
++        return -1;
++    }
++    constexpr size_t kExt = 3 * sizeof(melonDS::Firmware::ExtendedWifiAccessPoint);
++    constexpr size_t kAP = sizeof(melonDS::Firmware::WifiAccessPoint);
++    u8* dst = fw.GetExtendedAccessPointPosition();
++    int good = 0;
++    for (int i = 0; i < 3; i++) {
++        const u8* ap = b.data() + kExt + i * kAP;
++        const u16 sum = (u16)(ap[0xFE] | ap[0xFF] << 8);
++        if (melonDS::CRC16(ap, 0xFE, 0x0000) != sum) {
++            Log(LogLevel::Warn, "[wifi] %s: access point %d's checksum is wrong: it starts empty\n", path.c_str(), i + 1);
++            continue;
++        }
++        memcpy(dst + kExt + i * kAP, ap, kAP);
++        good++;
++    }
++    memcpy(dst, b.data(), kExt);  // the DSi's extended ones, as melonDS keeps them (a DS doesn't read them)
++    return good ? 1 : -1;
++}
++
+ static uint16_t rd16(const uint8_t* p) { return (uint16_t)(p[0] << 8 | p[1]); }
+ static void wr16(uint8_t* p, uint16_t v) { p[0] = v >> 8; p[1] = (uint8_t)v; }
+ static uint32_t rd32(const uint8_t* p) { return (uint32_t)rd16(p) << 16 | rd16(p + 2); }
+diff --git a/bananads/src/wifi.h b/bananads/src/wifi.h
+index 4c9bbe2..bd3f4b7 100644
+--- a/bananads/src/wifi.h
++++ b/bananads/src/wifi.h
+@@ -20,9 +20,11 @@
+ #include <map>
+ #include <memory>
+ #include <string>
++#include <vector>
+ 
+ #include "NetDriver.h"
+ #include "Platform.h"
++#include "SPI_Firmware.h"
+ 
+ namespace bananads {
+ 
+@@ -33,6 +35,23 @@ uint32_t wfc_dns_address(const std::string& name);
+ std::array<uint8_t, 6> wifi_mac_from_id(const std::string& machine_id);
+ std::array<uint8_t, 6> wifi_mac();  // from /etc/machine-id
+ 
++std::string format_mac(const std::array<uint8_t, 6>& m);  // "00:09:bf:12:34:56"
++// the file replaced whole or not at all: path.tmp written, fsynced, renamed over path, the folder fsynced
++bool write_file_durable(const std::string& path, const void* data, size_t len);
++
++// ---- the Nintendo WFC settings, kept between sessions ---------------------------------------------------------
++// The firmware is generated at every start, so the access points the game writes (with the Nintendo WFC ID:
++// SPI_Firmware.h WifiAccessPoint::NintendoWFCID) were lost at quit and the game asked for a new WFC ID at the next
++// connection. As melonDS's own frontend (EmuInstance.cpp, Platform.cpp WriteFirmware): the extended access points
++// and the access points, side by side in the generated firmware, 3 x (512 + 256) bytes, the same wfcsettings.bin.
++constexpr size_t kWfcSettingsSize = 3 * (512 + 256);
++// the region as it is now in fw (false: not the generated firmware's layout)
++bool wfc_settings_get(const melonDS::Firmware& fw, std::vector<uint8_t>& out);
++// the file into fw's region (before UpdateChecksums). An access point whose checksum is wrong keeps fw's own; a
++// file of the wrong size is set aside as <path>.bad. 1 loaded, 0 no file, -1 not usable
++int wfc_settings_load(melonDS::Firmware& fw, const std::string& path);
++
++
+ // Wraps another NetDriver (slirp). DNS queries to slirp's DNS address go to `upstream` instead.
+ class WfcDns : public melonDS::NetDriver {
+ public:
+diff --git a/bananads/tests/tests.cpp b/bananads/tests/tests.cpp
+index 83e8636..ba7728f 100644
+--- a/bananads/tests/tests.cpp
++++ b/bananads/tests/tests.cpp
+@@ -1,4 +1,5 @@
+-// Host tests for BananaDS's own parts (no ROM needed): settings, the Wi-Fi DNS bridge, the MAC, the mic gate.
++// Host tests for BananaDS's own parts (no ROM needed): settings, the Wi-Fi DNS bridge, the MAC, the mic gate, the
++// WFC settings.
+ // Built and run by CMake's `ctest` (or ./bananads-tests).
+ #include <cmath>
+ #include <cstdio>
+@@ -6,7 +7,13 @@
+ #include <cstring>
+ #include <vector>
+ 
++#include <sys/stat.h>
++#include <unistd.h>
++
++#include "Platform.h"
++#include "SPI_Firmware.h"
+ #include "config.h"
++#include "emu.h"
+ #include "ffspeed.h"
+ #include "mic.h"
+ #include "wifi.h"
+@@ -218,6 +225,104 @@ static void test_mic() {
+     }
+ }
+ 
++static long file_size(const std::string& path) {
++    struct stat st;
++    return stat(path.c_str(), &st) == 0 ? (long)st.st_size : -1;
++}
++
++static void put_file(const std::string& path, const std::vector<uint8_t>& b) {
++    FILE* f = fopen(path.c_str(), "wb");
++    if (f) {
++        fwrite(b.data(), 1, b.size(), f);
++        fclose(f);
++    }
++}
++
++static bool has_id(const melonDS::Firmware& fw, const uint8_t* id) {
++    const auto& ap = fw.GetAccessPoints()[0];
++    return !memcmp(ap.NintendoWFCID, id, 6) && ap.Checksum == melonDS::CRC16(ap.Bytes, 0xFE, 0);
++}
++
++// The Nintendo WFC settings kept between sessions (BananaLinux #174): the game's write goes out the way the
++// firmware's writes do (Platform::WriteFirmware), the next session's firmware has it; a damaged file or one of the
++// wrong size is left out and the DS starts with fresh settings, as on its first start
++static void test_wfc() {
++    char dir[] = "/tmp/bananads-wfc-XXXXXX";
++    CHECK(mkdtemp(dir) != nullptr);
++    setenv("BANANADS_DATA", dir, 1);
++    const std::string path = std::string(dir) + "/wfcsettings.bin";
++    const uint8_t id[6] = {0x66, 0xdd, 0xbe, 0x04, 0x73, 0x0c};
++    Config cfg;
++    {
++        Emu e(cfg);
++        melonDS::Firmware fw(0);
++        e.load_wfc_settings(fw);  // no file yet
++        CHECK(file_size(path) == -1);
++        auto& ap = fw.GetAccessPoints()[0];  // the game's first WFC connection: a WFC ID in connection 1
++        memcpy(ap.NintendoWFCID, id, 6);
++        ap.UpdateChecksum();
++        const uint32_t off = fw.GetWifiAccessPointOffset();
++        melonDS::Platform::WriteFirmware(fw, off, fw.Length() - off, &e);
++        CHECK(file_size(path) == (long)kWfcSettingsSize);
++    }
++    std::vector<uint8_t> saved;
++    if (FILE* f = fopen(path.c_str(), "rb")) {
++        saved.resize(kWfcSettingsSize);
++        saved.resize(fread(saved.data(), 1, saved.size(), f));
++        fclose(f);
++    }
++    CHECK(saved.size() == kWfcSettingsSize);
++    {
++        Emu e(cfg);  // the next session
++        melonDS::Firmware fw(0);
++        e.load_wfc_settings(fw);
++        CHECK(has_id(fw, id));
++        melonDS::Firmware dsi(1);  // a DSi game's firmware too
++        Emu e2(cfg);
++        e2.load_wfc_settings(dsi);
++        CHECK(has_id(dsi, id));
++    }
++    const melonDS::Firmware fresh(0);
++    const auto& fresh_ap = fresh.GetAccessPoints()[0];
++    if (saved.size() == kWfcSettingsSize) {
++        std::vector<uint8_t> bad = saved;  // connection 1's bytes damaged (its checksum no longer matches)
++        bad[3 * 512 + 0x40] ^= 0x5a;
++        put_file(path, bad);
++        Emu e(cfg);
++        melonDS::Firmware fw(0);
++        e.load_wfc_settings(fw);
++        CHECK(!has_id(fw, id));
++        CHECK(!memcmp(fw.GetAccessPoints()[0].Bytes, fresh_ap.Bytes, sizeof fresh_ap.Bytes));
++    }
++    for (size_t n : {(size_t)0, (size_t)100, kWfcSettingsSize - 1, kWfcSettingsSize + 1}) {
++        std::vector<uint8_t> b = saved;  // cut short or too long: not this file at all
++        b.resize(n, 0);
++        put_file(path, b);
++        Emu e(cfg);
++        melonDS::Firmware fw(0);
++        e.load_wfc_settings(fw);
++        CHECK(!memcmp(fw.GetAccessPoints()[0].Bytes, fresh_ap.Bytes, sizeof fresh_ap.Bytes));
++        CHECK(file_size(path) == -1 && file_size(path + ".bad") == (long)n);  // set aside, not overwritten later
++    }
++    {
++        setenv("BANANADS_WIFI_WFC_SETTINGS", "off", 1);  // off: nothing read or written
++        put_file(path, saved);
++        Emu e(cfg);
++        melonDS::Firmware fw(0);
++        e.load_wfc_settings(fw);
++        CHECK(!has_id(fw, id));
++        unlink(path.c_str());
++        const uint32_t off = fw.GetWifiAccessPointOffset();
++        memcpy(fw.GetAccessPoints()[0].NintendoWFCID, id, 6);
++        melonDS::Platform::WriteFirmware(fw, off, fw.Length() - off, &e);
++        CHECK(file_size(path) == -1);
++        unsetenv("BANANADS_WIFI_WFC_SETTINGS");
++    }
++    unlink((path + ".bad").c_str());
++    rmdir(dir);
++    unsetenv("BANANADS_DATA");
++}
++
+ // kms.ff_speed as the in-game menu saves it ("max" for Max) and as numbers (BananaLinux: Max came back as 2x)
+ static void test_ff_speed() {
+     CHECK(ff_speed_of("max") == 99);
+@@ -234,6 +339,7 @@ int main() {
+     test_wifi_names();
+     test_dns_frames();
+     test_mic();
++    test_wfc();
+     test_ff_speed();
+     if (fails) {
+         fprintf(stderr, "%d check(s) failed\n", fails);

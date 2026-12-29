@@ -1,0 +1,539 @@
+Subject: [PATCH 11/15] BananaDS: wifi.home_wfc, two handhelds behind one
+ router meet over WFC
+
+Nintendo's DWC skips NAT negotiation for two consoles behind one public address and connects to the other DS's own
+address. In melonDS every DS is 10.64.0.16 behind its own slirp, so each tried to reach itself and "with friends"
+searched forever. With wifi.home_wfc each DS gets its own address from its MAC (10.64.0.32 to .231; the melonDS patch
+"the DS's address can be chosen"), and HomeWfc (src/homewfc.*) carries the IPv4 packets between the two DSes, byte for
+byte, over UDP 7065 on the home network, found by a small hello every 2 s while a DS is on its access point.
+Everything else goes to slirp as before; off: neither the class nor the socket exists.
+---
+ bananads/CMakeLists.txt   |   3 +-
+ bananads/docs/SETTINGS.md |   3 +
+ bananads/src/emu.cpp      |  20 ++-
+ bananads/src/homewfc.cpp  | 328 ++++++++++++++++++++++++++++++++++++++
+ bananads/src/homewfc.h    | 114 +++++++++++++
+ 5 files changed, 465 insertions(+), 3 deletions(-)
+ create mode 100644 bananads/src/homewfc.cpp
+ create mode 100644 bananads/src/homewfc.h
+
+diff --git a/bananads/CMakeLists.txt b/bananads/CMakeLists.txt
+index 7c9eed3..aaa5351 100644
+--- a/bananads/CMakeLists.txt
++++ b/bananads/CMakeLists.txt
+@@ -220,7 +220,8 @@ endif()
+ find_package(PkgConfig REQUIRED)
+ set(NET ${MELONDS_SRC}/src/net)
+ add_subdirectory(${NET}/libslirp ${CMAKE_BINARY_DIR}/libslirp EXCLUDE_FROM_ALL)
+-add_library(bananads-net STATIC ${NET}/Net.cpp ${NET}/Net_Slirp.cpp ${NET}/PacketDispatcher.cpp ${NET}/LocalMP.cpp)
++add_library(bananads-net STATIC ${NET}/Net.cpp ${NET}/Net_Slirp.cpp ${NET}/PacketDispatcher.cpp ${NET}/LocalMP.cpp
++    src/homewfc.cpp)  # (wifi.home_wfc: two handhelds behind one router over Nintendo WFC)
+ target_include_directories(bananads-net PUBLIC ${NET} ${MELONDS_SRC}/src)
+ target_link_libraries(bananads-net PUBLIC core slirp)
+ if(BANANADS_LAN)
+diff --git a/bananads/docs/SETTINGS.md b/bananads/docs/SETTINGS.md
+index e9e1cc5..99aa148 100644
+--- a/bananads/docs/SETTINGS.md
++++ b/bananads/docs/SETTINGS.md
+@@ -140,6 +140,9 @@ key can also come from the environment as `BANANADS_<KEY>` (dots become undersco
+ | `wifi.local_cpu` | `top` | while this handheld's DS wireless and another's are both on (linked): `top` the CPU at its top clock (`cpugov.max_khz`) and those frames not counted against any clock (they wait on the network: a strike would cost the game played alone). `auto`: the governor as always |
+ | `wifi.local_latency_us` | `100` | while linked: the cores held out of idle states slower than this to leave (PM QoS, as `power.cpu_latency_us`; the A55s' deepest takes 220 us, and each exchange wakes both handhelds). `0`: off |
+ | `wifi.local_tos` | `on` | the local wireless's packets to the other handheld (UDP 7064: the DS's wireless frames, the session's commands) marked as voice, DSCP EF (IPv4 TOS 0xB8, and priority 6): the Wi-Fi sends them in its voice queue (802.11 AC_VO), ahead of other traffic and with shorter waits for the air, and a router that honours the mark (WMM) does the same on the way to the other handheld. Small packets, tens to a couple of hundred a second; the discovery broadcast (UDP 7063) is not marked. The log says `LAN: the session's socket (UDP …) marked as voice: TOS 0xB8 (read back 0xB8)` at each session. `off`: not marked |
++| `wifi.home_wfc` | `off` | `on` on two handhelds behind one router: they can meet over Nintendo WFC (a Pokémon Wi-Fi Club, Mario Kart's races with friends), where the games' WFC library connects straight to the other DS's own address when both have the same public one. Each DS gets an address of its own (10.64.0.32-231 from its MAC, not melonDS's 10.64.0.16), the handhelds greet each other on the network (UDP 7065, a broadcast every 2 s while the DS is on the access point), and frames to the other handheld's DS go to it as they are (`src/homewfc.h`). Everything else as with `off` |
++| `wifi.home_wfc_port` | `7065` | `wifi.home_wfc`: the UDP port the handhelds greet each other and pass the DSes' packets on |
++| `wifi.home_wfc_peers` | none | `wifi.home_wfc`: addresses (`a.b.c.d` or `a.b.c.d:port`, comma-separated) greeted directly as well as by the broadcast, for a network that drops broadcasts |
+ | `mic.source` | `device` | `device` (ALSA or SDL capture) or `none` (only the menu's Blow) |
+ | `mic.device` | `default` | the ALSA capture device |
+ | `mic.gain` | `10` | the mic's samples multiplied by this before the gate, its meter and the game (clipped at full scale for the game only). The RG DS Plus's rk817 gives a voice at about -40 dBFS, which the gate never let through (BananaOS #14); melonDS Android uses 10 the same way. `1`: the mic as it is |
+diff --git a/bananads/src/emu.cpp b/bananads/src/emu.cpp
+index 70230c5..8e16133 100644
+--- a/bananads/src/emu.cpp
++++ b/bananads/src/emu.cpp
+@@ -41,6 +41,7 @@
+ #include "Platform.h"
+ #include "Savestate.h"
+ #include "wifi.h"
++#include "homewfc.h"
+ 
+ #ifdef BANANADS_LAN
+ #include <arpa/inet.h>
+@@ -168,8 +169,23 @@ void Emu::setup_wifi() {
+     net_->RegisterInstance(0);
+     Net* net = net_.get();
+     auto to_ds = [net](const u8* data, int len) { net->RXEnqueue(data, len); };
+-    auto slirp = std::make_unique<Net_Slirp>(to_ds);
+-    net_->SetDriver(std::make_unique<WfcDns>(std::move(slirp), up, to_ds));
++    if (cfg_.flag("wifi.home_wfc", false)) {
++        // wifi.home_wfc = on (homewfc.h): two handhelds behind one router meet over Nintendo WFC. This DS gets an
++        // address of its own (from its MAC, not melonDS's 10.64.0.16), and its frames to the other handheld's DS go
++        // to that handheld as they are. Everything else goes to WfcDns and slirp as below.
++        HomeWfc::Options o;
++        o.ds_mac = wifi_mac();
++        o.ds_ip = HomeWfc::ds_address(o.ds_mac);
++        const long port = cfg_.num("wifi.home_wfc_port", HomeWfc::kPort);
++        o.port = port > 0 && port < 65536 ? (uint16_t)port : HomeWfc::kPort;
++        o.peers = HomeWfc::parse_peers(cfg_.str("wifi.home_wfc_peers", ""), o.port);
++        auto slirp = std::make_unique<Net_Slirp>(to_ds, o.ds_ip);
++        auto dnsd = std::make_unique<WfcDns>(std::move(slirp), up, to_ds);
++        net_->SetDriver(std::make_unique<HomeWfc>(std::move(dnsd), to_ds, std::move(o)));
++    } else {
++        auto slirp = std::make_unique<Net_Slirp>(to_ds);
++        net_->SetDriver(std::make_unique<WfcDns>(std::move(slirp), up, to_ds));
++    }
+     Log(LogLevel::Info, "[wifi] on: internet through slirp, DNS %s\n", up ? dns.c_str() : "the system's");
+ }
+ 
+diff --git a/bananads/src/homewfc.cpp b/bananads/src/homewfc.cpp
+new file mode 100644
+index 0000000..afc769a
+--- /dev/null
++++ b/bananads/src/homewfc.cpp
+@@ -0,0 +1,328 @@
++// Same-home Nintendo WFC (wifi.home_wfc): see homewfc.h.
++#include "homewfc.h"
++
++#include <arpa/inet.h>
++#include <errno.h>
++#include <fcntl.h>
++#include <netinet/in.h>
++#include <sys/socket.h>
++#include <unistd.h>
++
++#include <chrono>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++
++using melonDS::Platform::Log;
++using melonDS::Platform::LogLevel;
++
++namespace bananads {
++
++namespace {
++uint16_t rd16(const uint8_t* p) { return (uint16_t)(p[0] << 8 | p[1]); }
++void wr16(uint8_t* p, uint16_t v) { p[0] = v >> 8; p[1] = (uint8_t)v; }
++uint32_t rd32(const uint8_t* p) { return (uint32_t)rd16(p) << 16 | rd16(p + 2); }
++void wr32(uint8_t* p, uint32_t v) { wr16(p, v >> 16); wr16(p + 2, (uint16_t)v); }
++std::string ip_str(uint32_t ip) {
++    char b[20];
++    snprintf(b, sizeof b, "%u.%u.%u.%u", ip >> 24, (ip >> 16) & 255, (ip >> 8) & 255, ip & 255);
++    return b;
++}
++const uint8_t kMagic[4] = {'B', 'D', 'H', 'W'};
++constexpr uint8_t kVersion = 1, kHello = 1, kAsk = 2, kData = 3;
++constexpr int kHelloLen = HomeWfc::kHeader + 4 + 6;
++constexpr int kMaxPacket = 2048;  // Net_Slirp's frame limit
++}  // namespace
++
++uint32_t HomeWfc::ds_address(const std::array<uint8_t, 6>& mac) {
++    const uint32_t h = (uint32_t)mac[3] << 16 | (uint32_t)mac[4] << 8 | mac[5];
++    return kNet | (uint32_t)(kFirst + h % kCount);
++}
++
++std::array<uint8_t, 6> HomeWfc::peer_mac(uint32_t ip) { return {0x02, 0x42, 0x0A, 0x40, 0x00, (uint8_t)ip}; }
++
++uint32_t HomeWfc::arp_request_target(const uint8_t* f, int len) {
++    if (len < 14 + 28 || rd16(f + 12) != 0x0806) return 0;
++    const uint8_t* a = f + 14;
++    if (rd16(a) != 1 || rd16(a + 2) != 0x0800 || a[4] != 6 || a[5] != 4 || rd16(a + 6) != 1) return 0;
++    return rd32(a + 24);
++}
++
++int HomeWfc::arp_reply(uint8_t* out, int cap, const uint8_t* req, int len, const std::array<uint8_t, 6>& mac) {
++    if (cap < 60 || !arp_request_target(req, len)) return 0;
++    const uint8_t* a = req + 14;
++    memset(out, 0, 60);  // (padded to Ethernet's 60 bytes, as slirp's own ARP answers are)
++    memcpy(out, req + 6, 6);  // to the one who asked
++    memcpy(out + 6, mac.data(), 6);
++    wr16(out + 12, 0x0806);
++    uint8_t* r = out + 14;
++    wr16(r, 1);
++    wr16(r + 2, 0x0800);
++    r[4] = 6;
++    r[5] = 4;
++    wr16(r + 6, 2);              // reply
++    memcpy(r + 8, mac.data(), 6);
++    memcpy(r + 14, a + 24, 4);   // the address asked for is at `mac`
++    memcpy(r + 18, a + 8, 6);    // to the asker's MAC and address
++    memcpy(r + 24, a + 14, 4);
++    return 60;
++}
++
++uint32_t HomeWfc::ipv4_dst(const uint8_t* f, int len) {
++    if (len < 14 + 20 || rd16(f + 12) != 0x0800 || (f[14] >> 4) != 4) return 0;
++    return rd32(f + 14 + 16);
++}
++
++int HomeWfc::ipv4_len(const uint8_t* p, int len) {
++    if (len < 20 || (p[0] >> 4) != 4) return 0;
++    const int ihl = (p[0] & 15) * 4, total = rd16(p + 2);
++    if (ihl < 20 || total < ihl || total > len) return 0;
++    return total;
++}
++
++int HomeWfc::hello(uint8_t* out, uint8_t kind, uint32_t ds_ip, const std::array<uint8_t, 6>& mac) {
++    memcpy(out, kMagic, 4);
++    out[4] = kVersion;
++    out[5] = kind;
++    out[6] = out[7] = 0;
++    wr32(out + kHeader, ds_ip);
++    memcpy(out + kHeader + 4, mac.data(), 6);
++    return kHelloLen;
++}
++
++std::vector<std::pair<uint32_t, uint16_t>> HomeWfc::parse_peers(const std::string& list, uint16_t port) {
++    std::vector<std::pair<uint32_t, uint16_t>> v;
++    size_t i = 0;
++    while (i <= list.size()) {
++        size_t j = list.find(',', i);
++        if (j == std::string::npos) j = list.size();
++        std::string item = list.substr(i, j - i);
++        while (!item.empty() && item.front() == ' ') item.erase(item.begin());
++        while (!item.empty() && item.back() == ' ') item.pop_back();
++        if (!item.empty()) {
++            uint16_t p = port;
++            const size_t c = item.find(':');
++            if (c != std::string::npos) {
++                const long n = strtol(item.c_str() + c + 1, nullptr, 10);
++                if (n > 0 && n < 65536) p = (uint16_t)n;
++                item.resize(c);
++            }
++            in_addr a{};
++            if (inet_pton(AF_INET, item.c_str(), &a) == 1) v.emplace_back(ntohl(a.s_addr), p);
++            else Log(LogLevel::Warn, "[wifi] same-home WFC: wifi.home_wfc_peers: '%s' isn't an IPv4 address\n",
++                     item.c_str());
++        }
++        i = j + 1;
++    }
++    return v;
++}
++
++HomeWfc::HomeWfc(std::unique_ptr<melonDS::NetDriver> inner, melonDS::Platform::SendPacketCallback to_ds, Options o)
++    : inner_(std::move(inner)), to_ds_(std::move(to_ds)), o_(std::move(o)), self_mac_(o_.ds_mac) {
++    sock_ = socket(AF_INET, SOCK_DGRAM, 0);
++    if (sock_ >= 0) {
++        fcntl(sock_, F_SETFL, fcntl(sock_, F_GETFL) | O_NONBLOCK);
++        fcntl(sock_, F_SETFD, FD_CLOEXEC);
++        int one = 1;
++        setsockopt(sock_, SOL_SOCKET, SO_BROADCAST, &one, sizeof one);
++        sockaddr_in a{};
++        a.sin_family = AF_INET;
++        a.sin_port = htons(o_.port);
++        a.sin_addr.s_addr = htonl(INADDR_ANY);
++        if (bind(sock_, (const sockaddr*)&a, sizeof a) != 0) {
++            Log(LogLevel::Error, "[wifi] same-home WFC: can't listen on UDP %u (%s): no other handheld will be found\n",
++                o_.port, strerror(errno));
++            close(sock_);
++            sock_ = -1;
++        }
++    } else {
++        Log(LogLevel::Error, "[wifi] same-home WFC: socket: %s\n", strerror(errno));
++    }
++    Log(LogLevel::Info, "[wifi] same-home WFC: on: the DS is %s; other handhelds greeted on UDP %u%s\n",
++        ip_str(o_.ds_ip).c_str(), o_.port, o_.peers.empty() ? "" : " (and the wifi.home_wfc_peers)");
++}
++
++HomeWfc::~HomeWfc() {
++    if (sock_ >= 0) close(sock_);
++}
++
++uint64_t HomeWfc::now() const {
++    if (o_.clock) return o_.clock();
++    return (uint64_t)std::chrono::duration_cast<std::chrono::milliseconds>(
++               std::chrono::steady_clock::now().time_since_epoch()).count();
++}
++
++std::vector<uint32_t> HomeWfc::peer_addresses() const {
++    std::vector<uint32_t> v;
++    for (const auto& [ip, p] : peers_) v.push_back(ip);
++    return v;
++}
++
++const HomeWfc::Peer* HomeWfc::live(uint32_t ds_ip, uint64_t t) const {
++    auto it = peers_.find(ds_ip);
++    if (it == peers_.end() || t - it->second.seen > kForgetMs) return nullptr;
++    return &it->second;
++}
++
++void HomeWfc::learn(uint32_t ds_ip, uint32_t from, uint16_t fport, const uint8_t* mac, uint64_t t) {
++    Peer& p = peers_[ds_ip];
++    const bool fresh = p.addr == 0 || t - p.seen > kForgetMs, moved = !fresh && (p.addr != from || p.port != fport);
++    p.addr = from;
++    p.port = fport;
++    p.seen = t;
++    if (mac) memcpy(p.mac.data(), mac, 6);
++    if (fresh || moved)
++        Log(LogLevel::Info, "[wifi] same-home WFC: %s handheld at %s:%u (its DS %s)\n", fresh ? "another" : "the other",
++            ip_str(from).c_str(), fport, ip_str(ds_ip).c_str());
++}
++
++void HomeWfc::send_hello(uint8_t kind, uint32_t addr, uint16_t port) {
++    uint8_t m[kHelloLen];
++    hello(m, kind, o_.ds_ip, self_mac_);
++    sockaddr_in to{};
++    to.sin_family = AF_INET;
++    to.sin_port = htons(port);
++    to.sin_addr.s_addr = htonl(addr);
++    sendto(sock_, m, sizeof m, 0, (const sockaddr*)&to, sizeof to);  // (no network yet: the next one)
++}
++
++void HomeWfc::greet(uint8_t kind) {
++    if (o_.broadcast) send_hello(kind, 0xFFFFFFFF, o_.port);
++    for (const auto& [a, p] : o_.peers) send_hello(kind, a, p);
++}
++
++void HomeWfc::ask(uint64_t t) {
++    if (t < next_ask_) return;
++    next_ask_ = t + 500;
++    greet(kAsk);
++}
++
++void HomeWfc::on_hello(const uint8_t* m, int n, uint32_t from, uint16_t fport, uint64_t t) {
++    if (n < kHelloLen) return;
++    const uint32_t ip = rd32(m + kHeader);
++    const uint8_t* mac = m + kHeader + 4;
++    if (ip == o_.ds_ip) {
++        if (memcmp(mac, self_mac_.data(), 6) == 0) return;  // this handheld's own broadcast, back
++        if (!clash_logged_)
++            Log(LogLevel::Warn, "[wifi] same-home WFC: the handheld at %s gives its DS this DS's address (%s): "
++                "it is left out\n", ip_str(from).c_str(), ip_str(ip).c_str());
++        clash_logged_ = true;
++        return;
++    }
++    if (!ds_range(ip)) return;
++    const bool fresh = !live(ip, t);
++    learn(ip, from, fport, mac, t);
++    if (m[5] == kAsk || fresh) send_hello(kHello, from, fport);
++}
++
++void HomeWfc::on_data(const uint8_t* m, int n, uint32_t from, uint16_t fport, uint64_t t) {
++    const uint8_t* ip = m + kHeader;
++    const int il = ipv4_len(ip, n - kHeader);
++    if (!il || il > kMaxPacket) {
++        stats_.dropped++;
++        return;
++    }
++    const uint32_t src = rd32(ip + 12), dst = rd32(ip + 16);
++    if (dst != o_.ds_ip || src == o_.ds_ip || !ds_range(src)) {  // only another DS's packets to this one
++        stats_.dropped++;
++        return;
++    }
++    const Peer* p = live(src, t);
++    if (!p || p->addr != from || p->port != fport) learn(src, from, fport, nullptr, t);
++    else peers_[src].seen = t;
++    uint8_t f[14 + kMaxPacket];
++    memcpy(f, o_.ds_mac.data(), 6);
++    const auto pm = peer_mac(src);
++    memcpy(f + 6, pm.data(), 6);
++    wr16(f + 12, 0x0800);
++    memcpy(f + 14, ip, il);
++    to_ds_(f, 14 + il);
++    stats_.got++;
++}
++
++int HomeWfc::SendPacket(melonDS::u8* data, int len) noexcept {
++    if (sock_ < 0 || len < 14) return inner_->SendPacket(data, len);
++    if (!(data[6] & 1) && (data[6] | data[7] | data[8] | data[9] | data[10] | data[11]))
++        memcpy(o_.ds_mac.data(), data + 6, 6);  // the DS's MAC, for what is handed to it
++    const uint64_t t = now();
++    if (const uint32_t tip = arp_request_target(data, len)) {
++        if (live(tip, t)) {
++            uint8_t r[60];
++            if (const int n = arp_reply(r, sizeof r, data, len, peer_mac(tip))) {
++                to_ds_(r, n);
++                stats_.arp++;
++            }
++            return len;
++        }
++        if (ds_range(tip) && tip != o_.ds_ip) ask(t);
++        return inner_->SendPacket(data, len);
++    }
++    if (const uint32_t dst = ipv4_dst(data, len)) {
++        if (const Peer* p = live(dst, t)) {
++            const int il = ipv4_len(data + 14, len - 14);
++            if (!il || il > kMaxPacket) {
++                stats_.dropped++;
++                return len;
++            }
++            uint8_t m[kHeader + kMaxPacket];
++            memcpy(m, kMagic, 4);
++            m[4] = kVersion;
++            m[5] = kData;
++            m[6] = m[7] = 0;
++            memcpy(m + kHeader, data + 14, il);
++            sockaddr_in to{};
++            to.sin_family = AF_INET;
++            to.sin_port = htons(p->port);
++            to.sin_addr.s_addr = htonl(p->addr);
++            if (sendto(sock_, m, kHeader + il, 0, (const sockaddr*)&to, sizeof to) == kHeader + il) stats_.sent++;
++            else stats_.dropped++;
++            return len;
++        }
++        if (ds_range(dst) && dst != o_.ds_ip) ask(t);
++    }
++    return inner_->SendPacket(data, len);
++}
++
++void HomeWfc::RecvCheck() noexcept {
++    inner_->RecvCheck();
++    if (sock_ < 0) return;
++    const uint64_t t = now();
++    if (t >= next_hello_) {
++        greet(asked_ ? kHello : kAsk);  // the first asks the others to answer at once
++        asked_ = true;
++        next_hello_ = t + kHelloMs;
++        for (auto it = peers_.begin(); it != peers_.end();) {
++            if (t - it->second.seen > kForgetMs) {
++                Log(LogLevel::Info, "[wifi] same-home WFC: no word from %s (its DS %s) for %llu s: forgotten\n",
++                    ip_str(it->second.addr).c_str(), ip_str(it->first).c_str(),
++                    (unsigned long long)(kForgetMs / 1000));
++                it = peers_.erase(it);
++            } else {
++                ++it;
++            }
++        }
++    }
++    uint8_t buf[kHeader + kMaxPacket + 64];
++    for (int i = 0; i < 64; i++) {
++        sockaddr_in from{};
++        socklen_t fl = sizeof from;
++        const ssize_t n = recvfrom(sock_, buf, sizeof buf, 0, (sockaddr*)&from, &fl);
++        if (n < 0) break;
++        if (n < kHeader || memcmp(buf, kMagic, 4) != 0 || buf[4] != kVersion) continue;  // not ours
++        const uint32_t fa = ntohl(from.sin_addr.s_addr);
++        const uint16_t fp = ntohs(from.sin_port);
++        if (buf[5] == kData) on_data(buf, (int)n, fa, fp, t);
++        else if (buf[5] == kHello || buf[5] == kAsk) on_hello(buf, (int)n, fa, fp, t);
++    }
++    if (t >= next_stats_) {
++        next_stats_ = t + 10000;
++        if (stats_.sent != logged_.sent || stats_.got != logged_.got || stats_.dropped != logged_.dropped) {
++            Log(LogLevel::Info, "[wifi] same-home WFC: %llu packets to the other DS, %llu from it, %llu ARP answers, "
++                "%llu dropped\n", (unsigned long long)stats_.sent, (unsigned long long)stats_.got,
++                (unsigned long long)stats_.arp, (unsigned long long)stats_.dropped);
++            logged_ = stats_;
++        }
++    }
++}
++
++}  // namespace bananads
+diff --git a/bananads/src/homewfc.h b/bananads/src/homewfc.h
+new file mode 100644
+index 0000000..4e6eeeb
+--- /dev/null
++++ b/bananads/src/homewfc.h
+@@ -0,0 +1,114 @@
++// Same-home Nintendo WFC (wifi.home_wfc = on): two handhelds behind one router meet over the internet.
++//
++// Why it fails without this. A game's Nintendo WFC library (DWC) finds the other player through the server; when
++// both have the same public address it skips the NAT negotiation and connects straight to the other DS's own
++// address: the "localip0"/"localport" its QR2 reports and its DWC_MATCH_COMMAND_TELL_ADDR (SO_GetHostID() and the
++// GT2 socket's port). The GT2 side that is connected to accepts only that exact address and port. In melonDS every DS
++// is 10.64.0.16 behind its own slirp, so both DSes tell each other 10.64.0.16: each connects to itself and nothing
++// leaves the handheld (seen on two RG DS Plus, 11/18: the TELL_ADDRs go through the server, then no packet at all).
++// Two different addresses alone wouldn't do either: slirp answers ARP only for its gateway and DNS, sends any other
++// address out as it is (to the router, which drops 10.64.0.x), and the DS's UDP port is not the handheld's.
++//
++// What this does.
++//  1. Each handheld's DS gets its own address from slirp's DHCP: 10.64.0.32-231 from the DS's MAC (ds_address).
++//  2. The handhelds greet each other on the home network (UDP 7065: a broadcast hello every 2 s while the DS is on
++//     the access point; wifi.home_wfc_peers adds addresses to greet directly). A hello carries the DS's address.
++//  3. A frame the DS sends to another handheld's DS address is not given to slirp: its ARP request is answered here,
++//     and its IPv4 packet goes as it is (unchanged, inside a UDP datagram to UDP 7065) to that handheld, which hands
++//     it to its DS as if both were on one network. Both DSes see each other at the addresses and ports they told
++//     each other, which is what DWC checks.
++// Every other frame goes to slirp unchanged; with no other handheld greeted, nothing is touched. Off by default:
++// then Emu::setup_wifi builds exactly what it did before (Net_Slirp at 10.64.0.16, WfcDns, no HomeWfc).
++#pragma once
++
++#include <array>
++#include <cstdint>
++#include <functional>
++#include <map>
++#include <memory>
++#include <string>
++#include <utility>
++#include <vector>
++
++#include "NetDriver.h"
++#include "Platform.h"
++
++namespace bananads {
++
++class HomeWfc : public melonDS::NetDriver {
++public:
++    static constexpr uint16_t kPort = 7065;              // wifi.home_wfc_port
++    static constexpr uint32_t kNet = 0x0A400000;         // melonDS Net_Slirp.cpp kSubnet (10.64.0.0/24)
++    static constexpr int kFirst = 32, kCount = 200;      // DS addresses 10.64.0.32-231 (slirp's DHCP pool: +15 more)
++    static constexpr uint64_t kHelloMs = 2000, kForgetMs = 20000;
++
++    struct Options {
++        uint32_t ds_ip = 0;                              // this DS's address (host order), ds_address()
++        std::array<uint8_t, 6> ds_mac{};                 // its MAC (learned again from its frames)
++        uint16_t port = kPort;                           // the UDP port this handheld listens on
++        bool broadcast = true;                           // hello to 255.255.255.255:port
++        std::vector<std::pair<uint32_t, uint16_t>> peers;  // also greeted directly (host order address, port)
++        std::function<uint64_t()> clock;                 // milliseconds (tests); steady_clock when empty
++    };
++
++    HomeWfc(std::unique_ptr<melonDS::NetDriver> inner, melonDS::Platform::SendPacketCallback to_ds, Options o);
++    ~HomeWfc() override;
++    int SendPacket(melonDS::u8* data, int len) noexcept override;
++    void RecvCheck() noexcept override;
++
++    bool listening() const { return sock_ >= 0; }
++    struct Stats { uint64_t sent = 0, got = 0, arp = 0, dropped = 0; };
++    const Stats& stats() const { return stats_; }
++    std::vector<uint32_t> peer_addresses() const;        // DS addresses of the handhelds greeted (host order)
++
++    // --- pure helpers (public for the host tests)
++    // 10.64.0.32-231 from the MAC's last three bytes: one per handheld, never 10.64.0.16 (melonDS's own)
++    static uint32_t ds_address(const std::array<uint8_t, 6>& mac);
++    static bool ds_range(uint32_t ip) {
++        return (ip & 0xFFFFFF00) == kNet && (int)(ip & 255) >= kFirst && (int)(ip & 255) < kFirst + kCount;
++    }
++    // the MAC another handheld's DS is answered with (locally administered 02:42:0a:40:00:<last byte>)
++    static std::array<uint8_t, 6> peer_mac(uint32_t ip);
++    // the target address of an Ethernet ARP request for IPv4 (host order), or 0
++    static uint32_t arp_request_target(const uint8_t* f, int len);
++    // the answer to that request: `ip` is at `mac`; returns the frame's length (0: no room)
++    static int arp_reply(uint8_t* out, int cap, const uint8_t* req, int len, const std::array<uint8_t, 6>& mac);
++    // the destination of an Ethernet IPv4 frame (host order), or 0
++    static uint32_t ipv4_dst(const uint8_t* f, int len);
++    // the length of a sane IPv4 packet at p (its total length, <= len), or 0
++    static int ipv4_len(const uint8_t* p, int len);
++    // the hello message: "BDHW", version 1, kind (1 hello, 2 hello and answer me), the DS's address and MAC
++    static int hello(uint8_t* out, uint8_t kind, uint32_t ds_ip, const std::array<uint8_t, 6>& mac);
++    // wifi.home_wfc_peers: "a.b.c.d[:port], ..." (host order address, port; `port` when none is given)
++    static std::vector<std::pair<uint32_t, uint16_t>> parse_peers(const std::string& list, uint16_t port);
++    static constexpr int kHeader = 8;                    // "BDHW" 1 kind 0 0, then the hello or the IPv4 packet
++
++private:
++    struct Peer {
++        uint32_t addr = 0;                               // the handheld (host order)
++        uint16_t port = 0;
++        std::array<uint8_t, 6> mac{};
++        uint64_t seen = 0;
++    };
++    std::unique_ptr<melonDS::NetDriver> inner_;
++    melonDS::Platform::SendPacketCallback to_ds_;
++    Options o_;
++    const std::array<uint8_t, 6> self_mac_;              // the MAC in this handheld's hellos
++    int sock_ = -1;
++    std::map<uint32_t, Peer> peers_;                     // by DS address
++    uint64_t next_hello_ = 0, next_ask_ = 0, next_stats_ = 0;
++    bool asked_ = false;                                 // the first hello asks for answers
++    Stats stats_, logged_;
++    bool clash_logged_ = false;
++
++    uint64_t now() const;
++    void send_hello(uint8_t kind, uint32_t addr, uint16_t port);
++    void greet(uint8_t kind);                            // broadcast and the configured peers
++    void ask(uint64_t t);                                // the DS wants an address no one has greeted from yet
++    void on_hello(const uint8_t* m, int n, uint32_t from, uint16_t fport, uint64_t t);
++    void on_data(const uint8_t* m, int n, uint32_t from, uint16_t fport, uint64_t t);
++    const Peer* live(uint32_t ds_ip, uint64_t t) const;
++    void learn(uint32_t ds_ip, uint32_t from, uint16_t fport, const uint8_t* mac, uint64_t t);
++};
++
++}  // namespace bananads

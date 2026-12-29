@@ -1,0 +1,513 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hanbang <hanbang@localhost>
+Date: Fri, 25 Dec 2026 03:19:58 +0900
+Subject: [PATCH 03/12] LAN, Wifi: the horizon, a client runs on to what the MP
+ host has promised
+
+After DSperate's hanbang patches ("hbmp horizon"). An MP client stops where the host's last frame lets it run to and waits
+for the next one; when that is further on, the two take turns. The host now promises "nothing more from me before my
+clock t" (a frame type of its own, only to players that said they know it), and a client that has every frame up to
+the promise runs on to one tick short of t. The DS gets the same frames at the same times. Off unless SetHorizon.
+---
+ src/Platform.h        |   4 +
+ src/Wifi.cpp          |  34 ++++++-
+ src/Wifi.h            |   7 ++
+ src/net/LAN.cpp       | 221 +++++++++++++++++++++++++++++++++++++++++-
+ src/net/LAN.h         |  29 ++++++
+ src/net/MPInterface.h |   5 +
+ 6 files changed, 298 insertions(+), 2 deletions(-)
+
+diff --git a/src/Platform.h b/src/Platform.h
+index dd93076..53b0c09 100644
+--- a/src/Platform.h
++++ b/src/Platform.h
+@@ -309,6 +309,10 @@ int MP_SendReply(u8* data, int len, u64 timestamp, u16 aid, void* userdata);
+ int MP_SendAck(u8* data, int len, u64 timestamp, void* userdata);
+ int MP_RecvHostPacket(u8* data, u64* timestamp, void* userdata);
+ u16 MP_RecvReplies(u8* data, u64 timestamp, u16 aidmask, void* userdata);
++// (BananaDS) the MP host's promise to its clients: nothing more stamped before `timestamp` (its Wi-Fi clock), and an
++// MP client's view of it: how far the host has promised (0: no promise). A frontend without them: nothing and 0
++void MP_SendHorizon(u64 timestamp, void* userdata);
++u64 MP_HostHorizon(void* userdata);
+ 
+ 
+ // network comm interface
+diff --git a/src/Wifi.cpp b/src/Wifi.cpp
+index ac8da0d..a89b3a9 100644
+--- a/src/Wifi.cpp
++++ b/src/Wifi.cpp
+@@ -1576,6 +1576,22 @@ bool Wifi::CheckRX(int type) // 0=regular 1=MP replies 2=MP host frames
+     if (IOPORT(W_RXBufBegin) == IOPORT(W_RXBufEnd))
+         return false;
+ 
++    // (BananaDS, after DSperate hanbang's 'hbmp horizon') an MP client at its sync point: the MP host has promised to
++    // send nothing stamped before h, and every frame it sent before that promise is in and taken (LAN::HostHorizon):
++    // run on to h instead of stopping here for the host's next frame. One tick short of h, so a frame stamped h is held
++    // and taken at h as without. The game sees the same frames at the same times; only when, in real time, the client
++    // runs its part changes. No promise (another build, wifi.local_horizon off, the local interface): as without
++    if (type == 2 && !RXTimestamp)
++    {
++        u64 h = Platform::MP_HostHorizon(NDS.UserData);
++        if (h > USTimestamp + kTimerInterval)
++        {
++            NextSync = h - kTimerInterval;
++            MPHorizonRuns++;
++            return false;
++        }
++    }
++
+     int rxlen;
+     int framelen;
+     u16 framectl;
+@@ -1704,7 +1720,16 @@ bool Wifi::CheckRX(int type) // 0=regular 1=MP replies 2=MP host frames
+         // we also need to determine how far we can run after having received this frame
+ 
+         RXTimestamp = timestamp;
+-        if (RXTimestamp < USTimestamp) RXTimestamp = USTimestamp;
++        if (RXTimestamp < USTimestamp)
++        {
++            // (BananaDS) late: the client ran beyond the frame's time (counted, see Wifi.h)
++            if (timestamp)
++            {
++                MPLateFrames++;
++                if (USTimestamp - timestamp > MPLateMaxUS) MPLateMaxUS = USTimestamp - timestamp;
++            }
++            RXTimestamp = USTimestamp;
++        }
+         NextSync = RXTimestamp + (framelen * (txrate==0x14 ? 4:8));
+ 
+         if (MACEqual(&RXBuffer[12 + 4], MPCmdMAC))
+@@ -1764,6 +1789,13 @@ void Wifi::USTimer(u32 param)
+ {
+     USTimestamp += kTimerInterval;
+ 
++    // (BananaDS) the MP host (its beacon slot armed): its clock offered to the clients as a promise, every 64 us of it.
++    // LAN::SendHorizon decides whether one goes out (wifi.local_horizon, clients that speak it, a CMD within 100 ms,
++    // past what its last frame already lets the clients run to, not more often than wifi.local_horizon_us); every
++    // frame it sends later is stamped with a later clock, so the promise holds. Off or another interface: nothing
++    if (IsMP && !IsMPClient && !(USTimestamp & 0x38))
++        Platform::MP_SendHorizon(USTimestamp, NDS.UserData);
++
+     if (IsMPClient && (!ComStatus))
+     {
+         if (RXTimestamp && (USTimestamp >= RXTimestamp))
+diff --git a/src/Wifi.h b/src/Wifi.h
+index 61d7535..d3ff668 100644
+--- a/src/Wifi.h
++++ b/src/Wifi.h
+@@ -173,6 +173,13 @@ public:
+     const u8* GetMAC() const;
+     const u8* GetBSSID() const;
+ 
++    // (BananaDS) an MP client's frames from the host taken after their timestamp had passed (the client had run beyond
++    // it): what the lockstep is meant never to do, so a count that should stay at 0 -- the horizon (LAN.cpp) is checked
++    // by it. Not the console's state (not in savestates); read and cleared by the frontend's stats line.
++    u32 MPLateFrames = 0;
++    u64 MPLateMaxUS = 0;    // the most a frame was late by (us)
++    u32 MPHorizonRuns = 0;  // times an MP client ran on to the host's promise instead of waiting (CheckRX)
++
+ private:
+     melonDS::NDS& NDS;
+     u8 RAM[0x2000];
+diff --git a/src/net/LAN.cpp b/src/net/LAN.cpp
+index 6c80b2c..4ccbef5 100644
+--- a/src/net/LAN.cpp
++++ b/src/net/LAN.cpp
+@@ -72,6 +72,13 @@ enum
+     Cmd_PlayerDisconnect,   // 05 -- both -- signal disconnected state (not receiving MP frames)
+ };
+ 
++// (BananaDS) the horizon's hello on the command channel: "H", then "HBMP" and a version. DSperate hanbang's own, byte
++// for byte; melonDS's (and stock DSperate's) handlers have no case for it and ignore it
++const u8 Cmd_HbHello = 0x48;
++const u32 kHbMagic = 0x504D4248; // HBMP
++// and its promise on the MP channel: a frame type of its own, sent only to players that said hello
++const u32 kTypeHorizon = 4;
++
+ const int kDiscoveryPort = 7063;
+ const int kLANPort = 7064;
+ 
+@@ -103,6 +110,9 @@ LAN::LAN() noexcept : Inited(false)
+     memset(&Stats, 0, sizeof(Stats));
+     LastHostID = -1;
+     LastHostPeer = nullptr;
++    HorizonOn = false;
++    HorizonUS = 512;
++    HorizonReset();
+ 
+     FrameCount = 0;
+ 
+@@ -343,6 +353,7 @@ bool LAN::StartClient(const char* playername, const char* host)
+                 memcpy(&cmd[9], &MyPlayer, sizeof(Player));
+                 ENetPacket* pkt = enet_packet_create(cmd, 9+sizeof(Player), ENET_PACKET_FLAG_RELIABLE);
+                 enet_peer_send(event.peer, Chan_Cmd, pkt);
++                SendHello(event.peer);  // (BananaDS) the horizon, when on
+ 
+                 conn = 2;
+                 break;
+@@ -406,6 +417,7 @@ void LAN::EndSession()
+     enet_host_destroy(Host);
+     Host = nullptr;
+     IsHost = false;
++    HorizonReset();  // (BananaDS) nothing of the horizon carries over to the next session
+ }
+ 
+ 
+@@ -587,6 +599,7 @@ void LAN::ProcessHostEvent(ENetEvent& event)
+ 
+             int id = player->ID;
+             RemotePeers[id] = nullptr;
++            HorizonForget(id);  // (BananaDS)
+ 
+             player->ID = 0;
+             player->Status = Player_None;
+@@ -637,9 +650,14 @@ void LAN::ProcessHostEvent(ENetEvent& event)
+ 
+                     // broadcast updated player list
+                     HostUpdatePlayerList();
++                    SendHello(event.peer);  // (BananaDS) the horizon, when on
+                 }
+                 break;
+ 
++            case Cmd_HbHello: // (BananaDS) the player speaks the horizon
++                HorizonHello(event);
++                break;
++
+             case Cmd_PlayerConnect: // player connected
+                 {
+                     if (event.packet->dataLength != 1) break;
+@@ -700,6 +718,7 @@ void LAN::ProcessClientEvent(ENetEvent& event)
+             RemotePeers[playerid] = event.peer;
+             event.peer->data = &Players[playerid];
+             KeepAll(event.peer);
++            SendHello(event.peer);  // (BananaDS) the horizon between clients too (either can be the DS's MP host)
+         }
+         break;
+ 
+@@ -712,6 +731,7 @@ void LAN::ProcessClientEvent(ENetEvent& event)
+ 
+             int id = player->ID;
+             RemotePeers[id] = nullptr;
++            HorizonForget(id);  // (BananaDS)
+ 
+             Platform::Mutex_Lock(PlayersMutex);
+             player->Status = Player_Disconnected;
+@@ -786,6 +806,10 @@ void LAN::ProcessClientEvent(ENetEvent& event)
+                     ConnectedBitmask &= ~(1 << player->ID);
+                 }
+                 break;
++
++            case Cmd_HbHello: // (BananaDS) the player speaks the horizon
++                HorizonHello(event);
++                break;
+             }
+ 
+             enet_packet_destroy(event.packet);
+@@ -869,6 +893,19 @@ void LAN::ProcessLAN(int type)
+             {
+                 enet_packet_destroy(event.packet);
+             }
++            else if ((header->Type & 0xFFFF) == kTypeHorizon)
++            {
++                // (BananaDS) a promise, not a frame: noted, never queued for the DS
++                const bool newer = TakeHorizon(&event.packet->data[sizeof(MPPacketHeader)],
++                                               (u32)(event.packet->dataLength - sizeof(MPPacketHeader)), header->SenderID);
++                enet_packet_destroy(event.packet);
++                // a client waiting for the host's next frame: a newer promise ends the wait too (it runs on to it)
++                if (newer && HorizonWake)
++                {
++                    HorizonWoke = true;
++                    return;
++                }
++            }
+             else
+             {
+                 // mark this packet with the time it was received
+@@ -877,6 +914,17 @@ void LAN::ProcessLAN(int type)
+                 event.packet->userData = event.peer;
+                 RXQueue.push(event.packet);
+ 
++                // (BananaDS) the horizon: each player's frames counted (not the replies: they go to the host alone),
++                // what a promise from it is checked against. A frame stamped before the promise in force: that
++                // promise is void (a frame late on the way, or the player's clock went back: its console reset)
++                const u32 sender = header->SenderID;
++                if (sender < 16 && (header->Type & 0xFFFF) != 2)
++                {
++                    RecvN[sender]++;
++                    RecvLastTS[sender] = header->Timestamp;
++                    if (HorizonFrom == (int)sender && header->Timestamp < HorizonT) HorizonT = 0;
++                }
++
+                 // return now -- if we are receiving MP frames, if we keep going
+                 // we'll consume too many even if we have no timeout set
+                 return;
+@@ -971,6 +1019,26 @@ int LAN::SendPacketGeneric(u32 type, u8* packet, int len, u64 timestamp)
+     if (len)
+         memcpy(&enetpacket->data[sizeof(MPPacketHeader)], packet, len);
+ 
++    // (BananaDS) the horizon: what this one's promises count (frames sent, the last one's stamp), and how far its last
++    // frame already lets a client run (Wifi::CheckRX: to the end of the frame on air, and an ACK its runahead on top,
++    // the first word): a promise only past that is worth sending. A CMD: none until its ACK (the clients wait for it)
++    if ((type & 0xFFFF) != 2)
++    {
++        SentN++;
++        SentLastTS = timestamp;
++        const u32 kind = type & 0xFFFF;
++        const u64 onair = len >= 12 ? (u64)(packet[10] | (packet[11] << 8)) * (packet[8] == 0x14 ? 4 : 8) : 0;
++        if (kind == 1)
++        {
++            Granted = ~0ULL;
++            LastCmdTS = timestamp;
++        }
++        else if (kind == 3 && len >= 4)
++            Granted = timestamp + onair + (packet[0] | (packet[1] << 8) | (packet[2] << 16) | ((u32)packet[3] << 24));
++        else
++            Granted = timestamp + onair;
++    }
++
+     if (((type & 0xFFFF) == 2) && LastHostPeer)
+         enet_peer_send(LastHostPeer, Chan_MP, enetpacket);
+     else
+@@ -1048,13 +1116,163 @@ int LAN::RecvHostPacket(int inst, u8* packet, u64* timestamp)
+     }
+ 
+     const u32 t0 = (u32)Platform::GetMSCount();
++    // (BananaDS) the horizon: a newer promise from the host ends the wait too (Wifi::CheckRX then runs on to it)
++    HorizonWake = HorizonOn && LastHostID >= 0 && (HorizonPeers & (1 << LastHostID));
++    HorizonWoke = false;
+     int ret = RecvPacketGeneric(packet, true, timestamp);
++    HorizonWake = false;
+     Stats.ClientWaits++;
+     Stats.ClientWaitMS += (u32)Platform::GetMSCount() - t0;
+-    if (ret <= 0) Stats.ClientTimeouts++;
++    if (ret <= 0 && HorizonWoke) Stats.HzWoke++;
++    else if (ret <= 0) Stats.ClientTimeouts++;
+     return ret;
+ }
+ 
++// The horizon (BananaDS, after DSperate hanbang's 'hbmp horizon', github.com/beebono/DSperate v3.0.3 + its patches).
++// An MP client stops at the end of what the host's last frame lets it run (a CMD's reply window, an ACK's runahead)
++// and waits there for the host's next frame. When that frame is further on than where the client stopped, the two
++// take turns: the client stands while the host runs on to its next frame, then the host stands at its CMD while the
++// client catches up to it and answers. The host's promise -- "nothing more from me stamped before t, my clock now, and
++// I have sent N frames, the last one stamped L" -- lets the client run on to t meanwhile, as far as the host has got.
++// It is exact: a frame still to come is stamped t or later (the host's clock only goes on), the client stops one tick
++// (8 us) short of t, and it takes a promise only once it has the host's frames up to it (the last one stamped L is the
++// last one in from the host) and has taken them all (none queued). So the client's DS gets the same frames at the
++// same times as without; only when, in real time, it runs its part changes. The host still waits for every reply
++// (unlike a reply taken late, which ended Mario Kart DS's races). Both ends turn it on and say so to each
++// other on the command channel (Cmd_HbHello); a promise goes only to a player that did, so with another build (melonDS,
++// DSperate, BananaDS without it) nothing changes. Promises are sent only within 100 ms of the host's last CMD and
++// past what its last frame already lets a client run to, at most every HorizonUS of its clock.
++void LAN::SetHorizon(bool on, int us) noexcept
++{
++    HorizonOn = on;
++    HorizonUS = std::clamp(us, 64, 100000);
++}
++
++void LAN::HorizonReset()
++{
++    HorizonPeers = 0;
++    SentN = SentLastTS = 0;
++    Granted = ~0ULL;
++    HorizonSent = LastCmdTS = 0;
++    memset(RecvN, 0, sizeof(RecvN));
++    memset(RecvLastTS, 0, sizeof(RecvLastTS));
++    HorizonT = HorizonGiven = 0;
++    HorizonFrom = -1;
++    HorizonWake = HorizonWoke = false;
++}
++
++void LAN::SendHello(ENetPeer* peer)
++{
++    if (!HorizonOn || !peer) return;
++    u8 cmd[9];
++    cmd[0] = Cmd_HbHello;
++    cmd[1] = (u8)kHbMagic; cmd[2] = (u8)(kHbMagic >> 8); cmd[3] = (u8)(kHbMagic >> 16); cmd[4] = (u8)(kHbMagic >> 24);
++    cmd[5] = 1; cmd[6] = 0; cmd[7] = 0; cmd[8] = 0;   // version 1
++    enet_peer_send(peer, Chan_Cmd, enet_packet_create(cmd, sizeof(cmd), ENET_PACKET_FLAG_RELIABLE));
++}
++
++void LAN::HorizonHello(ENetEvent& event)
++{
++    if (!HorizonOn || event.packet->dataLength != 9) return;
++    const u8* d = event.packet->data;
++    if ((d[1] | (d[2] << 8) | (d[3] << 16) | ((u32)d[4] << 24)) != kHbMagic) return;
++    Player* player = (Player*)event.peer->data;
++    if (!player || player->ID < 0 || player->ID >= 16) return;
++    if (!(HorizonPeers & (1 << player->ID)))
++        Platform::Log(Platform::LogLevel::Info, "LAN: player %d speaks the horizon\n", player->ID);
++    HorizonPeers |= (1 << player->ID);
++}
++
++void LAN::HorizonForget(int id)
++{
++    if (id < 0 || id >= 16) return;
++    HorizonPeers &= ~(1 << id);
++    RecvN[id] = RecvLastTS[id] = 0;
++    if (HorizonFrom == id)
++    {
++        HorizonFrom = -1;
++        HorizonT = 0;
++    }
++}
++
++void LAN::SendHorizon(int inst, u64 t)
++{
++    if (!HorizonOn || !Host || !HorizonPeers || !t) return;
++    if (t < HorizonSent) HorizonSent = 0;  // the clock went back (the console reset)
++    // the last frame still covers the clients (a CMD: they wait for its ACK; an ACK: its runahead), or a promise went
++    // out less than HorizonUS ago: nothing to add
++    if (Granted == ~0ULL || t <= Granted || t < HorizonSent + (u64)HorizonUS) return;
++    // no CMD for 100 ms: no client keeps step with this one (beacons alone, a game between its exchanges)
++    if (!LastCmdTS || t > LastCmdTS + 100000 || t < LastCmdTS) return;
++
++    u8 body[24];
++    memcpy(&body[0], &t, 8);
++    memcpy(&body[8], &SentN, 8);
++    memcpy(&body[16], &SentLastTS, 8);
++    MPPacketHeader h;
++    h.Magic = 0x4946494E;
++    h.SenderID = MyPlayer.ID;
++    h.Type = kTypeHorizon;
++    h.Length = sizeof(body);
++    h.Timestamp = t;
++    ENetPacket* pkt = enet_packet_create(nullptr, sizeof(h) + sizeof(body), ENET_PACKET_FLAG_UNSEQUENCED);
++    memcpy(&pkt->data[0], &h, sizeof(h));
++    memcpy(&pkt->data[sizeof(h)], body, sizeof(body));
++
++    bool sent = false;
++    for (int i = 0; i < 16; i++)
++    {
++        if (i == MyPlayer.ID || !RemotePeers[i] || !(HorizonPeers & (1 << i))) continue;
++        if (enet_peer_send(RemotePeers[i], Chan_MP, pkt) == 0) sent = true;
++    }
++    if (!sent)
++    {
++        enet_packet_destroy(pkt);
++        return;
++    }
++    enet_host_flush(Host);
++    HorizonSent = t;
++    Stats.HzSent++;
++}
++
++// A promise from `sender`: its clock t, the frames it has sent n, the last one's stamp. Kept only when the last frame
++// it sent is the last one in from it (every frame it sent before is in, or lost for good: they go out in order); fewer
++// counted than it sent (lost on the way, or sent before this one joined): counted as it does.
++bool LAN::TakeHorizon(const u8* b, u32 len, u32 sender)
++{
++    if (len < 24 || sender >= 16 || !(HorizonPeers & (1 << sender))) return false;
++    u64 t, n, last;
++    memcpy(&t, &b[0], 8);
++    memcpy(&n, &b[8], 8);
++    memcpy(&last, &b[16], 8);
++    Stats.HzHeard++;
++    if (RecvLastTS[sender] != last || RecvN[sender] > n) return false;  // its frames are still on the way
++    RecvN[sender] = n;
++    if (HorizonFrom != (int)sender)
++    {
++        HorizonFrom = (int)sender;
++        HorizonT = 0;
++    }
++    if (t <= HorizonT) return false;
++    HorizonT = t;
++    Stats.HzTaken++;
++    return true;
++}
++
++// An MP client: the host's promise in force, once every frame before it has been taken (0: none)
++u64 LAN::HostHorizon(int inst)
++{
++    if (!HorizonOn || !Host || LastHostID < 0 || LastHostID >= 16 || !(HorizonPeers & (1 << LastHostID))) return 0;
++    ProcessLAN(0);  // what has come in: a frame is queued (the DS takes it first, as without), a promise is noted
++    if (!RXQueue.empty() || HorizonFrom != LastHostID || !HorizonT) return 0;
++    if (HorizonT != HorizonGiven)
++    {
++        HorizonGiven = HorizonT;
++        Stats.HzUsed++;
++    }
++    return HorizonT;
++}
++
+ // MP timing (BananaDS). melonDS's MP exchange runs in lockstep: the host sends its CMD and stops until every client's
+ // reply is back (RecvReplies), then sends its ack; a client stops at the end of what the host's last frame let it
+ // run (RecvHostPacket) until the host's next frame arrives. Over a network every exchange costs one round trip, and
+@@ -1118,6 +1336,7 @@ LAN::MPStats LAN::TakeMPStats() noexcept
+         if (RemotePeers[i]->roundTripTime > ret.PingMS) ret.PingMS = RemotePeers[i]->roundTripTime;
+     }
+     ret.WaitNow = Host ? CurMPTimeout() : 0;
++    ret.HzPeers = HorizonPeers;
+     return ret;
+ }
+ 
+diff --git a/src/net/LAN.h b/src/net/LAN.h
+index 78ccd89..f478e67 100644
+--- a/src/net/LAN.h
++++ b/src/net/LAN.h
+@@ -106,6 +106,12 @@ public:
+     int SendAck(int inst, u8* data, int len, u64 timestamp) override;
+     int RecvHostPacket(int inst, u8* data, u64* timestamp) override;
+     u16 RecvReplies(int inst, u8* data, u64 timestamp, u16 aidmask) override;
++    void SendHorizon(int inst, u64 t) override;
++    u64 HostHorizon(int inst) override;
++
++    // (BananaDS) the horizon, see "the horizon" in LAN.cpp: on, and its promises at most every this many us of the
++    // MP host's clock. Both ends have to have it on (they say so to each other); otherwise nothing changes
++    void SetHorizon(bool on, int us) noexcept;
+ 
+     // (BananaDS) the MP exchange's waits, see "MP timing" in LAN.cpp. wait: how long the host waits for the
+     // replies and a client for the host's next frame (ms); waitmax > wait: the wait follows the measured round
+@@ -123,6 +129,10 @@ public:
+         u32 Stale;          // frames thrown away as too old
+         u32 PingMS;         // ENet's round trip to the slowest other player
+         int WaitNow;        // the wait in use (ms)
++        // the horizon: promises sent (as MP host), heard, taken (newer, and every frame before it in), handed to the
++        // DS (an MP client at its sync point with every frame taken), and client waits a newer promise ended
++        u32 HzSent, HzHeard, HzTaken, HzUsed, HzWoke;
++        u16 HzPeers;        // the players that speak it (bits)
+     };
+     MPStats TakeMPStats() noexcept;   // since the last call
+     // (BananaDS) ENet's throttle never throws away the MP frames (see LAN.cpp)
+@@ -162,6 +172,25 @@ private:
+     ENetPeer* LastHostPeer;
+     std::queue<ENetPacket*> RXQueue;
+ 
++    // the horizon (LAN.cpp)
++    bool HorizonOn;
++    int HorizonUS;
++    u16 HorizonPeers;       // players that said hello (both ends on)
++    u64 SentN, SentLastTS;  // frames this one sent (not replies) and the last one's stamp
++    u64 Granted;            // how far the last frame sent lets a client run (~0: a CMD, the clients wait for its ACK)
++    u64 HorizonSent;        // the last promise sent
++    u64 LastCmdTS;          // the last CMD's stamp
++    u64 RecvN[16], RecvLastTS[16];  // frames received from each player (not replies) and the last one's stamp
++    u64 HorizonT;           // the promise in force, from HorizonFrom
++    u64 HorizonGiven;       // the last one handed to the DS (HostHorizon)
++    int HorizonFrom;
++    bool HorizonWake, HorizonWoke;  // a client's wait for the host's frame ends on a newer promise too
++    void SendHello(ENetPeer* peer);
++    void HorizonHello(ENetEvent& event);
++    void HorizonForget(int id);
++    void HorizonReset();
++    bool TakeHorizon(const u8* body, u32 len, u32 sender);
++
+     u32 FrameCount;
+ 
+     void ProcessDiscovery();
+diff --git a/src/net/MPInterface.h b/src/net/MPInterface.h
+index 0f91e45..9c44373 100644
+--- a/src/net/MPInterface.h
++++ b/src/net/MPInterface.h
+@@ -69,6 +69,11 @@ public:
+     virtual int RecvHostPacket(int inst, u8* data, u64* timestamp) = 0;
+     virtual u16 RecvReplies(int inst, u8* data, u64 timestamp, u16 aidmask) = 0;
+ 
++    // (BananaDS) the horizon (LAN.cpp): the MP host promises its clients nothing more before its clock t; an MP client
++    // asks how far its host has promised (0: no promise). The other interfaces: no promises, as before
++    virtual void SendHorizon(int inst, u64 t) {}
++    virtual u64 HostHorizon(int inst) { return 0; }
++
+ protected:
+     int RecvTimeout = 25;
+ 

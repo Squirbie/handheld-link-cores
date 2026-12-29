@@ -40,7 +40,7 @@
 5. **상태 모양.** 머리 64바이트 + 두 기계의 상태(게임마다 크기가 정해진 고정 크기)예요. 머리의 판 칸 비트로 세로(0x100) · 박자 half(0x200) · 짝 게임(0x400)을 표시해서, 설정이 다른 상태는 서로 거절해요.
 6. **화면 파일(0006).** `/tmp/hb_dual_screen` 으로 1P/2P 화면 · 소리를 게임 도중에 골라요.
 7. **각자 자기 세이브(0007, 0009).** 손님이 자기 세이브로 하고 끝나면 돌려받아요. 0009 가 원자적 쓰기 · 거래 폴더 · 손님이 2P 가 맞는지 확인하는 스레드로 보호를 마무리해요. 0008 은 넷플레이 판 글자가 끝 글자 포함 32바이트라서 빌드 때 길이를 검사해요.
-8. **세로 게임(0010).** 세로 게임을 세워 보이고 단추를 바꿔 넘겨요.
+8. **세로 게임(0010).** 세로 게임을 세워 보이고 버튼을 바꿔 넘겨요.
 9. **통신 박자(0013).** `wswan_dual_link_phase` 옵션(1.5)과, 손님 세이브를 받을 때 2P 60Hz 셈을 1P 와 맞추는 고침(1.6)이에요.
 10. **직렬 덮어쓰기와 CPU 멈춤 막기(0014, 1.7).** 수신 버퍼가 찬 채 새 바이트가 오면 새 바이트가 덮어써요(쿠루파라!). 사이클이 안 줄어드는 명령이 이어지면 1사이클로 셈해서 무한 반복을 막아요.
 11. **상해 포켓 모드(0015, 1.8).** 롬 머리가 상해 포켓이고 두 대일 때만 직렬 바이트를 정확한 사이클(800/3200)에 넘기고 인터럽트 우선순위 등을 맞춰요. 그 밖의 게임은 1.7 과 상태까지 같아요.
@@ -58,7 +58,7 @@
 | `wswan_dual_link` | `on` · `off` | `off` 면 2P 기계를 안 돌려 한 대짜리 속도예요. 게임을 켤 때만 읽어요. |
 | `wswan_dual_link_phase` | `same` · `half` | 2P 기계를 반 장 늦게 돌릴지 정해요. 뿌요뿌요 통 · 파이어 프로레슬링만 `half` 예요. 두 기기 값이 같아야 해요. |
 | `wswan_rotate_display` | `manual` · `landscape` · `portrait` | 세로 게임 세우기예요(원래 코어와 같은 키). SELECT 로는 안 돌아가요. |
-| `wswan_dual_pair_hold` | `off` · `1P` · `2P` | 짝 게임에서만: 그 기계를 켤 때 2초 동안 단추를 모두 누른 채로 둬요(코난 06 의 보내기 화면). |
+| `wswan_dual_pair_hold` | `off` · `1P` · `2P` | 짝 게임에서만: 그 기계를 켤 때 2초 동안 버튼을 모두 누른 채로 둬요(코난 06 의 보내기 화면). |
 
 **`/tmp` 파일 약속** (없으면 평소 동작이에요):
 
@@ -74,7 +74,7 @@
 
 **시작하기 전에**
 
-- 미리 빌드한 `.so` 는 **aarch64 리눅스**용이에요. glibc 2.34 이하 기호만 쓰고 `libc.so.6` 만 필요해요. 다른 CPU · OS 는 패치로 다시 빌드해야 해요. `dual/build_dual.sh` 에 맥 모드가 있고 맥 arm64 에서 시험 빌드했어요(시험용, 기기에 넣지 않았어요).
+- 미리 빌드한 `.so` 는 **aarch64 리눅스**용이에요. glibc 2.34 이상이 필요하고 다른 라이브러리는 안 써요. 다른 CPU · OS 는 패치로 다시 빌드해야 해요. `dual/build_dual.sh` 에 맥 모드가 있고 맥 arm64 에서 시험 빌드했어요(시험용, 기기에 넣지 않았어요).
 - 확인한 환경은 **KNULLI + RetroArch 1.22.2** 뿐이에요.
 - 각자 세이브 · 짝 게임 · 화면 파일 기능은 **KNULLI 훅이 `/tmp` 에 파일을 써 줘야** 켜져요. 파일이 없으면 평소처럼 방장 기기의 1P `.srm` + `.p2.sav` 로 돌아요. 손님 판정은 실행 명령의 `--connect` 와 레트로아크 기록에서 2 플레이어로 들어왔다는 줄을 읽는 방식이라 KNULLI 의 실행기 모양에 기대요.
 - 푼 파일을 확인하세요: md5 는 위 표와 같고, sha256 은 `8d0af05a909dc722e5920255c76d96bab62dd1e05f68f4ebf34c794346cc07ca` 예요.
@@ -106,17 +106,28 @@
 
 ## 소스에서 빌드
 
-```sh
-git clone https://github.com/libretro/beetle-wswan-libretro
-cd beetle-wswan-libretro
-git checkout 4b01295838ea89e3f1355bbe4cb5cf98aa6108cd
-PATCHES=/path/to/handheld-link-cores/cores/wswan-mednafen-dual/patches
-for p in "$PATCHES"/*.patch; do patch -p1 < "$p" || break; done
-```
-
 아래 빌드는 미리 빌드한 파일에 쓴 Debian 12 (aarch64, gcc 12.2.0) 기준 순서예요. 안쪽 코어를 한 번 보통으로 컴파일해 **이름 목록**을 뽑고, 그 목록으로 `wsA_` / `wsB_` 두 벌을 다시 컴파일해 묶어요.
 
+아래 명령을 파일(예: `build.sh`)로 저장해 `sh build.sh` 로 돌리세요. 한 줄이라도 실패하면 거기서 멈춰서, 패치가 안 얹혔는데 빌드로 넘어가는 일이 없어요.
+
 ```sh
+set -e        # 한 줄이라도 실패하면 거기서 멈춰요
+
+# 패치(이 저장소)
+git clone --depth 1 https://github.com/Squirbie/handheld-link-cores.git
+CORE="$PWD/handheld-link-cores/cores/wswan-mednafen-dual"
+
+# 기준 커밋의 원본
+git clone https://github.com/libretro/beetle-wswan-libretro.git
+cd beetle-wswan-libretro
+git checkout 4b01295838ea89e3f1355bbe4cb5cf98aa6108cd
+
+# 패치를 차례대로 얹기
+while read -r p; do
+  case "$p" in ''|'#'*) continue ;; esac
+  git apply "$CORE/patches/$p" || exit 1
+done < "$CORE/patches/series" || exit 1
+
 B=$PWD/b; mkdir -p $B
 # 코어가 알리는 판 글자. 두 기기가 같아야 하고, "1.9-os4" 와 합쳐 31자 이내여야 해요(빌드 때 검사)
 printf '#define GIT_VERSION " f01a6988+ownsave+rot+pr"\n' > $B/ver.h
@@ -139,7 +150,7 @@ strip --strip-unneeded $B/mednafen_wswan_dual_libretro.so
 
 ## 패치
 
-`patches/` 안 파일을 **이름 순서대로** 한 번씩 걸어요.
+[`patches/series`](patches/series) 에 적힌 차례대로(파일 이름 차례와 같아요) 한 번씩 걸어요.
 
 | 순서 | 파일 | 하는 일 |
 |---|---|---|
@@ -152,13 +163,13 @@ strip --strip-unneeded $B/mednafen_wswan_dual_libretro.so
 | 7 | `0007-guest-own-save.patch` | 각자 자기 세이브: 손님이 자기 세이브로 해요(1.1-ownsave). |
 | 8 | `0008-netplay-version-length.patch` | 넷플레이 판 글자는 끝 글자 포함 32바이트예요. 빌드 때 길이를 검사해요. |
 | 9 | `0009-ownsave-harden.patch` | 세이브 보호 마무리: 원자적 쓰기 · 거래 폴더 · 손님이 2P 가 맞는지 확인하는 스레드. |
-| 10 | `0010-rotate-portrait.patch` | 세로 게임을 세워 보이고 단추를 바꿔 넘겨요(1.3-os4). |
+| 10 | `0010-rotate-portrait.patch` | 세로 게임을 세워 보이고 버튼을 바꿔 넘겨요(1.3-os4). |
 | 11 | `0013-ws16-from-0010.patch` | 통신 박자 옵션(1.5)과, 손님 세이브를 받을 때 2P 60Hz 셈을 1P 와 맞춤(1.6-os4). |
 | 12 | `0014-ws17-serial-overwrite-cpu-guard.patch` | 직렬 덮어쓰기와 CPU 멈춤 막기, 쿠루파라!용이에요(1.7-os4). |
 | 13 | `0015-ws18-shanghai-mode.patch` | 상해 포켓 모드(1.8-os4). |
 | 14 | `0016-ws19-pair-game.patch` | 짝 게임, 명탐정 코난 08 ↔ 06(1.9-os4). |
 
-- **0011 · 0012 가 빠진 까닭.** 0011 은 1.4(2P 장 끝을 줄 64 로)였는데 원피스를 깨뜨려서 되돌렸어요. 0012 는 1.5 단독판인데, 내용이 `0013-ws16-from-0010.patch`(0010 위에 바로 거는 누적 패치)에 이미 들어 있어요. 둘 다 최종 판에 안 쓰여서 넣지 않았어요.
+- **0011 · 0012 가 빠진 이유.** 0011 은 1.4(2P 장 끝을 줄 64 로)였는데 원피스를 깨뜨려서 되돌렸어요. 0012 는 1.5 단독판인데, 내용이 `0013-ws16-from-0010.patch`(0010 위에 바로 거는 누적 패치)에 이미 들어 있어요. 둘 다 최종 판에 안 쓰여서 넣지 않았어요.
 - `0001` ~ `0005` 는 `git format-patch` 모양이라 `git am` 으로도 걸려요. `0015` · `0016` 은 `diff -ruN` 모양(`-p1`)이에요.
 - 패치 속 주석 일부는 한국어예요. 쓴 그대로 두었어요.
 - **확인한 것(2026-10-29, 맥에서).** 원본 `4b01295` 에 14개를 순서대로 걸면 어긋남(fuzz) 없이 모두 적용되고, 끝 소스의 `DUAL_VERSION` 이 `1.9-os4` 로 나와요. 0001 ~ 0005 는 건드리는 파일 14개의 git blob 지문이 우리 커밋과 같았어요. 개발 때 시험대 기록: 짝이 아닌 게임에서 1.9 는 1.8 과 상태 바이트까지 같고(3게임 × 설정 4가지 × 씨앗 2 = 24가지), 짝 게임 되감기 600장에서 불일치가 0 이었어요.

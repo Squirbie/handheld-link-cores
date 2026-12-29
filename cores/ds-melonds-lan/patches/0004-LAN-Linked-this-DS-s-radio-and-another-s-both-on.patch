@@ -1,0 +1,28 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hanbang <hanbang@localhost>
+Date: Fri, 25 Dec 2026 03:19:58 +0900
+Subject: [PATCH 04/12] LAN: Linked(), this DS's radio and another's both on
+
+For BananaDS's CPU hold while two play together: not merely in one session. Nothing changes by itself.
+---
+ src/net/LAN.h | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/src/net/LAN.h b/src/net/LAN.h
+index f478e67..ca2b5b9 100644
+--- a/src/net/LAN.h
++++ b/src/net/LAN.h
+@@ -112,6 +112,13 @@ public:
+     // (BananaDS) the horizon, see "the horizon" in LAN.cpp: on, and its promises at most every this many us of the
+     // MP host's clock. Both ends have to have it on (they say so to each other); otherwise nothing changes
+     void SetHorizon(bool on, int us) noexcept;
++    // (BananaDS) this one's DS wireless is on and so is another player's in the session (both said Cmd_PlayerConnect,
++    // the DS's MP_Begin): the two exchange MP frames now or may at any moment. Not just in the session: a game whose
++    // wireless is off (Pokémon outside its Union Room) is in it too
++    bool Linked() const noexcept
++    {
++        return Active && (ConnectedBitmask & (1 << MyPlayer.ID)) && (ConnectedBitmask & ~(1 << MyPlayer.ID));
++    }
+ 
+     // (BananaDS) the MP exchange's waits, see "MP timing" in LAN.cpp. wait: how long the host waits for the
+     // replies and a client for the host's next frame (ms); waitmax > wait: the wait follows the measured round

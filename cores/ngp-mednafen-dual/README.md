@@ -64,7 +64,7 @@ Put the **same `.so`** on both devices. Download `ngp-mednafen-dual-linux-aarch6
 
 **Before you start**
 
-- The prebuilt `.so` is for **aarch64 Linux**: it only uses glibc 2.34 or older symbols and needs `libstdc++`, `libgcc_s` and `libc`. For another CPU or OS, rebuild it from the patches.
+- The prebuilt `.so` is for **aarch64 Linux**: it requires glibc 2.34 or later, `libstdc++` and `libgcc_s`. For another CPU or OS, rebuild it from the patches.
 - Only **KNULLI + RetroArch 1.22.2** has been checked.
 - Per-player saves, pair games and the screen file switch on only when the KNULLI hook writes files into `/tmp`. Without those files the core runs the plain way: the host's 1P `.flash` plus `.p2.flash`.
 - Check the unzipped file: md5 as above, sha256 `3eb30e50c31cbd6d8c92794969736507454ff905d54e42096ea42aa65c54d5a3`.
@@ -95,12 +95,26 @@ Put the **same `.so`** on both devices. Download `ngp-mednafen-dual-linux-aarch6
 
 ## Build from source
 
+Save the commands as a file, for example `build.sh`, and run it with `sh build.sh`. It stops at the first command that fails, so nothing is built when a patch doesn't apply.
+
 ```sh
-git clone https://github.com/libretro/beetle-ngp-libretro
+set -e        # stop at the first command that fails
+
+# the patches (this repository)
+git clone --depth 1 https://github.com/Squirbie/handheld-link-cores.git
+CORE="$PWD/handheld-link-cores/cores/ngp-mednafen-dual"
+
+# upstream at the base commit
+git clone https://github.com/libretro/beetle-ngp-libretro.git
 cd beetle-ngp-libretro
 git checkout 139fe34c8dfc5585d6ee1793a7902bca79d544de
-PATCHES=/path/to/handheld-link-cores/cores/ngp-mednafen-dual/patches
-for p in "$PATCHES"/*.patch; do patch -p1 < "$p" || break; done
+
+# apply the patches in order
+while read -r p; do
+  case "$p" in ''|'#'*) continue ;; esac
+  git apply "$CORE/patches/$p" || exit 1
+done < "$CORE/patches/series" || exit 1
+
 nice make -j1 -f dual/Makefile.dual GIT_VERSION=os5rtc      # Debian 12 aarch64, gcc 12
 # -> build_dual/mednafen_ngp_dual_libretro.so   (a single-console test build, mednafen_ngp_hb_libretro.so, appears next to it)
 ```
@@ -111,7 +125,7 @@ nice make -j1 -f dual/Makefile.dual GIT_VERSION=os5rtc      # Debian 12 aarch64,
 
 ## Patches
 
-Apply the files in `patches/` **in file-name order**, one at a time.
+Apply the files in the order of [`patches/series`](patches/series) (the same as file-name order), one at a time.
 
 | Order | File | What it does |
 |---|---|---|

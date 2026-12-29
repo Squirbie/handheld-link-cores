@@ -1,0 +1,42 @@
+Tile colours of the DECO cassette games and the switched off screen of Gladiator
+
+- decocass: bits 7 and 0 of the color_center_bot latch are colours of the tiles, but tiles that were
+  drawn already kept the old ones. The colours were wrong in a single game too, and a device that
+  joined a netplay game drew all the tiles anew and showed other colours than the host.
+- gladiatr: with the screen switched off the last picture was left, so a device that joined then
+  showed another one than the host. It is black, as in FBNeo.
+
+(the same change as in patch 0021 for 61305d6, ../patches)
+
+diff --git a/src/vidhrdw/decocass_vidhrdw.c b/src/vidhrdw/decocass_vidhrdw.c
+index 4c163c9..48716cc 100644
+--- a/src/vidhrdw/decocass_vidhrdw.c
++++ b/src/vidhrdw/decocass_vidhrdw.c
+@@ -396,6 +396,14 @@ WRITE_HANDLER( decocass_color_center_bot_w )
+ 	 * D1	CLD4
+ 	 * D0	CLD3
+ 	 */
++	/* D7 and D0 are colors of the tiles */
++	if ((data ^ color_center_bot) & 0x80)
++	{
++		tilemap_mark_all_tiles_dirty( bg_tilemap_l );
++		tilemap_mark_all_tiles_dirty( bg_tilemap_r );
++	}
++	if ((data ^ color_center_bot) & 0x01)
++		tilemap_mark_all_tiles_dirty( fg_tilemap );
+ 	set_vh_global_attribute( &color_center_bot, data);
+ }
+ 
+diff --git a/src/vidhrdw/gladiatr_vidhrdw.c b/src/vidhrdw/gladiatr_vidhrdw.c
+index 4ba3078..3ba4f03 100644
+--- a/src/vidhrdw/gladiatr_vidhrdw.c
++++ b/src/vidhrdw/gladiatr_vidhrdw.c
+@@ -279,6 +279,8 @@ VIDEO_UPDATE( gladiatr )
+ 		render_sprites( bitmap );
+ 		render_text( bitmap );
+ 	}
++	else
++		fillbitmap( bitmap, get_black_pen(), cliprect );
+ }
+ 
+ /* --- save state: values that the driver did not register (generated) --- */

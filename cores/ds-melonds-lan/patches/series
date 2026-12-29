@@ -1,0 +1,13 @@
+# Apply on melonDS-emu/melonDS 906e9ebb27da8c6a715cd7abab4abfe8a8d29427 in this order (git apply)
+0001-LAN-a-host-listens-for-beacons-too-and-says-goodbye.patch
+0002-LAN-settable-MP-waits-no-throttle-drops-counters.patch
+0003-LAN-Wifi-the-horizon-a-client-runs-on-to-what-the-MP.patch
+0004-LAN-Linked-this-DS-s-radio-and-another-s-both-on.patch
+0005-LAN-every-queued-MP-frame-taken-at-a-poll-one-wait-a.patch
+0006-LAN-MP-frames-sent-reliable-waits-in-slices-so-ENet.patch
+0007-LAN-Linked-counts-only-the-players-still-in-the-sess.patch
+0008-LAN-the-session-s-socket-marked-DSCP-EF-voice.patch
+0009-LAN-Wifi-another-console-s-lengths-and-numbers-are-c.patch
+0010-LAN-a-regular-frame-that-comes-while-the-host-waits.patch
+0011-LAN-a-player-that-joins-late-is-told-this-DS-s-wirel.patch
+0012-LAN-a-frame-from-a-player-that-never-said-its-wirele.patch

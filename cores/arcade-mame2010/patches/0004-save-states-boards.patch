@@ -1,0 +1,2063 @@
+diff --git a/src/mame/audio/taito_en.c b/src/mame/audio/taito_en.c
+index b8b8738..ca13c43 100644
+--- a/src/mame/audio/taito_en.c
++++ b/src/mame/audio/taito_en.c
+@@ -244,6 +244,18 @@ static ADDRESS_MAP_START( f3_sound_map, ADDRESS_SPACE_PROGRAM, 16 )
+ 	AM_RANGE(0xff0000, 0xffffff) AM_RAM AM_SHARE("share1")	// mirror
+ ADDRESS_MAP_END
+ 
++static SOUND_START( taito_f3_soundsystem )
++{
++	state_save_register_global(machine, counter);
++	state_save_register_global(machine, vector_reg);
++	state_save_register_global(machine, imr_status);
++	state_save_register_global(machine, timer_mode);
++	state_save_register_global(machine, m68681_imr);
++	state_save_register_global_array(machine, es5510_dsp_ram);
++	state_save_register_global_array(machine, es5510_gpr);
++	state_save_register_global(machine, es5510_gpr_latch);
++}
++
+ SOUND_RESET( taito_f3_soundsystem_reset )
+ {
+ 	/* Sound cpu program loads to 0xc00000 so we use a bank */
+@@ -272,6 +284,7 @@ static const es5505_interface es5505_taito_f3_config =
+ MACHINE_DRIVER_START( taito_f3_sound )
+ 	MDRV_TIMER_ADD("timer_68681", taito_en_timer_callback)
+ 
++	MDRV_SOUND_START( taito_f3_soundsystem )
+ 	MDRV_SOUND_RESET( taito_f3_soundsystem_reset )
+ 
+ 	MDRV_CPU_ADD("audiocpu",  M68000, 16000000)
+diff --git a/src/mame/drivers/atarigt.c b/src/mame/drivers/atarigt.c
+index 5747c3c..73d5a23 100644
+--- a/src/mame/drivers/atarigt.c
++++ b/src/mame/drivers/atarigt.c
+@@ -38,6 +38,7 @@
+  *************************************/
+ 
+ static void cage_irq_callback(running_machine *machine, int reason);
++static void register_protection_state(running_machine *machine);
+ 
+ 
+ 
+@@ -59,6 +60,7 @@ static void update_interrupts(running_machine *machine)
+ static MACHINE_START( atarigt )
+ {
+ 	atarigen_init(machine);
++	register_protection_state(machine);
+ }
+ 
+ 
+@@ -268,6 +270,15 @@ static uint8_t protdata[0x800];
+ 
+ static uint8_t ignore_writes = 0;
+ 
++static void register_protection_state(running_machine *machine)
++{
++	/* protdata is only ever written, so it doesn't have to be saved */
++	state_save_register_global_array(machine, protaddr);
++	state_save_register_global(machine, protmode);
++	state_save_register_global(machine, protresult);
++	state_save_register_global(machine, ignore_writes);
++}
++
+ static void tmek_update_mode(offs_t offset)
+ {
+ 	int i;
+diff --git a/src/mame/drivers/crystal.c b/src/mame/drivers/crystal.c
+index 48d7818..3ef93a6 100644
+--- a/src/mame/drivers/crystal.c
++++ b/src/mame/drivers/crystal.c
+@@ -828,6 +828,9 @@ static MACHINE_DRIVER_START( crystal )
+ 
+ 	MDRV_NVRAM_HANDLER(generic_0fill)
+ 
++	/* drawing changes the frame RAM and a register, so no frame may be skipped */
++	MDRV_VIDEO_ATTRIBUTES(VIDEO_ALWAYS_UPDATE)
++
+ 	MDRV_SCREEN_ADD("screen", RASTER)
+ 	MDRV_SCREEN_REFRESH_RATE(60)
+ 	MDRV_SCREEN_VBLANK_TIME(ATTOSECONDS_IN_USEC(0))
+diff --git a/src/mame/drivers/ddenlovr.c b/src/mame/drivers/ddenlovr.c
+index f8a1374..05039bb 100644
+--- a/src/mame/drivers/ddenlovr.c
++++ b/src/mame/drivers/ddenlovr.c
+@@ -229,10 +229,6 @@ VIDEO_START( ddenlovr )
+ 	state_save_register_global_pointer(machine, state->ddenlovr_pixmap[1], 512 * 512);
+ 	state_save_register_global_pointer(machine, state->ddenlovr_pixmap[2], 512 * 512);
+ 	state_save_register_global_pointer(machine, state->ddenlovr_pixmap[3], 512 * 512);
+-	state_save_register_global_pointer(machine, state->ddenlovr_pixmap[4], 512 * 512);
+-	state_save_register_global_pointer(machine, state->ddenlovr_pixmap[5], 512 * 512);
+-	state_save_register_global_pointer(machine, state->ddenlovr_pixmap[6], 512 * 512);
+-	state_save_register_global_pointer(machine, state->ddenlovr_pixmap[7], 512 * 512);
+ }
+ 
+ static VIDEO_START( mmpanic )
+@@ -242,6 +238,12 @@ static VIDEO_START( mmpanic )
+ 	VIDEO_START_CALL(ddenlovr);
+ 
+ 	state->extra_layers = 1;
++
++	/* the upper four are neither drawn nor written without the extra layers */
++	state_save_register_global_pointer(machine, state->ddenlovr_pixmap[4], 512 * 512);
++	state_save_register_global_pointer(machine, state->ddenlovr_pixmap[5], 512 * 512);
++	state_save_register_global_pointer(machine, state->ddenlovr_pixmap[6], 512 * 512);
++	state_save_register_global_pointer(machine, state->ddenlovr_pixmap[7], 512 * 512);
+ }
+ 
+ static VIDEO_START( hanakanz )
+diff --git a/src/mame/drivers/galastrm.c b/src/mame/drivers/galastrm.c
+index d14203f..749af46 100644
+--- a/src/mame/drivers/galastrm.c
++++ b/src/mame/drivers/galastrm.c
+@@ -316,12 +316,24 @@ static const tc0480scp_interface galastrm_tc0480scp_intf =
+ 	0		/* col_base */
+ };
+ 
++static MACHINE_START( galastrm )
++{
++	state_save_register_global(machine, coin_word);
++	state_save_register_global(machine, frame_counter);
++	state_save_register_global(machine, tc0110pcr_addr);
++	state_save_register_global(machine, tc0610_0_addr);
++	state_save_register_global(machine, tc0610_1_addr);
++	state_save_register_global_2d_array(machine, galastrm_tc0610_ctrl_reg);
++}
++
+ static MACHINE_DRIVER_START( galastrm )
+ 	/* basic machine hardware */
+ 	MDRV_CPU_ADD("maincpu", M68EC020, 16000000)	/* 16 MHz */
+ 	MDRV_CPU_PROGRAM_MAP(galastrm_map)
+ 	MDRV_CPU_VBLANK_INT("screen", galastrm_interrupt) /* VBL */
+ 
++	MDRV_MACHINE_START(galastrm)
++
+ 	MDRV_EEPROM_ADD("eeprom", galastrm_eeprom_interface)
+ 
+ 	/* video hardware */
+diff --git a/src/mame/drivers/konamigx.c b/src/mame/drivers/konamigx.c
+index f70fd5a..b424eca 100644
+--- a/src/mame/drivers/konamigx.c
++++ b/src/mame/drivers/konamigx.c
+@@ -3624,7 +3624,15 @@ ROM_END
+ 
+ static MACHINE_START( konamigx )
+ {
++	state_save_register_global(machine, konamigx_wrport1_0);
+ 	state_save_register_global(machine, konamigx_wrport1_1);
++	state_save_register_global(machine, konamigx_wrport2);
++	state_save_register_global(machine, gx_rdport1_3);
++	state_save_register_global(machine, gx_syncen);
++	state_save_register_global(machine, suspension_active);
++	state_save_register_global(machine, resume_trigger);
++	state_save_register_global(machine, last_prot_op);
++	state_save_register_global(machine, last_prot_clk);
+ 	state_save_register_global_array(machine, sndto020);
+ 	state_save_register_global_array(machine, sndto000);
+ }
+diff --git a/src/mame/drivers/namcoic.c b/src/mame/drivers/namcoic.c
+index ec85734..0b8881b 100644
+--- a/src/mame/drivers/namcoic.c
++++ b/src/mame/drivers/namcoic.c
+@@ -86,6 +86,8 @@ namco_tilemap_init( running_machine *machine, int gfxbank, void *maskBaseAddr,
+ 		tilemap_set_scrolldx( mTilemapInfo.tmap[5], 0, 96 );
+ 		tilemap_set_scrolldy( mTilemapInfo.tmap[5], 0, 40 );
+ 
++	state_save_register_global_array(machine, mTilemapInfo.control);
++	state_save_register_global_pointer(machine, mTilemapInfo.videoram, 0x10000);
+ } /* namco_tilemap_init */
+ 
+ void
+@@ -1570,6 +1572,14 @@ WRITE16_HANDLER( namco_road16_w )
+ 	}
+ }
+ 
++static STATE_POSTLOAD( namco_road_postload )
++{
++	/* the road tiles are decoded from mpRoadRAM: decode them again after a load */
++	gfx_element *pGfx = machine->gfx[mRoadGfxBank];
++	gfx_element_set_source( pGfx, pGfx->srcdata );
++	tilemap_mark_all_tiles_dirty( mpRoadTilemap );
++}
++
+ void
+ namco_road_init(running_machine *machine, int gfxbank )
+ {
+@@ -1589,6 +1599,7 @@ namco_road_init(running_machine *machine, int gfxbank )
+ 		ROAD_COLS,ROAD_ROWS);
+ 
+ 	state_save_register_global_pointer(machine, mpRoadRAM,   0x20000 / 2);
++	state_save_register_postload(machine, namco_road_postload, NULL);
+ } /* namco_road_init */
+ 
+ void
+diff --git a/src/mame/drivers/retofinv.c b/src/mame/drivers/retofinv.c
+index 3b65e4d..c6125e5 100644
+--- a/src/mame/drivers/retofinv.c
++++ b/src/mame/drivers/retofinv.c
+@@ -336,6 +336,12 @@ GFXDECODE_END
+ 
+ 
+ 
++static MACHINE_START( retofinv )
++{
++	state_save_register_global(machine, cpu2_m6000);
++	retofinv_mcu_register_save(machine);
++}
++
+ static MACHINE_DRIVER_START( retofinv )
+ 
+ 	/* basic machine hardware */
+@@ -356,6 +362,8 @@ static MACHINE_DRIVER_START( retofinv )
+ 
+ 	MDRV_QUANTUM_TIME(HZ(6000))	/* 100 CPU slices per frame - enough for the sound CPU to read all commands */
+ 
++	MDRV_MACHINE_START(retofinv)
++
+ 	/* video hardware */
+ 	MDRV_SCREEN_ADD("screen", RASTER)
+ 	MDRV_SCREEN_REFRESH_RATE(60)
+diff --git a/src/mame/drivers/segas16b.c b/src/mame/drivers/segas16b.c
+index aab0290..e38f42b 100644
+--- a/src/mame/drivers/segas16b.c
++++ b/src/mame/drivers/segas16b.c
+@@ -1032,6 +1032,24 @@ static void sound_w(running_machine *machine, uint8_t data)
+ }
+ 
+ 
++static void set_sound_bank(running_machine *machine)
++{
++	segas1x_state *state = (segas1x_state *)machine->driver_data;
++
++	memory_set_bankptr(machine, "bank1", memory_region(machine, "soundcpu") + 0x10000 + state->sound_bankoffs);
++}
++
++
++static STATE_POSTLOAD( system16b_postload )
++{
++	segas1x_state *state = (segas1x_state *)machine->driver_data;
++
++	/* the bank is a raw pointer, which the memory system does not save */
++	if (state->sound_bankoffs >= 0)
++		set_sound_bank(machine);
++}
++
++
+ static void system16b_generic_init(running_machine *machine, int _rom_board)
+ {
+ 	segas1x_state *state = (segas1x_state *)machine->driver_data;
+@@ -1058,6 +1076,7 @@ static void system16b_generic_init(running_machine *machine, int _rom_board)
+ 	state->i8751_vblank_hook = NULL;
+ 	state->i8751_initial_config = NULL;
+ 	state->disable_screen_blanking = 0;
++	state->sound_bankoffs = -1;
+ 
+ 	state->maincpu = machine->device("maincpu");
+ 	state->soundcpu = machine->device("soundcpu");
+@@ -1072,11 +1091,13 @@ static void system16b_generic_init(running_machine *machine, int _rom_board)
+ 	state_save_register_global(machine, state->mj_last_val);
+ 	state_save_register_global(machine, state->hwc_input_value);
+ 	state_save_register_global(machine, state->atomicp_sound_divisor);
++	state_save_register_global(machine, state->sound_bankoffs);
+ 	state_save_register_global_pointer(machine, segaic16_spriteram_0, 0x00800/2);
+ 	state_save_register_global_pointer(machine, segaic16_paletteram,  0x01000/2);
+ 	state_save_register_global_pointer(machine, segaic16_tileram_0,   0x10000/2);
+ 	state_save_register_global_pointer(machine, segaic16_textram_0,   0x01000/2);
+ 	state_save_register_global_pointer(machine, workram,              0x04000/2);
++	state_save_register_postload(machine, system16b_postload, NULL);
+ }
+ 
+ 
+@@ -1361,7 +1382,8 @@ static WRITE8_DEVICE_HANDLER( upd7759_control_w )
+ 				bankoffs += (data & 0x07) * 0x04000;
+ 				break;
+ 		}
+-		memory_set_bankptr(device->machine, "bank1", memory_region(device->machine, "soundcpu") + 0x10000 + (bankoffs % size));
++		state->sound_bankoffs = bankoffs % size;
++		set_sound_bank(device->machine);
+ 	}
+ }
+ 
+diff --git a/src/mame/drivers/segas24.c b/src/mame/drivers/segas24.c
+index 03eeff7..bc2005f 100644
+--- a/src/mame/drivers/segas24.c
++++ b/src/mame/drivers/segas24.c
+@@ -352,6 +352,7 @@ uint16_t* s24_mainram1;
+ static int fdc_status, fdc_track, fdc_sector, fdc_data;
+ static int fdc_phys_track, fdc_irq, fdc_drq, fdc_span, fdc_index_count;
+ static uint8_t *fdc_pt;
++static int fdc_pt_offset;		// fdc_pt as an offset into the floppy region, for save states
+ static int track_size;
+ 
+ static void fdc_init(void)
+@@ -789,6 +790,7 @@ static uint16_t irq_timera;
+ static uint8_t  irq_timerb;
+ static uint8_t  irq_allow0, irq_allow1;
+ static int    irq_timer_pend0, irq_timer_pend1, irq_yms, irq_vblank, irq_sprite;
++static int    irq_turns;
+ static timer_device *irq_timer, *irq_timer_clear;
+ 
+ static TIMER_DEVICE_CALLBACK( irq_timer_cb )
+@@ -874,18 +876,17 @@ static READ16_HANDLER(irq_r)
+ 	switch(offset) {
+ 	case 0: {
+ 		int pc = cpu_get_pc(space->cpu);
+-		static int turns;
+ 		if(pc == 0x84a4 || pc == 0x84a6)
+ 			return 0;
+ 		if(pc == 0x84aa || pc == 0x84ac) {
+ 			// limit = 0x1b5f
+-			turns = 0x0100;
++			irq_turns = 0x0100;
+ 			return 1;
+ 		}
+ 		if(pc == 0x84ba || pc == 0x84bc) {
+ 			// 26 cycles/read
+-			turns--;
+-			return turns ? 1 : 0x200;
++			irq_turns--;
++			return irq_turns ? 1 : 0x200;
+ 		}
+ 		// 84c8
+ 		// -> 85ac / 85bc?
+@@ -1076,6 +1077,16 @@ static NVRAM_HANDLER(system24)
+ 		mame_fread(file, memory_region(machine, "floppy"), 2*track_size);
+ }
+ 
++static STATE_PRESAVE( system24_presave )
++{
++	fdc_pt_offset = fdc_pt ? fdc_pt - memory_region(machine, "floppy") : -1;
++}
++
++static STATE_POSTLOAD( system24_postload )
++{
++	fdc_pt = (fdc_pt_offset >= 0) ? memory_region(machine, "floppy") + fdc_pt_offset : NULL;
++}
++
+ static MACHINE_START( system24 )
+ {
+ 	uint8_t *usr1 = memory_region(machine, "romboard");
+@@ -1084,6 +1095,50 @@ static MACHINE_START( system24 )
+ 		memory_configure_bank(machine, "bank1", 0, 16, usr1, 0x40000);
+ 		memory_configure_bank(machine, "bank2", 0, 16, usr1, 0x40000);
+ 	}
++
++	fdc_pt = NULL;
++	fdc_span = 0;
++	hotrod_ctrl_cur = 0;
++	irq_yms = 0;
++	irq_turns = 0;
++
++	if (track_size)
++	{
++		/* the first two tracks are the part of the disk that is kept in the NVRAM file */
++		uint8_t *floppy = memory_region(machine, "floppy");
++
++		state_save_register_global_pointer(machine, floppy, 2*track_size);
++		state_save_register_global(machine, fdc_status);
++		state_save_register_global(machine, fdc_track);
++		state_save_register_global(machine, fdc_sector);
++		state_save_register_global(machine, fdc_data);
++		state_save_register_global(machine, fdc_phys_track);
++		state_save_register_global(machine, fdc_irq);
++		state_save_register_global(machine, fdc_drq);
++		state_save_register_global(machine, fdc_span);
++		state_save_register_global(machine, fdc_pt_offset);
++		state_save_register_presave(machine, system24_presave, NULL);
++		state_save_register_postload(machine, system24_postload, NULL);
++	}
++
++	state_save_register_global(machine, fdc_index_count);
++	state_save_register_global(machine, cur_input_line);
++	state_save_register_global(machine, hotrod_ctrl_cur);
++	state_save_register_global(machine, resetcontrol);
++	state_save_register_global(machine, prev_resetcontrol);
++	state_save_register_global(machine, curbank);
++	state_save_register_global(machine, mlatch);
++	state_save_register_global(machine, irq_timera);
++	state_save_register_global(machine, irq_timerb);
++	state_save_register_global(machine, irq_allow0);
++	state_save_register_global(machine, irq_allow1);
++	state_save_register_global(machine, irq_timer_pend0);
++	state_save_register_global(machine, irq_timer_pend1);
++	state_save_register_global(machine, irq_yms);
++	state_save_register_global(machine, irq_vblank);
++	state_save_register_global(machine, irq_sprite);
++	state_save_register_global(machine, irq_turns);
++	system24temp_sys16_io_register_save(machine);
+ }
+ 
+ static MACHINE_RESET( system24 )
+diff --git a/src/mame/drivers/segas32.c b/src/mame/drivers/segas32.c
+index 09942a1..1f222a9 100644
+--- a/src/mame/drivers/segas32.c
++++ b/src/mame/drivers/segas32.c
+@@ -390,6 +390,7 @@ static uint8_t *z80_shared_ram;
+ /* V60 interrupt controller */
+ static uint8_t v60_irq_control[0x10];
+ static timer_device *v60_irq_timer[2];
++static emu_timer *vblank_end_timer;
+ 
+ /* sound interrupt controller */
+ static uint8_t sound_irq_control[4];
+@@ -421,6 +422,7 @@ static void (*system32_prot_vblank)(running_device *device);
+ 
+ static void signal_v60_irq(running_machine *machine, int data);
+ static void signal_sound_irq(running_machine *machine, int which);
++static TIMER_CALLBACK( end_of_vblank_int );
+ 
+ 
+ 
+@@ -430,6 +432,35 @@ static void signal_sound_irq(running_machine *machine, int which);
+  *
+  *************************************/
+ 
++static STATE_POSTLOAD( system32_postload )
++{
++	/* the bank is set through a raw pointer, which the memory system does not save */
++	memory_set_bankptr(machine, "bank1", memory_region(machine, "soundcpu") + 0x100000 + 0x2000 * sound_bank);
++}
++
++
++static MACHINE_START( system32 )
++{
++	/* a permanent timer, since it is always pending when a state is saved */
++	vblank_end_timer = timer_alloc(machine, end_of_vblank_int, NULL);
++
++	/* interrupt controllers */
++	state_save_register_global_array(machine, v60_irq_control);
++	state_save_register_global_array(machine, sound_irq_control);
++	state_save_register_global(machine, sound_irq_input);
++	state_save_register_global(machine, sound_dummy_value);
++	state_save_register_global(machine, sound_bank);
++
++	/* I/O chips and custom I/O */
++	state_save_register_global_2d_array(machine, misc_io_data);
++	state_save_register_global(machine, analog_bank);
++	state_save_register_global_array(machine, analog_value);
++	state_save_register_global_array(machine, sonic_last);
++
++	state_save_register_postload(machine, system32_postload, NULL);
++}
++
++
+ static MACHINE_RESET( system32 )
+ {
+ 	/* initialize the interrupt controller */
+@@ -615,7 +646,7 @@ static INTERRUPT_GEN( start_of_vblank_int )
+ {
+ 	signal_v60_irq(device->machine, MAIN_IRQ_VBSTART);
+ 	system32_set_vblank(device->machine, 1);
+-	timer_set(device->machine, device->machine->primary_screen->time_until_pos(0), NULL, 0, end_of_vblank_int);
++	timer_adjust_oneshot(vblank_end_timer, device->machine->primary_screen->time_until_pos(0), 0);
+ 	if (system32_prot_vblank)
+ 		(*system32_prot_vblank)(device);
+ }
+@@ -2194,6 +2225,7 @@ static MACHINE_DRIVER_START( system32 )
+ 	MDRV_CPU_PROGRAM_MAP(system32_sound_map)
+ 	MDRV_CPU_IO_MAP(system32_sound_portmap)
+ 
++	MDRV_MACHINE_START(system32)
+ 	MDRV_MACHINE_RESET(system32)
+ 
+ 	MDRV_EEPROM_93C46_ADD("eeprom")
+@@ -2252,6 +2284,7 @@ static MACHINE_DRIVER_START( multi32 )
+ 	MDRV_CPU_PROGRAM_MAP(multi32_sound_map)
+ 	MDRV_CPU_IO_MAP(multi32_sound_portmap)
+ 
++	MDRV_MACHINE_START(system32)
+ 	MDRV_MACHINE_RESET(system32)
+ 
+ 	MDRV_EEPROM_93C46_ADD("eeprom")
+diff --git a/src/mame/drivers/st0016.c b/src/mame/drivers/st0016.c
+index 0b986e7..91548a6 100644
+--- a/src/mame/drivers/st0016.c
++++ b/src/mame/drivers/st0016.c
+@@ -432,6 +432,12 @@ static const st0016_interface st0016_config =
+  *
+  *************************************/
+ 
++static MACHINE_START( st0016 )
++{
++	state_save_register_global(machine, mux_port);
++	state_save_register_global_array(machine, latches);
++}
++
+ static MACHINE_DRIVER_START( st0016 )
+ 	/* basic machine hardware */
+ 	MDRV_CPU_ADD("maincpu",Z80,8000000) /* 8 MHz ? */
+@@ -440,6 +446,8 @@ static MACHINE_DRIVER_START( st0016 )
+ 
+ 	MDRV_CPU_VBLANK_INT_HACK(st0016_int,5) /*  4*nmi + int0 */
+ 
++	MDRV_MACHINE_START(st0016)
++
+ 	/* video hardware */
+ 	MDRV_SCREEN_ADD("screen", RASTER)
+ 	MDRV_SCREEN_REFRESH_RATE(60)
+diff --git a/src/mame/drivers/tmnt.c b/src/mame/drivers/tmnt.c
+index 7d665d4..5591e89 100644
+--- a/src/mame/drivers/tmnt.c
++++ b/src/mame/drivers/tmnt.c
+@@ -2617,7 +2617,8 @@ static MACHINE_DRIVER_START( glfgreat )
+ 	MDRV_MACHINE_RESET(common)
+ 
+ 	/* video hardware */
+-	MDRV_VIDEO_ATTRIBUTES(VIDEO_HAS_SHADOWS | VIDEO_HAS_HIGHLIGHTS | VIDEO_UPDATE_AFTER_VBLANK)
++	/* the game reads the ground under the ball from what was drawn, so no frame may be skipped */
++	MDRV_VIDEO_ATTRIBUTES(VIDEO_HAS_SHADOWS | VIDEO_HAS_HIGHLIGHTS | VIDEO_UPDATE_AFTER_VBLANK | VIDEO_ALWAYS_UPDATE)
+ 
+ 	MDRV_SCREEN_ADD("screen", RASTER)
+ 	MDRV_SCREEN_REFRESH_RATE(60)
+diff --git a/src/mame/drivers/toaplan2.c b/src/mame/drivers/toaplan2.c
+index be2f2ba..fd56215 100644
+--- a/src/mame/drivers/toaplan2.c
++++ b/src/mame/drivers/toaplan2.c
+@@ -353,8 +353,14 @@ static MACHINE_RESET( bgaregga )
+ 	MACHINE_RESET_CALL(toaplan2);
+ }
+ 
++static emu_timer *raise_irq_timer;
++static TIMER_CALLBACK( toaplan2_raise_irq );
++
+ static void register_state_save(running_machine *machine)
+ {
++	/* always pending between two frames, so it has to be a timer that is saved */
++	raise_irq_timer = timer_alloc(machine, toaplan2_raise_irq, NULL);
++
+ 	state_save_register_global(machine, mcu_data);
+ 	state_save_register_global(machine, video_status);
+ 	state_save_register_global(machine, old_p1_paddle_h);
+@@ -543,7 +549,7 @@ static TIMER_CALLBACK( toaplan2_raise_irq )
+ static void toaplan2_vblank_irq(running_machine *machine, int irq_line)
+ {
+ 	/* the IRQ appears to fire at line 0xe6 */
+-	timer_set(machine, machine->primary_screen->time_until_pos(0xe6), NULL, irq_line, toaplan2_raise_irq);
++	timer_adjust_oneshot(raise_irq_timer, machine->primary_screen->time_until_pos(0xe6), irq_line);
+ }
+ 
+ static INTERRUPT_GEN( toaplan2_vblank_irq1 ) { toaplan2_vblank_irq(device->machine, 1); }
+diff --git a/src/mame/drivers/vicdual.c b/src/mame/drivers/vicdual.c
+index c730e3d..686b80b 100644
+--- a/src/mame/drivers/vicdual.c
++++ b/src/mame/drivers/vicdual.c
+@@ -68,6 +68,9 @@
+ 
+ static uint32_t coin_status;
+ 
++/* several, because a coin can be inserted while the previous one is still being timed */
++static emu_timer *coin_status_timer[3];
++
+ 
+ static TIMER_CALLBACK( clear_coin_status )
+ {
+@@ -87,10 +90,23 @@ static CUSTOM_INPUT( vicdual_read_coin_status )
+ }
+ 
+ 
++static MACHINE_START( vicdual )
++{
++	int i;
++
++	for (i = 0; i < ARRAY_LENGTH(coin_status_timer); i++)
++		coin_status_timer[i] = timer_alloc(machine, clear_coin_status, NULL);
++
++	state_save_register_global(machine, coin_status);
++}
++
++
+ static INPUT_CHANGED( coin_changed )
+ {
+ 	if (newval && !oldval)
+ 	{
++		int which = 0;
++
+ 		/* increment the coin counter */
+ 		coin_counter_w(field->port->machine, 0, 1);
+ 		coin_counter_w(field->port->machine, 0, 0);
+@@ -98,7 +114,9 @@ static INPUT_CHANGED( coin_changed )
+ 		cputag_set_input_line(field->port->machine, "maincpu", INPUT_LINE_RESET, PULSE_LINE);
+ 
+ 		/* simulate the coin switch being closed for a while */
+-		timer_set(field->port->machine, double_to_attotime(4 * attotime_to_double(field->port->machine->primary_screen->frame_period())), NULL, 0, clear_coin_status);
++		while (which < ARRAY_LENGTH(coin_status_timer) - 1 && timer_enabled(coin_status_timer[which]))
++			which++;
++		timer_adjust_oneshot(coin_status_timer[which], double_to_attotime(4 * attotime_to_double(field->port->machine->primary_screen->frame_period())), 0);
+ 	}
+ }
+ 
+@@ -231,7 +249,10 @@ static MACHINE_DRIVER_START( vicdual_root )
+ 	/* basic machine hardware */
+ 	MDRV_CPU_ADD("maincpu", Z80, VICDUAL_MAIN_CPU_CLOCK)
+ 
++	MDRV_MACHINE_START(vicdual)
++
+ 	/* video hardware */
++	MDRV_VIDEO_START(vicdual)
+ 	MDRV_SCREEN_ADD("screen", RASTER)
+ 	MDRV_SCREEN_FORMAT(BITMAP_FORMAT_RGB32)
+ 	MDRV_SCREEN_RAW_PARAMS(VICDUAL_PIXEL_CLOCK, VICDUAL_HTOTAL, VICDUAL_HBEND, VICDUAL_HBSTART, VICDUAL_VTOTAL, VICDUAL_VBEND, VICDUAL_VBSTART)
+@@ -493,6 +514,13 @@ static INPUT_PORTS_START( frogs )
+ INPUT_PORTS_END
+ 
+ 
++static MACHINE_START( frogs )
++{
++	MACHINE_START_CALL(vicdual);
++	MACHINE_START_CALL(frogs_audio);
++}
++
++
+ static MACHINE_DRIVER_START( frogs )
+ 
+ 	/* basic machine hardware */
+@@ -500,7 +528,7 @@ static MACHINE_DRIVER_START( frogs )
+ 	MDRV_CPU_MODIFY("maincpu")
+ 	MDRV_CPU_PROGRAM_MAP(frogs_map)
+ 	MDRV_CPU_IO_MAP(frogs_io_map)
+-	MDRV_MACHINE_START(frogs_audio)
++	MDRV_MACHINE_START(frogs)
+ 
+ 	/* video hardware */
+ 	MDRV_VIDEO_UPDATE(vicdual_bw)
+diff --git a/src/mame/includes/dkong.h b/src/mame/includes/dkong.h
+index 55d7e45..d149cfc 100644
+--- a/src/mame/includes/dkong.h
++++ b/src/mame/includes/dkong.h
+@@ -164,6 +164,12 @@ public:
+ 	double            cd4049_a;
+ 	double            cd4049_b;
+ 
++	/* radar scope - state of the analog circuits and of the star / grid counters */
++	double            cv1, cv2, cv3, cv4;
++	double            vg1, vg2, vg3;
++	int               pixelcnt;
++	int               counter;
++
+ 	/* Specific states */
+ 	int8_t              decrypt_counter;
+ 
+diff --git a/src/mame/includes/retofinv.h b/src/mame/includes/retofinv.h
+index a897d9d..b893d37 100644
+--- a/src/mame/includes/retofinv.h
++++ b/src/mame/includes/retofinv.h
+@@ -12,6 +12,7 @@ WRITE8_HANDLER( retofinv_68705_ddrC_w );
+ WRITE8_HANDLER( retofinv_mcu_w );
+ READ8_HANDLER( retofinv_mcu_r );
+ READ8_HANDLER( retofinv_mcu_status_r );
++void retofinv_mcu_register_save(running_machine *machine);
+ 
+ 
+ /*----------- defined in video/retofinv.c -----------*/
+diff --git a/src/mame/includes/segas16.h b/src/mame/includes/segas16.h
+index 316763c..462f08b 100644
+--- a/src/mame/includes/segas16.h
++++ b/src/mame/includes/segas16.h
+@@ -41,6 +41,7 @@ public:
+ 	uint8_t atomicp_sound_count;
+ 	uint8_t disable_screen_blanking;
+ 	uint8_t hwc_input_value;
++	int sound_bankoffs;		// offset of the sound CPU's "bank1", -1 if never set
+ 
+ 
+ 	/* misc system 16a */
+diff --git a/src/mame/includes/segas24.h b/src/mame/includes/segas24.h
+index caf1b07..4927e6a 100644
+--- a/src/mame/includes/segas24.h
++++ b/src/mame/includes/segas24.h
+@@ -12,6 +12,7 @@ void system24temp_sys16_io_set_callbacks(uint8_t (*io_r)(running_machine *machin
+ 							void  (*cnt_w)(const address_space *space, uint8_t data),
+ 							read16_space_func iod_r,
+ 							write16_space_func iod_w);
++void system24temp_sys16_io_register_save(running_machine *machine);
+ READ16_HANDLER ( system24temp_sys16_io_r );
+ WRITE16_HANDLER( system24temp_sys16_io_w );
+ READ32_HANDLER ( system24temp_sys16_io_dword_r );
+diff --git a/src/mame/includes/vicdual.h b/src/mame/includes/vicdual.h
+index e944ccd..bd1f152 100644
+--- a/src/mame/includes/vicdual.h
++++ b/src/mame/includes/vicdual.h
+@@ -34,6 +34,7 @@ int vicdual_is_cabinet_color(running_machine *machine);
+ 
+ WRITE8_HANDLER( vicdual_palette_bank_w );
+ 
++VIDEO_START( vicdual );
+ VIDEO_UPDATE( vicdual_bw );
+ VIDEO_UPDATE( vicdual_color );
+ VIDEO_UPDATE( vicdual_bw_or_color );
+diff --git a/src/mame/machine/namcos2.c b/src/mame/machine/namcos2.c
+index a1f5afd..d464aae 100644
+--- a/src/mame/machine/namcos2.c
++++ b/src/mame/machine/namcos2.c
+@@ -17,6 +17,7 @@ Namco System II
+ 
+ static TIMER_CALLBACK( namcos2_posirq_tick );
+ static void InitC148(void);
++static void namcos2_register_state(running_machine *machine);
+ 
+ static emu_timer *namcos2_posirq_timer;
+ 
+@@ -28,6 +29,7 @@ static int namcos2_mcu_analog_data;
+ static int namcos2_mcu_analog_complete;
+ static uint8_t *namcos2_eeprom;
+ static int sendval;
++static int namcos2_sound_bank;
+ 
+ 
+ READ16_HANDLER( namcos2_flap_prot_r )
+@@ -106,6 +108,7 @@ MACHINE_START( namcos2 )
+ {
+ 	namcos2_eeprom = auto_alloc_array(machine, uint8_t, namcos2_eeprom_size);
+ 	namcos2_posirq_timer = timer_alloc(machine, namcos2_posirq_tick, NULL);
++	namcos2_register_state(machine);
+ }
+ 
+ MACHINE_RESET( namcos2 )
+@@ -725,6 +728,7 @@ WRITE8_HANDLER( namcos2_sound_bankselect_w )
+ 	uint8_t *RAM=memory_region(space->machine, "audiocpu");
+ 	uint32_t max = (memory_region_length(space->machine, "audiocpu") - 0x10000) / 0x4000;
+ 	int bank = ( data >> 4 ) % max;	/* 991104.CAB */
++	namcos2_sound_bank = bank;
+ 	memory_set_bankptr(space->machine,  BANKED_SOUND_ROM, &RAM[ 0x10000 + ( 0x4000 * bank ) ] );
+ }
+ 
+@@ -858,3 +862,30 @@ READ8_HANDLER( namcos2_input_port_12_r )
+ 	int data = input_port_read(space->machine, "MCUDI0");
+ 	return data;
+ }
++
++/**************************************************************/
++/*  Save state support                                        */
++/**************************************************************/
++
++static STATE_POSTLOAD( namcos2_postload )
++{
++	/* the sound ROM bank is set with a raw pointer, so it has to be rebuilt */
++	uint8_t *RAM=memory_region(machine, "audiocpu");
++	memory_set_bankptr(machine, BANKED_SOUND_ROM, &RAM[ 0x10000 + ( 0x4000 * namcos2_sound_bank ) ] );
++}
++
++static void namcos2_register_state(running_machine *machine)
++{
++	state_save_register_global(machine, mFinalLapProtCount);
++	state_save_register_global(machine, namcos2_mcu_analog_ctrl);
++	state_save_register_global(machine, namcos2_mcu_analog_data);
++	state_save_register_global(machine, namcos2_mcu_analog_complete);
++	state_save_register_global(machine, sendval);
++	state_save_register_global(machine, namcos2_sound_bank);
++	state_save_register_global_pointer(machine, namcos2_eeprom, namcos2_eeprom_size);
++	state_save_register_global_array(machine, namcos2_68k_serial_comms_ctrl);
++	state_save_register_global_array(machine, namcos2_68k_master_C148);
++	state_save_register_global_array(machine, namcos2_68k_slave_C148);
++	state_save_register_global_array(machine, namcos2_68k_gpu_C148);
++	state_save_register_postload(machine, namcos2_postload, NULL);
++}
+diff --git a/src/mame/machine/retofinv.c b/src/mame/machine/retofinv.c
+index 260079a..6f905c1 100644
+--- a/src/mame/machine/retofinv.c
++++ b/src/mame/machine/retofinv.c
+@@ -136,3 +136,21 @@ READ8_HANDLER( retofinv_mcu_status_r )
+ 
+ 	return res;
+ }
++
++
++void retofinv_mcu_register_save(running_machine *machine)
++{
++	state_save_register_global(machine, from_main);
++	state_save_register_global(machine, from_mcu);
++	state_save_register_global(machine, mcu_sent);
++	state_save_register_global(machine, main_sent);
++	state_save_register_global(machine, portA_in);
++	state_save_register_global(machine, portA_out);
++	state_save_register_global(machine, ddrA);
++	state_save_register_global(machine, portB_in);
++	state_save_register_global(machine, portB_out);
++	state_save_register_global(machine, ddrB);
++	state_save_register_global(machine, portC_in);
++	state_save_register_global(machine, portC_out);
++	state_save_register_global(machine, ddrC);
++}
+diff --git a/src/mame/machine/s16fd.c b/src/mame/machine/s16fd.c
+index 25d15a8..6924adc 100644
+--- a/src/mame/machine/s16fd.c
++++ b/src/mame/machine/s16fd.c
+@@ -28,6 +28,7 @@ static int fd1094_current_cacheposition; // current position in cache array
+ 
+ static int fd1094_state;
+ static int fd1094_selected_state;
++static int fd1094_irq_mode; // is the FD1094 in IRQ mode? (kept inside fd1094.c, copied here for save states)
+ 
+ static char fd1094_cputag[64];
+ 
+@@ -52,26 +53,11 @@ static void set_decrypted_region(running_machine *machine)
+    if it is then it copies the cached data to the user region where code is
+    executed from, if its not cached then it gets decrypted to the current
+    cache position using the functions in fd1094.c */
+-static void fd1094_setstate_and_decrypt(running_machine *machine, int state)
++static void fd1094_select_decrypted(running_machine *machine, int state)
+ {
+ 	int i;
+ 	uint32_t addr;
+ 
+-	switch (state & 0x300)
+-	{
+-	case 0x000:
+-	case FD1094_STATE_RESET:
+-		fd1094_selected_state = state & 0xff;
+-		break;
+-	}
+-
+-	fd1094_state = state;
+-
+-	cpu_set_reg(machine->device(fd1094_cputag), M68K_PREF_ADDR, 0x0010);	// force a flush of the prefetch cache
+-
+-	/* set the FD1094 state ready to decrypt.. */
+-	state = fd1094_set_state(fd1094_key, state) & 0xff;
+-
+ 	/* first check the cache, if its cached we don't need to decrypt it, just copy */
+ 	for (i = 0; i < CACHE_ENTRIES; i++)
+ 	{
+@@ -110,6 +96,28 @@ static void fd1094_setstate_and_decrypt(running_machine *machine, int state)
+ 	}
+ }
+ 
++/* change the state of the FD1094 and switch to the matching decrypted data */
++static void fd1094_setstate_and_decrypt(running_machine *machine, int state)
++{
++	switch (state & 0x300)
++	{
++	case 0x000:
++	case FD1094_STATE_RESET:
++		fd1094_selected_state = state & 0xff;
++		break;
++	}
++
++	fd1094_state = state;
++
++	cpu_set_reg(machine->device(fd1094_cputag), M68K_PREF_ADDR, 0x0010);	// force a flush of the prefetch cache
++
++	/* set the FD1094 state ready to decrypt.. */
++	state = fd1094_set_state(fd1094_key, state);
++	fd1094_irq_mode = (state & 0x300) == FD1094_STATE_IRQ;
++
++	fd1094_select_decrypted(machine, state & 0xff);
++}
++
+ /* Callback for CMP.L instructions (state change) */
+ static void fd1094_cmp_callback(running_device *device, uint32_t val, uint8_t reg)
+ {
+@@ -142,6 +150,15 @@ static void fd1094_kludge_reset_values(void)
+ }
+ 
+ 
++/* hook the state changes of the CPU */
++static void fd1094_set_callbacks(running_device *device)
++{
++	m68k_set_cmpild_callback(device, fd1094_cmp_callback);
++	m68k_set_rte_callback(device, fd1094_rte_callback);
++	cpu_set_irq_callback(device, fd1094_int_callback);
++}
++
++
+ /* function, to be called from MACHINE_RESET (every reset) */
+ void fd1094_machine_init(running_device *device)
+ {
+@@ -151,25 +168,24 @@ void fd1094_machine_init(running_device *device)
+ 
+ 	fd1094_setstate_and_decrypt(device->machine, FD1094_STATE_RESET);
+ 	fd1094_kludge_reset_values();
+-
+-	m68k_set_cmpild_callback(device, fd1094_cmp_callback);
+-	m68k_set_rte_callback(device, fd1094_rte_callback);
+-	cpu_set_irq_callback(device, fd1094_int_callback);
++	fd1094_set_callbacks(device);
+ 
+ 	device->reset();
+ }
+ 
+ static STATE_POSTLOAD( fd1094_postload )
+ {
++	/* the CPU core has already restored its registers and its prefetch queue, so
++       neither reset the CPU nor flush the queue here; only rebuild the decryption */
+ 	if (fd1094_state != -1)
+ 	{
+-		int selected_state = fd1094_selected_state;
+-		int state = fd1094_state;
++		int state = fd1094_set_state(fd1094_key, FD1094_STATE_RESET | fd1094_selected_state);
+ 
+-		fd1094_machine_init(machine->device(fd1094_cputag));
++		if (fd1094_irq_mode)
++			state = fd1094_set_state(fd1094_key, FD1094_STATE_IRQ);
+ 
+-		fd1094_setstate_and_decrypt(machine, selected_state);
+-		fd1094_setstate_and_decrypt(machine, state);
++		fd1094_select_decrypted(machine, state & 0xff);
++		fd1094_set_callbacks(machine->device(fd1094_cputag));
+ 	}
+ }
+ 
+@@ -219,6 +235,7 @@ void fd1094_driver_init(running_machine *machine, const char* tag, void (*set_de
+ 	}
+ 	fd1094_current_cacheposition = 0;
+ 	fd1094_state = -1;
++	fd1094_irq_mode = 0;
+ 
+ 	/* key debugging */
+ 	if ((machine->debug_flags & DEBUG_FLAG_ENABLED) != 0 && memory_region(machine, "user2") != NULL)
+@@ -228,5 +245,6 @@ void fd1094_driver_init(running_machine *machine, const char* tag, void (*set_de
+ 
+ 	state_save_register_global(machine, fd1094_selected_state);
+ 	state_save_register_global(machine, fd1094_state);
++	state_save_register_global(machine, fd1094_irq_mode);
+ 	state_save_register_postload(machine, fd1094_postload, NULL);
+ }
+diff --git a/src/mame/machine/s24fd.c b/src/mame/machine/s24fd.c
+index 14f4cc2..f7f7053 100644
+--- a/src/mame/machine/s24fd.c
++++ b/src/mame/machine/s24fd.c
+@@ -18,41 +18,42 @@ static uint32_t  s24_fd1094_cpuregionsize; // the size of this region in bytes
+ 
+ static uint16_t* s24_fd1094_userregion; // a user region where the current decrypted state is put and executed from
+ static uint16_t* s24_fd1094_cacheregion[S16_NUMCACHE]; // a cache region where S16_NUMCACHE states are stored to improve performance
++static uint16_t* s24_fd1094_cachesource[S16_NUMCACHE]; // the encrypted data each cached state was decrypted from
++static uint8_t s24_fd1094_cacheverify[S16_NUMCACHE]; // must a cached state be checked against the RAM before it is used?
+ static int fd1094_cached_states[S16_NUMCACHE]; // array of cached state numbers
+ static int fd1094_current_cacheposition; // current position in cache array
+ 
+ static int fd1094_state;
+ static int fd1094_selected_state;
++static int fd1094_irq_mode; // is the FD1094 in IRQ mode? (kept inside fd1094.c, copied here for save states)
+ 
+ /* this function checks the cache to see if the current state is cached,
+    if it is then it copies the cached data to the user region where code is
+    executed from, if its not cached then it gets decrypted to the current
+    cache position using the functions in s24_fd1094.c */
+-static void s24_fd1094_setstate_and_decrypt(running_machine *machine, int state)
++static void s24_fd1094_select_decrypted(running_machine *machine, int state)
+ {
+ 	int i;
+ 	uint32_t addr;
+ 
+-	switch (state & 0x300)
+-	{
+-	case 0x000:
+-	case FD1094_STATE_RESET:
+-		fd1094_selected_state = state & 0xff;
+-		break;
+-	}
+-
+-	fd1094_state = state;
+-
+-	cpu_set_reg(machine->device("sub"), M68K_PREF_ADDR, 0x0010);	// force a flush of the prefetch cache
+-
+-	/* set the s24_fd1094 state ready to decrypt.. */
+-	state = fd1094_set_state(s24_fd1094_key,state) & 0xff;
+-
+ 	/* first check the cache, if its cached we don't need to decrypt it, just copy */
+ 	for (i = 0; i < S16_NUMCACHE; i++)
+ 	{
+ 		if (fd1094_cached_states[i] == state)
+ 		{
++			/* the encrypted code is in RAM: after loading a save state it can differ from
++               the code this entry was made from, so decrypt the words that changed */
++			if (s24_fd1094_cacheverify[i])
++			{
++				for (addr = 0; addr < s24_fd1094_cpuregionsize / 2; addr++)
++					if (s24_fd1094_cachesource[i][addr] != s24_fd1094_cpuregion[addr])
++					{
++						s24_fd1094_cachesource[i][addr] = s24_fd1094_cpuregion[addr];
++						s24_fd1094_cacheregion[i][addr] = fd1094_decode(addr, s24_fd1094_cpuregion[addr], s24_fd1094_key, 0);
++					}
++				s24_fd1094_cacheverify[i] = 0;
++			}
++
+ 			/* copy cached state */
+ 			s24_fd1094_userregion = s24_fd1094_cacheregion[i];
+ 			memory_set_decrypted_region(cputag_get_address_space(machine, "sub", ADDRESS_SPACE_PROGRAM), 0, s24_fd1094_cpuregionsize - 1, s24_fd1094_userregion);
+@@ -66,6 +67,8 @@ static void s24_fd1094_setstate_and_decrypt(running_machine *machine, int state)
+ 
+ 	/* mark it as cached (because it will be once we decrypt it) */
+ 	fd1094_cached_states[fd1094_current_cacheposition] = state;
++	s24_fd1094_cacheverify[fd1094_current_cacheposition] = 0;
++	memcpy(s24_fd1094_cachesource[fd1094_current_cacheposition], s24_fd1094_cpuregion, s24_fd1094_cpuregionsize);
+ 
+ 	for (addr = 0; addr < s24_fd1094_cpuregionsize / 2; addr++)
+ 	{
+@@ -88,6 +91,28 @@ static void s24_fd1094_setstate_and_decrypt(running_machine *machine, int state)
+ 	}
+ }
+ 
++/* change the state of the s24_fd1094 and switch to the matching decrypted data */
++static void s24_fd1094_setstate_and_decrypt(running_machine *machine, int state)
++{
++	switch (state & 0x300)
++	{
++	case 0x000:
++	case FD1094_STATE_RESET:
++		fd1094_selected_state = state & 0xff;
++		break;
++	}
++
++	fd1094_state = state;
++
++	cpu_set_reg(machine->device("sub"), M68K_PREF_ADDR, 0x0010);	// force a flush of the prefetch cache
++
++	/* set the s24_fd1094 state ready to decrypt.. */
++	state = fd1094_set_state(s24_fd1094_key,state);
++	fd1094_irq_mode = (state & 0x300) == FD1094_STATE_IRQ;
++
++	s24_fd1094_select_decrypted(machine, state & 0xff);
++}
++
+ /* Callback for CMP.L instructions (state change) */
+ static void s24_fd1094_cmp_callback(running_device *device, uint32_t val, uint8_t reg)
+ {
+@@ -120,6 +145,15 @@ static void s24_fd1094_kludge_reset_values(void)
+ }
+ 
+ 
++/* hook the state changes of the CPU */
++static void s24_fd1094_set_callbacks(running_machine *machine)
++{
++	m68k_set_cmpild_callback(machine->device("sub"), s24_fd1094_cmp_callback);
++	m68k_set_rte_callback(machine->device("sub"), s24_fd1094_rte_callback);
++	cpu_set_irq_callback(machine->device("sub"), s24_fd1094_int_callback);
++}
++
++
+ /* function, to be called from MACHINE_RESET (every reset) */
+ void s24_fd1094_machine_init(running_machine *machine)
+ {
+@@ -129,25 +163,30 @@ void s24_fd1094_machine_init(running_machine *machine)
+ 
+ 	s24_fd1094_setstate_and_decrypt(machine, FD1094_STATE_RESET);
+ 	s24_fd1094_kludge_reset_values();
+-
+-	m68k_set_cmpild_callback(machine->device("sub"), s24_fd1094_cmp_callback);
+-	m68k_set_rte_callback(machine->device("sub"), s24_fd1094_rte_callback);
+-	cpu_set_irq_callback(machine->device("sub"), s24_fd1094_int_callback);
++	s24_fd1094_set_callbacks(machine);
+ 
+ 	machine->device("sub")->reset();
+ }
+ 
+ static STATE_POSTLOAD( s24_fd1094_postload )
+ {
++	int i;
++
++	/* the encrypted RAM was replaced, so check every cached state before its next use */
++	for (i = 0; i < S16_NUMCACHE; i++)
++		s24_fd1094_cacheverify[i] = 1;
++
++	/* the CPU core has already restored its registers and its prefetch queue, so
++       neither reset the CPU nor flush the queue here; only rebuild the decryption */
+ 	if (fd1094_state != -1)
+ 	{
+-		int selected_state = fd1094_selected_state;
+-		int state = fd1094_state;
++		int state = fd1094_set_state(s24_fd1094_key, FD1094_STATE_RESET | fd1094_selected_state);
+ 
+-		s24_fd1094_machine_init(machine);
++		if (fd1094_irq_mode)
++			state = fd1094_set_state(s24_fd1094_key, FD1094_STATE_IRQ);
+ 
+-		s24_fd1094_setstate_and_decrypt(machine, selected_state);
+-		s24_fd1094_setstate_and_decrypt(machine, state);
++		s24_fd1094_select_decrypted(machine, state & 0xff);
++		s24_fd1094_set_callbacks(machine);
+ 	}
+ }
+ 
+@@ -167,6 +206,8 @@ void s24_fd1094_driver_init(running_machine *machine)
+ 	for (i=0;i<S16_NUMCACHE;i++)
+ 	{
+ 		s24_fd1094_cacheregion[i]=auto_alloc_array(machine, uint16_t, s24_fd1094_cpuregionsize/2);
++		s24_fd1094_cachesource[i]=auto_alloc_array(machine, uint16_t, s24_fd1094_cpuregionsize/2);
++		s24_fd1094_cacheverify[i]=0;
+ 	}
+ 
+ 	/* flush the cached state array */
+@@ -176,8 +217,10 @@ void s24_fd1094_driver_init(running_machine *machine)
+ 	fd1094_current_cacheposition = 0;
+ 
+ 	fd1094_state = -1;
++	fd1094_irq_mode = 0;
+ 
+ 	state_save_register_global(machine, fd1094_selected_state);
+ 	state_save_register_global(machine, fd1094_state);
++	state_save_register_global(machine, fd1094_irq_mode);
+ 	state_save_register_postload(machine, s24_fd1094_postload, NULL);
+ }
+diff --git a/src/mame/machine/segaic16.c b/src/mame/machine/segaic16.c
+index 47ac92a..59fc92d 100644
+--- a/src/mame/machine/segaic16.c
++++ b/src/mame/machine/segaic16.c
+@@ -33,6 +33,8 @@
+ struct memory_mapper_chip
+ {
+ 	uint8_t	regs[0x20];
++	uint8_t	mapped[0x10];		/* registers 0x10-0x1f as last mapped (not saved) */
++	uint8_t	mapped_decrypt;		/* was that mapping done with the decrypted opcodes? (not saved) */
+ 	running_device *cpu;
+ 	const segaic16_memory_map_entry *map;
+ 	void	(*sound_w)(running_machine *, uint8_t);
+@@ -96,6 +98,16 @@ READ16_HANDLER( segaic16_open_bus_r )
+  *
+  *************************************/
+ 
++static STATE_POSTLOAD( memory_mapper_postload )
++{
++	struct memory_mapper_chip *chip = &memory_mapper;
++
++	/* the 68000 address map follows the registers, so rebuild it if they differ from the ones in use */
++	if (!chip->mapped_decrypt || memcmp(chip->mapped, &chip->regs[0x10], sizeof(chip->mapped)) != 0)
++		update_memory_mapping(machine, chip, 1);
++}
++
++
+ void segaic16_memory_mapper_init(running_device *cpu, const segaic16_memory_map_entry *entrylist, void (*sound_w_callback)(running_machine *, uint8_t), uint8_t (*sound_r_callback)(running_machine *))
+ {
+ 	struct memory_mapper_chip *chip = &memory_mapper;
+@@ -111,6 +123,7 @@ void segaic16_memory_mapper_init(running_device *cpu, const segaic16_memory_map_
+ 	update_memory_mapping(cpu->machine, chip, 0);
+ 
+ 	state_save_register_item_array(cpu->machine, "segaic16_mapper", NULL, 0, chip->regs);
++	state_save_register_postload(cpu->machine, memory_mapper_postload, NULL);
+ }
+ 
+ void segaic16_memory_mapper_reset(running_machine *machine)
+@@ -298,6 +311,10 @@ static void update_memory_mapping(running_machine *machine, struct memory_mapper
+ 
+ 	if (LOG_MEMORY_MAP) mame_printf_debug("----\nRemapping:\n");
+ 
++	/* remember what we are mapping, see memory_mapper_postload */
++	memcpy(chip->mapped, &chip->regs[0x10], sizeof(chip->mapped));
++	chip->mapped_decrypt = decrypt;
++
+ 	/* first reset everything back to the beginning */
+ 	memory_install_readwrite16_handler(cpu_get_address_space(chip->cpu, ADDRESS_SPACE_PROGRAM), 0x000000, 0xffffff, 0, 0, segaic16_memory_mapper_lsb_r, segaic16_memory_mapper_lsb_w);
+ 
+diff --git a/src/mame/machine/segas24.c b/src/mame/machine/segas24.c
+index be72a14..475f991 100644
+--- a/src/mame/machine/segas24.c
++++ b/src/mame/machine/segas24.c
+@@ -47,6 +47,13 @@ void system24temp_sys16_io_set_callbacks(uint8_t (*io_r)(running_machine *machin
+ 	system24temp_sys16_io_dir = 0x00;
+ }
+ 
++/* to be called from MACHINE_START */
++void system24temp_sys16_io_register_save(running_machine *machine)
++{
++	state_save_register_global(machine, system24temp_sys16_io_cnt);
++	state_save_register_global(machine, system24temp_sys16_io_dir);
++}
++
+ READ16_HANDLER ( system24temp_sys16_io_r )
+ {
+ 	//  logerror("IO read %02x (%s:%x)\n", offset, space->cpu->tag(), cpu_get_pc(space->cpu));
+diff --git a/src/mame/video/dkong.c b/src/mame/video/dkong.c
+index 11ff0c3..9f0618f 100644
+--- a/src/mame/video/dkong.c
++++ b/src/mame/video/dkong.c
+@@ -719,9 +719,7 @@ static void radarscp_step(running_machine *machine, int line_cnt)
+      * TRS1 board states 3.3u.
+      */
+ 
+-	static double cv1=0,cv2=0,vg1=0,vg2=0,vg3=0,cv3=0,cv4=0;
+ 	double vg3i;
+-	static int pixelcnt = 0;
+ 	double diff;
+ 	int sig;
+ 
+@@ -750,26 +748,26 @@ static void radarscp_step(running_machine *machine, int line_cnt)
+ 		state->rflip_sig = !state->rflip_sig;
+ 
+ 	if  (sig) /*  128VF */
+-		diff = (0.0 - cv1);
++		diff = (0.0 - state->cv1);
+ 	else
+-		diff = (3.4 - cv1);
++		diff = (3.4 - state->cv1);
+ 	diff = diff - diff*exp(0.0 - (1.0/RC1 * dt) );
+-	cv1 += diff;
++	state->cv1 += diff;
+ 
+-	diff = (cv1 - cv2 - vg1);
++	diff = (state->cv1 - state->cv2 - state->vg1);
+ 	diff = diff - diff*exp(0.0 - (1.0/RC2 * dt) );
+-	cv2 += diff;
++	state->cv2 += diff;
+ 
+-	vg1 = (cv1 - cv2)*0.9 + 0.1 * vg2;
+-	vg2 = 5*CD4049(machine, vg1/5);
++	state->vg1 = (state->cv1 - state->cv2)*0.9 + 0.1 * state->vg2;
++	state->vg2 = 5*CD4049(machine, state->vg1/5);
+ 
+ 	/* on the real hardware, the gain would be 1.
+      * This will not work here.
+      */
+-	vg3i = 0.9*vg2 + 0.1 * vg3;
+-	vg3 = 5*CD4049(machine, vg3i/5);
++	vg3i = 0.9*state->vg2 + 0.1 * state->vg3;
++	state->vg3 = 5*CD4049(machine, vg3i/5);
+ 
+-	state->blue_level = (int)(vg3/5.0*255);
++	state->blue_level = (int)(state->vg3/5.0*255);
+ 
+ 	/*
+      * Grid signal
+@@ -778,31 +776,31 @@ static void radarscp_step(running_machine *machine, int line_cnt)
+      */
+ 	if (state->grid_on && latch8_bit5_r(state->dev_vp2, 0))
+ 	{
+-		diff = (0.0 - cv3);
++		diff = (0.0 - state->cv3);
+ 		diff = diff - diff*exp(0.0 - (1.0/RC32 * dt) );
+ 	}
+ 	else
+ 	{
+-		diff = (5.0 - cv3);
++		diff = (5.0 - state->cv3);
+ 		diff = diff - diff*exp(0.0 - (1.0/RC31 * dt) );
+ 	}
+-	cv3 += diff;
++	state->cv3 += diff;
+ 
+-	diff = (vg2 - 0.8 * cv3 - cv4);
++	diff = (state->vg2 - 0.8 * state->cv3 - state->cv4);
+ 	diff = diff - diff*exp(0.0 - (1.0/RC4 * dt) );
+-	cv4 += diff;
++	state->cv4 += diff;
+ 
+-	if (CD4049(machine, CD4049(machine, vg2 - cv4))>2.4/5.0) /* TTL - Level */
++	if (CD4049(machine, CD4049(machine, state->vg2 - state->cv4))>2.4/5.0) /* TTL - Level */
+ 		state->grid_sig = 0;
+ 	else
+ 		state->grid_sig = 1;
+ 
+ 	/* stars */
+-	pixelcnt += HTOTAL;
+-	if (pixelcnt > period2 )
++	state->pixelcnt += HTOTAL;
++	if (state->pixelcnt > period2 )
+ 	{
+ 		state->star_ff = !state->star_ff;
+-		pixelcnt = pixelcnt - period2;
++		state->pixelcnt = state->pixelcnt - period2;
+ 	}
+ 
+ }
+@@ -842,7 +840,7 @@ static void radarscp_scanline(running_machine *machine, int scanline)
+ 	int 		table_len = state->gfx3_len;
+ 	int 			x,y,offset;
+ 	uint16_t			*pixel;
+-	static int		counter=0;
++	int				counter = state->counter;
+ 	const rectangle &visarea = machine->primary_screen->visible_area();
+ 
+ 	y = scanline;
+@@ -870,6 +868,7 @@ static void radarscp_scanline(running_machine *machine, int scanline)
+ 	}
+ 	while ((counter < table_len) && ( x < 4 * (table[counter|offset] & 0x7f)))
+ 		counter++;
++	state->counter = counter;
+ }
+ 
+ static TIMER_CALLBACK( scanline_callback )
+@@ -972,6 +971,24 @@ VIDEO_START( dkong )
+ 		default:
+ 			fatalerror("Invalid hardware type in dkong_video_start");
+ 	}
++
++	if ((state->hardware_type == HARDWARE_TRS02) || (state->hardware_type == HARDWARE_TRS01))
++	{
++		state_save_register_global(machine, state->sig30Hz);
++		state_save_register_global(machine, state->grid_sig);
++		state_save_register_global(machine, state->rflip_sig);
++		state_save_register_global(machine, state->star_ff);
++		state_save_register_global(machine, state->blue_level);
++		state_save_register_global(machine, state->cv1);
++		state_save_register_global(machine, state->cv2);
++		state_save_register_global(machine, state->cv3);
++		state_save_register_global(machine, state->cv4);
++		state_save_register_global(machine, state->vg1);
++		state_save_register_global(machine, state->vg2);
++		state_save_register_global(machine, state->vg3);
++		state_save_register_global(machine, state->pixelcnt);
++		state_save_register_global(machine, state->counter);
++	}
+ }
+ 
+ VIDEO_UPDATE( dkong )
+diff --git a/src/mame/video/galastrm.c b/src/mame/video/galastrm.c
+index 2941ca7..e4df696 100644
+--- a/src/mame/video/galastrm.c
++++ b/src/mame/video/galastrm.c
+@@ -18,6 +18,8 @@ static struct tempsprite *spritelist;
+ static bitmap_t *tmpbitmaps;
+ static bitmap_t *polybitmap;
+ static poly_manager *poly;
++static uint16_t *polybitmap_save;	/* visible part of polybitmap, only filled in for save states */
++static int rsxb, rsyb, rsxoffs, rsyoffs;
+ int16_t galastrm_tc0610_ctrl_reg[2][8];
+ 
+ typedef struct _poly_extra_data poly_extra_data;
+@@ -41,8 +43,35 @@ static void galastrm_exit(running_machine &machine)
+ 	poly_free(poly);
+ }
+ 
++/* the rotated layer is drawn in one frame and shown in the next one */
++static STATE_PRESAVE( galastrm_presave )
++{
++	const rectangle &visarea = machine->primary_screen->visible_area();
++	int width = visarea.max_x + 1 - visarea.min_x;
++	int y;
++
++	for (y = visarea.min_y; y <= visarea.max_y; y++)
++		memcpy(polybitmap_save + (y - visarea.min_y) * width, BITMAP_ADDR16(polybitmap, y, visarea.min_x), width * 2);
++}
++
++static STATE_POSTLOAD( galastrm_postload )
++{
++	const rectangle &visarea = machine->primary_screen->visible_area();
++	int width = visarea.max_x + 1 - visarea.min_x;
++	int y;
++
++	/* the last picture before the load may still be in the works */
++	poly_wait(poly, "post-load");
++
++	for (y = visarea.min_y; y <= visarea.max_y; y++)
++		memcpy(BITMAP_ADDR16(polybitmap, y, visarea.min_x), polybitmap_save + (y - visarea.min_y) * width, width * 2);
++}
++
+ VIDEO_START( galastrm )
+ {
++	const rectangle &visarea = machine->primary_screen->visible_area();
++	int save_size = (visarea.max_x + 1 - visarea.min_x) * (visarea.max_y + 1 - visarea.min_y);
++
+ 	spritelist = auto_alloc_array(machine, struct tempsprite, 0x4000);
+ 
+ 	tmpbitmaps = machine->primary_screen->alloc_compatible_bitmap();
+@@ -50,6 +79,17 @@ VIDEO_START( galastrm )
+ 
+ 	poly = poly_alloc(machine, 16, sizeof(poly_extra_data), POLYFLAG_ALLOW_QUADS);
+ 	machine->add_notifier(MACHINE_NOTIFY_EXIT, galastrm_exit);
++
++	rsxb = rsyb = rsxoffs = rsyoffs = 0;
++	polybitmap_save = auto_alloc_array_clear(machine, uint16_t, save_size);
++
++	state_save_register_global(machine, rsxb);
++	state_save_register_global(machine, rsyb);
++	state_save_register_global(machine, rsxoffs);
++	state_save_register_global(machine, rsyoffs);
++	state_save_register_global_pointer(machine, polybitmap_save, save_size);
++	state_save_register_presave(machine, galastrm_presave, NULL);
++	state_save_register_postload(machine, galastrm_postload, NULL);
+ }
+ 
+ /************************************************************
+@@ -268,7 +308,6 @@ static void tc0610_rotate_draw(running_machine *machine, bitmap_t *bitmap, bitma
+ 	const int lx  = srcbitmap->width;
+ 	const int ly  = srcbitmap->height;
+ 
+-	static int rsxb=0, rsyb=0, rsxoffs=0, rsyoffs=0;
+ 	int yx, /*yy,*/ zx, zy, pxx, pxy, pyx, pyy;
+ 	float /*ssn, scs, ysn, ycs,*/ zsn, zcs;
+ 
+diff --git a/src/mame/video/konamigx.c b/src/mame/video/konamigx.c
+index aca4d78..5404316 100644
+--- a/src/mame/video/konamigx.c
++++ b/src/mame/video/konamigx.c
+@@ -2028,6 +2028,7 @@ static void _gxcommoninitnosprites(running_machine *machine)
+ 	}
+ 
+ 	state_save_register_global_array(machine, gx_tilebanks);
++	state_save_register_global(machine, konamigx_current_frame);
+ 
+ 	gx_tilemode = 0;
+ 
+@@ -2148,6 +2149,39 @@ VIDEO_START(konamigx_6bpp)
+ 	}
+ }
+ 
++/* the two screens are drawn in turn and each picture is shown for two frames; the one that the
++   next frame will show again was drawn right before the state was saved, from registers that
++   are all in the state, so draw it again instead of saving it */
++#define GX_PSACRAM_WORDS	(0x8000/4)
++static uint32_t *gx_psacram_seen;	/* what gx_psac_tilemap was told about; drawing all of its 2048x2048 pixels takes longer than a frame */
++
++static STATE_POSTLOAD( konamigx_dualscreen_postload )
++{
++	screen_device *screen;
++	int offset;
++
++	if (gx_psacram_seen != NULL)
++		for (offset = 0; offset < GX_PSACRAM_WORDS; offset++)
++			if (gx_psacram_seen[offset] != gx_psacram[offset])
++			{
++				gx_psacram_seen[offset] = gx_psacram[offset];
++				tilemap_mark_tile_dirty(gx_psac_tilemap, offset*2);
++				tilemap_mark_tile_dirty(gx_psac_tilemap, (offset*2)+1);
++			}
++
++	if (konamigx_current_frame == 1)
++	{
++		screen = machine->device<screen_device>("screen");
++		konamigx_current_frame = 0;	/* the update of the left screen sets it back to 1 */
++		VIDEO_UPDATE_NAME(konamigx)(screen, dualscreen_left_tempbitmap, &screen->visible_area());
++	}
++	else
++	{
++		screen = machine->device<screen_device>("screen2");
++		VIDEO_UPDATE_NAME(konamigx)(screen, dualscreen_right_tempbitmap, &screen->visible_area());
++	}
++}
++
+ VIDEO_START(konamigx_type3)
+ {
+ 	int width = machine->primary_screen->width();
+@@ -2185,6 +2219,14 @@ VIDEO_START(konamigx_type3)
+ 
+ 	konamigx_has_dual_screen = 1;
+ 	konamigx_palformat = 1;
++
++	/* these two only depend on ROM */
++	gx_psacram_seen = NULL;
++	tilemap_set_keep_on_load(gx_psac_tilemap, TRUE);
++	tilemap_set_keep_on_load(gx_psac_tilemap_alt, TRUE);
++
++	state_save_register_global(machine, konamigx_type3_psac2_actual_bank);
++	state_save_register_postload(machine, konamigx_dualscreen_postload, NULL);
+ }
+ 
+ VIDEO_START(konamigx_type4)
+@@ -2216,6 +2258,10 @@ VIDEO_START(konamigx_type4)
+ 	konamigx_has_dual_screen = 1;
+ 	konamigx_palformat = 0;
+ 
++	gx_psacram_seen = auto_alloc_array_clear(machine, uint32_t, GX_PSACRAM_WORDS);
++	tilemap_set_keep_on_load(gx_psac_tilemap, TRUE);
++
++	state_save_register_postload(machine, konamigx_dualscreen_postload, NULL);
+ }
+ 
+ VIDEO_START(konamigx_type4_vsn)
+@@ -2246,6 +2292,11 @@ VIDEO_START(konamigx_type4_vsn)
+ 	gx_rushingheroes_hack = 1;
+ 	konamigx_has_dual_screen = 1;
+ 	konamigx_palformat = 0;
++
++	gx_psacram_seen = auto_alloc_array_clear(machine, uint32_t, GX_PSACRAM_WORDS);
++	tilemap_set_keep_on_load(gx_psac_tilemap, TRUE);
++
++	state_save_register_postload(machine, konamigx_dualscreen_postload, NULL);
+ }
+ 
+ VIDEO_START(konamigx_type4_sd2)
+@@ -2279,6 +2330,10 @@ VIDEO_START(konamigx_type4_sd2)
+ 	konamigx_has_dual_screen = 1;
+ 	konamigx_palformat = 0;
+ 
++	gx_psacram_seen = auto_alloc_array_clear(machine, uint32_t, GX_PSACRAM_WORDS);
++	tilemap_set_keep_on_load(gx_psac_tilemap, TRUE);
++
++	state_save_register_postload(machine, konamigx_dualscreen_postload, NULL);
+ }
+ 
+ 
+@@ -2597,7 +2652,7 @@ VIDEO_UPDATE(konamigx)
+ 
+ 	}
+ 
+-	if (konamigx_has_dual_screen)
++	if (konamigx_has_dual_screen && realbitmap != bitmap)
+ 	{
+ 		running_device *left_screen  = screen->machine->device("screen");
+ 		running_device *right_screen = screen->machine->device("screen2");
+@@ -2703,6 +2758,8 @@ WRITE32_HANDLER(konamigx_t1_psacmap_w)
+ WRITE32_HANDLER( konamigx_t4_psacmap_w )
+ {
+ 	COMBINE_DATA(&gx_psacram[offset]);
++	if (gx_psacram_seen != NULL)
++		gx_psacram_seen[offset] = gx_psacram[offset];
+ 
+ 	tilemap_mark_tile_dirty(gx_psac_tilemap, offset*2);
+ 	tilemap_mark_tile_dirty(gx_psac_tilemap, (offset*2)+1);
+diff --git a/src/mame/video/konamiic.c b/src/mame/video/konamiic.c
+index 7f23bb9..214b012 100644
+--- a/src/mame/video/konamiic.c
++++ b/src/mame/video/konamiic.c
+@@ -5900,6 +5900,8 @@ void K056832_vh_start(running_machine *machine, const char *gfx_memory_region, i
+ 	state_save_register_global_array(machine, K056832_dx);
+ 	state_save_register_global_array(machine, K056832_dy);
+ 	state_save_register_global_array(machine, K056832_LayerTileMode);
++	state_save_register_global(machine, K056832_ActiveLayer);
++	state_save_register_global(machine, K056832_rom_half);
+ 
+ 	state_save_register_postload(machine, K056832_postload, NULL);
+ }
+@@ -7354,6 +7356,7 @@ void K054338_vh_start(running_machine *machine)
+ 	K054338_alphainverted = 1;
+ 
+ 	state_save_register_global_array(machine, k54338_regs);
++	state_save_register_global_array(machine, K054338_shdRGB);
+ }
+ 
+ WRITE16_HANDLER( K054338_word_w )
+diff --git a/src/mame/video/namcos2.c b/src/mame/video/namcos2.c
+index 1ca269f..d546d7a 100644
+--- a/src/mame/video/namcos2.c
++++ b/src/mame/video/namcos2.c
+@@ -447,6 +447,7 @@ VIDEO_START( namcos2 )
+ 	tilemap_roz = tilemap_create(machine, get_tile_info_roz,tilemap_scan_rows,8,8,256,256);
+ 	tilemap_set_transparent_pen(tilemap_roz,0xff);
+ 	DrawSpriteInit(machine);
++	state_save_register_global_array(machine, namcos2_68k_roz_ctrl);
+ }
+ 
+ static void
+@@ -495,6 +496,8 @@ VIDEO_START( finallap )
+ 	namco_tilemap_init(machine,2,memory_region(machine, "gfx4"),TilemapCB);
+ 	DrawSpriteInit(machine);
+ 	namco_road_init(machine, 3);
++
++	state_save_register_global(machine, namcos2_gfx_ctrl);
+ }
+ 
+ VIDEO_UPDATE( finallap )
+diff --git a/src/mame/video/realbrk.c b/src/mame/video/realbrk.c
+index 5430bc3..13d7183 100644
+--- a/src/mame/video/realbrk.c
++++ b/src/mame/video/realbrk.c
+@@ -164,6 +164,8 @@ VIDEO_START(realbrk)
+ 
+ 	tmpbitmap0 = auto_bitmap_alloc(machine,32,32, machine->primary_screen->format());
+ 	tmpbitmap1 = auto_bitmap_alloc(machine,32,32, machine->primary_screen->format());
++
++	state_save_register_global(machine, disable_video);
+ }
+ 
+ /***************************************************************************
+diff --git a/src/mame/video/retofinv.c b/src/mame/video/retofinv.c
+index 992985f..01ff800 100644
+--- a/src/mame/video/retofinv.c
++++ b/src/mame/video/retofinv.c
+@@ -115,6 +115,9 @@ VIDEO_START( retofinv )
+ 	fg_tilemap = tilemap_create(machine, fg_get_tile_info,tilemap_scan,8,8,36,28);
+ 
+ 	colortable_configure_tilemap_groups(machine->colortable, fg_tilemap, machine->gfx[0], 0);
++
++	state_save_register_global(machine, fg_bank);
++	state_save_register_global(machine, bg_bank);
+ }
+ 
+ 
+diff --git a/src/mame/video/segaic16.c b/src/mame/video/segaic16.c
+index e13ae11..5d6d945 100644
+--- a/src/mame/video/segaic16.c
++++ b/src/mame/video/segaic16.c
+@@ -1095,14 +1095,14 @@ static TIMER_CALLBACK( segaic16_tilemap_16b_latch_values )
+ 	}
+ 
+ 	/* set a timer to do this again next frame */
+-	timer_set(machine, machine->primary_screen->time_until_pos(261), NULL, param, segaic16_tilemap_16b_latch_values);
++	timer_adjust_oneshot(info->latch_timer, machine->primary_screen->time_until_pos(261), param);
+ }
+ 
+ 
+ static void segaic16_tilemap_16b_reset(running_machine *machine, struct tilemap_info *info)
+ {
+ 	/* set a timer to latch values on scanline 261 */
+-	timer_set(machine, machine->primary_screen->time_until_pos(261), NULL, info->index, segaic16_tilemap_16b_latch_values);
++	timer_adjust_oneshot(info->latch_timer, machine->primary_screen->time_until_pos(261), info->index);
+ }
+ 
+ 
+@@ -1210,6 +1210,22 @@ void segaic16_tilemap_init(running_machine *machine, int which, int type, int co
+ 		tilemap_set_scrolldx(info->tilemaps[pagenum], 0, 22);
+ 		tilemap_set_scrolldy(info->tilemaps[pagenum], 0, 38);
+ 	}
++
++	/* the 16B types latch their scroll values once per frame; this has to be a permanent
++       timer because temporary ones are lost when a save state is loaded */
++	if (info->reset == segaic16_tilemap_16b_reset)
++		info->latch_timer = timer_alloc(machine, segaic16_tilemap_16b_latch_values, NULL);
++
++	/* the tilemaps restore their own flip state and redraw every tile after a load */
++	if (which == 0)
++		state_save_register_item(machine, "segaic16_video", NULL, 0, segaic16_display_enable);
++	state_save_register_item(machine, "segaic16_tilemap", NULL, which, info->flip);
++	state_save_register_item(machine, "segaic16_tilemap", NULL, which, info->rowscroll);
++	state_save_register_item(machine, "segaic16_tilemap", NULL, which, info->colscroll);
++	state_save_register_item_array(machine, "segaic16_tilemap", NULL, which, info->bank);
++	state_save_register_item_array(machine, "segaic16_tilemap", NULL, which, info->latched_xscroll);
++	state_save_register_item_array(machine, "segaic16_tilemap", NULL, which, info->latched_yscroll);
++	state_save_register_item_array(machine, "segaic16_tilemap", NULL, which, info->latched_pageselect);
+ }
+ 
+ 
+diff --git a/src/mame/video/segaic16.h b/src/mame/video/segaic16.h
+index 2a2f1ab..6f92d4e 100644
+--- a/src/mame/video/segaic16.h
++++ b/src/mame/video/segaic16.h
+@@ -121,6 +121,7 @@ struct tilemap_info
+ 	void			(*draw_layer)(running_machine *machine, struct tilemap_info *info, bitmap_t *bitmap, const rectangle *cliprect, int which, int flags, int priority);
+ 	uint16_t *		textram;						/* pointer to textram pointer */
+ 	uint16_t *		tileram;						/* pointer to tileram pointer */
++	emu_timer *		latch_timer;					/* timer that latches the scroll and page select values */
+ };
+ 
+ struct road_info
+diff --git a/src/mame/video/segaic24.c b/src/mame/video/segaic24.c
+index 77e8bb1..2c4949f 100644
+--- a/src/mame/video/segaic24.c
++++ b/src/mame/video/segaic24.c
+@@ -124,6 +124,15 @@ static TILE_GET_INFO( sys24_tile_info_1w )
+ 	SET_TILE_INFO(sys24_char_gfx_index, val & sys24_tile_mask, (val >> 7) & 0xff, 0);
+ }
+ 
++static STATE_POSTLOAD( sys24_tile_postload )
++{
++	/* the characters are in RAM, so decode them again after a load */
++	gfx_element *gfx = machine->gfx[sys24_char_gfx_index];
++
++	memset(gfx->dirty, 1, gfx->total_elements);
++	gfx->dirtyseq++;
++}
++
+ void sys24_tile_vh_start(running_machine *machine, uint16_t tile_mask)
+ {
+ 	sys24_tile_mask = tile_mask;
+@@ -154,6 +163,7 @@ void sys24_tile_vh_start(running_machine *machine, uint16_t tile_mask)
+ 
+ 	state_save_register_global_pointer(machine, sys24_tile_ram, 0x10000/2);
+ 	state_save_register_global_pointer(machine, sys24_char_ram, 0x80000/2);
++	state_save_register_postload(machine, sys24_tile_postload, NULL);
+ }
+ 
+ static void sys24_tile_draw_rect(running_machine *machine, bitmap_t *bm, bitmap_t *tm, bitmap_t *dm, const uint16_t *mask,
+diff --git a/src/mame/video/segas32.c b/src/mame/video/segas32.c
+index 2bd0e6f..4102440 100644
+--- a/src/mame/video/segas32.c
++++ b/src/mame/video/segas32.c
+@@ -259,6 +259,15 @@ static uint8_t sprite_render_count;
+ static uint8_t sprite_control_latched[8];
+ static uint8_t sprite_control[8];
+ static uint32_t *spriteram_32bit;
++static emu_timer *update_sprites_timer;
++
++/* sprite frame buffers in allocation order (SPRITES, SPRITES_2, MULTISPR, MULTISPR_2) */
++/* and whether layer_data currently has each pair swapped */
++static struct layer_info sprite_buffer[4];
++static uint8_t sprite_buffers_swapped;
++
++/* first and last pixel of each background row, only valid while saving/loading a state */
++static uint16_t background_edges[2][224];
+ 
+ 
+ 
+@@ -269,6 +278,7 @@ static uint32_t *spriteram_32bit;
+  *************************************/
+ 
+ static TILE_GET_INFO( get_tile_info );
++static TIMER_CALLBACK( update_sprites );
+ static void sprite_erase_buffer(void);
+ static void sprite_swap_buffers(void);
+ static void sprite_render_list(running_machine *machine);
+@@ -282,6 +292,55 @@ static void sprite_render_list(running_machine *machine);
+  *
+  *************************************/
+ 
++static STATE_PRESAVE( segas32_video_presave )
++{
++	int y;
++
++	/* update_background() always fills whole rows of 320 or 416 pixels, so two pixels describe a row */
++	for (y = 0; y < 224; y++)
++	{
++		uint16_t *src = BITMAP_ADDR16(layer_data[MIXER_LAYER_BACKGROUND].bitmap, y, 0);
++		background_edges[0][y] = src[0];
++		background_edges[1][y] = src[415];
++	}
++}
++
++
++static STATE_POSTLOAD( segas32_video_postload )
++{
++	int swapped = sprite_buffers_swapped ? 1 : 0;
++	int x, y, offs;
++
++	/* point the sprite layers at the right frame buffers */
++	layer_data[MIXER_LAYER_SPRITES] = sprite_buffer[0 + swapped];
++	layer_data[MIXER_LAYER_SPRITES_2] = sprite_buffer[1 - swapped];
++	if (is_multi32)
++	{
++		layer_data[MIXER_LAYER_MULTISPR] = sprite_buffer[2 + swapped];
++		layer_data[MIXER_LAYER_MULTISPR_2] = sprite_buffer[3 - swapped];
++	}
++
++	/* rebuild the background layer, which is only redrawn where its color changes */
++	for (y = 0; y < 224; y++)
++	{
++		uint16_t *dst = BITMAP_ADDR16(layer_data[MIXER_LAYER_BACKGROUND].bitmap, y, 0);
++		for (x = 0; x < 320; x++)
++			dst[x] = background_edges[0][y];
++		for ( ; x < 416; x++)
++			dst[x] = background_edges[1][y];
++	}
++
++	/* rebuild the 32-bit copy of spriteram; multi32 cannot derive it and saves it instead */
++	if (!is_multi32)
++		for (offs = 0; offs < 0x20000/4; offs++)
++			spriteram_32bit[offs] =
++				((system32_spriteram[offs*2+1] >> 8 ) & 0x000000ff) |
++				((system32_spriteram[offs*2+1] << 8 ) & 0x0000ff00) |
++				((system32_spriteram[offs*2+0] << 8 ) & 0x00ff0000) |
++				((system32_spriteram[offs*2+0] << 24) & 0xff000000);
++}
++
++
+ static void common_start(running_machine *machine, int multi32)
+ {
+ 	int tmap;
+@@ -290,7 +349,7 @@ static void common_start(running_machine *machine, int multi32)
+ 	is_multi32 = multi32;
+ 
+ 	/* allocate a copy of spriteram in 32-bit format */
+-	spriteram_32bit = auto_alloc_array(machine, uint32_t, 0x20000/4);
++	spriteram_32bit = auto_alloc_array_clear(machine, uint32_t, 0x20000/4);
+ 
+ 	/* allocate the tilemap cache */
+ 	cache_head = NULL;
+@@ -322,6 +381,40 @@ static void common_start(running_machine *machine, int multi32)
+ 
+ 	/* initialize videoram */
+ 	system32_videoram[0x1ff00/2] = 0x8000;
++
++	/* remember the sprite buffers in their unswapped order */
++	sprite_buffer[0] = layer_data[MIXER_LAYER_SPRITES];
++	sprite_buffer[1] = layer_data[MIXER_LAYER_SPRITES_2];
++	if (multi32)
++	{
++		sprite_buffer[2] = layer_data[MIXER_LAYER_MULTISPR];
++		sprite_buffer[3] = layer_data[MIXER_LAYER_MULTISPR_2];
++	}
++	sprite_buffers_swapped = 0;
++
++	/* allocate the timer for the automatic sprite rendering */
++	update_sprites_timer = timer_alloc(machine, update_sprites, NULL);
++
++	/* register for save states */
++	state_save_register_global_array(machine, system32_displayenable);
++	state_save_register_global(machine, system32_tilebank_external);
++	state_save_register_global_2d_array(machine, mixer_control);
++	state_save_register_global(machine, sprite_render_count);
++	state_save_register_global_array(machine, sprite_control_latched);
++	state_save_register_global_array(machine, sprite_control);
++	state_save_register_global(machine, sprite_buffers_swapped);
++	state_save_register_global_2d_array(machine, background_edges);
++
++	/* the sprite buffers are drawn a frame ahead and can stay up for several frames */
++	for (tmap = 0; tmap < 2 + 2 * multi32; tmap++)
++		state_save_register_item_bitmap(machine, "segas32", NULL, tmap, sprite_buffer[tmap].bitmap);
++
++	/* multi32_spriteram_w only ever writes the first half of this */
++	if (multi32)
++		state_save_register_global_pointer(machine, spriteram_32bit, 0x10000/4);
++
++	state_save_register_presave(machine, segas32_video_presave, NULL);
++	state_save_register_postload(machine, segas32_video_postload, NULL);
+ }
+ 
+ 
+@@ -373,7 +466,7 @@ void system32_set_vblank(running_machine *machine, int state)
+ {
+ 	/* at the end of VBLANK is when automatic sprite rendering happens */
+ 	if (!state)
+-		timer_set(machine, ATTOTIME_IN_USEC(50), NULL, 1, update_sprites);
++		timer_adjust_oneshot(update_sprites_timer, ATTOTIME_IN_USEC(50), 1);
+ }
+ 
+ 
+@@ -583,7 +676,7 @@ READ16_HANDLER( system32_sprite_control_r )
+ 			/*  D1 : Seems to be '1' only during an erase in progress, this
+                      occurs very briefly though.
+                 D0 : Selected frame buffer (0= A, 1= B) */
+-			return 0xfffc | (int)(layer_data[MIXER_LAYER_SPRITES].bitmap < layer_data[MIXER_LAYER_SPRITES_2].bitmap);
++			return 0xfffc | (sprite_buffers_swapped ? 0 : 1);
+ 
+ 		case 1:
+ 			/*  D1 : ?
+@@ -1588,6 +1681,7 @@ static void sprite_swap_buffers(void)
+ 		layer_data[MIXER_LAYER_MULTISPR] = layer_data[MIXER_LAYER_MULTISPR_2];
+ 		layer_data[MIXER_LAYER_MULTISPR_2] = temp;
+ 	}
++	sprite_buffers_swapped ^= 1;
+ 
+ 	/* latch any pending info */
+ 	memcpy(sprite_control_latched, sprite_control, sizeof(sprite_control_latched));
+diff --git a/src/mame/video/st0016.c b/src/mame/video/st0016.c
+index 7bb141f..6dfc61e 100644
+--- a/src/mame/video/st0016.c
++++ b/src/mame/video/st0016.c
+@@ -424,6 +424,19 @@ static void draw_sprites(running_machine *machine, bitmap_t *bitmap, const recta
+ }
+ 
+ 
++static STATE_POSTLOAD( st0016_postload )
++{
++	gfx_element *gfx = machine->gfx[st0016_ramgfx];
++
++	/* the characters are decoded from RAM, so all of them must be decoded again */
++	memset(gfx->dirty, 1, gfx->total_elements);
++	gfx->dirtyseq++;
++
++	/* restore the ROM bank (macs_cart_slot is always 0 on the non-MACS games) */
++	memory_set_bankptr(machine, "bank1", memory_region(machine, "maincpu") + (st0016_rom_bank * 0x4000) + 0x10000 + macs_cart_slot * 0x400000);
++}
++
++
+ void st0016_save_init(running_machine *machine)
+ {
+ 	state_save_register_global(machine, st0016_spr_bank);
+@@ -435,6 +448,7 @@ void st0016_save_init(running_machine *machine)
+ 	state_save_register_global_pointer(machine, st0016_charram, ST0016_MAX_CHAR_BANK*ST0016_CHAR_BANK_SIZE);
+ 	state_save_register_global_pointer(machine, st0016_paletteram, ST0016_MAX_PAL_BANK*ST0016_PAL_BANK_SIZE);
+ 	state_save_register_global_pointer(machine, st0016_spriteram, ST0016_MAX_SPR_BANK*ST0016_SPR_BANK_SIZE);
++	state_save_register_postload(machine, st0016_postload, NULL);
+ }
+ 
+ 
+diff --git a/src/mame/video/taitoic.c b/src/mame/video/taitoic.c
+index 28079e8..3156a06 100644
+--- a/src/mame/video/taitoic.c
++++ b/src/mame/video/taitoic.c
+@@ -2151,6 +2151,9 @@ static STATE_POSTLOAD( tc0100scn_postload )
+ 	tc0100scn_set_layer_ptrs(tc0100scn);
+ 	tc0100scn_restore_scroll(tc0100scn);
+ 
++	/* the text characters are in RAM, at a place that depends on the width */
++	gfx_element_set_source(machine->gfx[tc0100scn->tx_gfx], (uint8_t *)tc0100scn->char_ram);
++
+ 	tilemap_mark_all_tiles_dirty(tc0100scn->tilemap[0][0]);
+ 	tilemap_mark_all_tiles_dirty(tc0100scn->tilemap[1][0]);
+ 	tilemap_mark_all_tiles_dirty(tc0100scn->tilemap[2][0]);
+@@ -3566,54 +3569,31 @@ READ8_DEVICE_HANDLER( tc0480scp_pri_reg_r )
+ static STATE_POSTLOAD( tc0480scp_postload )
+ {
+ 	tc0480scp_state *tc0480scp = (tc0480scp_state *)param;
+-	int reg;
+-	int flip = tc0480scp->ctrl[0xf] & 0x40;
+-
+-	tc0480scp_set_layer_ptrs(tc0480scp);
+-
+-	tilemap_set_flip(tc0480scp->tilemap[0][0], flip);
+-	tilemap_set_flip(tc0480scp->tilemap[1][0], flip);
+-	tilemap_set_flip(tc0480scp->tilemap[2][0], flip);
+-	tilemap_set_flip(tc0480scp->tilemap[3][0], flip);
+-	tilemap_set_flip(tc0480scp->tilemap[4][0], flip);
+-
+-	tilemap_set_flip(tc0480scp->tilemap[0][1], flip);
+-	tilemap_set_flip(tc0480scp->tilemap[1][1], flip);
+-	tilemap_set_flip(tc0480scp->tilemap[2][1], flip);
+-	tilemap_set_flip(tc0480scp->tilemap[3][1], flip);
+-	tilemap_set_flip(tc0480scp->tilemap[4][1], flip);
+-
+-	reg = tc0480scp->ctrl[0];
+-	if (!flip)  reg = -reg;
+-	tc0480scp->bgscrollx[0] = reg;
+-
+-	reg = tc0480scp->ctrl[1] + 4;
+-	if (!flip)  reg = -reg;
+-	tc0480scp->bgscrollx[1] = reg;
+-
+-	reg = tc0480scp->ctrl[2] + 8;
+-	if (!flip)  reg = -reg;
+-	tc0480scp->bgscrollx[2] = reg;
++	int flip, layer;
++	uint16_t reg;
+ 
+-	reg = tc0480scp->ctrl[3] + 12;
+-	if (!flip)  reg = -reg;
+-	tc0480scp->bgscrollx[3] = reg;
++	/* this has to give the same values as tc0480scp_ctrl_word_w */
++	tc0480scp->pri_reg = tc0480scp->ctrl[0x0f];
++	flip = (tc0480scp->pri_reg & 0x40) ? (TILEMAP_FLIPX | TILEMAP_FLIPY) : 0;
+ 
+-	reg = tc0480scp->ctrl[4];
+-	if (!flip)  reg = -reg;
+-	tc0480scp->bgscrolly[0] = reg;
++	tc0480scp_set_layer_ptrs(tc0480scp);
+ 
+-	reg = tc0480scp->ctrl[5];
+-	if (!flip)  reg = -reg;
+-	tc0480scp->bgscrolly[1] = reg;
++	for (layer = 0; layer < 5; layer++)
++	{
++		tilemap_set_flip(tc0480scp->tilemap[layer][0], flip);
++		tilemap_set_flip(tc0480scp->tilemap[layer][1], flip);
++	}
+ 
+-	reg = tc0480scp->ctrl[6];
+-	if (!flip)  reg = -reg;
+-	tc0480scp->bgscrolly[2] = reg;
++	for (layer = 0; layer < 4; layer++)
++	{
++		reg = tc0480scp->ctrl[layer] + 4 * layer;
++		if (!flip)	reg = -reg;
++		tc0480scp->bgscrollx[layer] = reg;
+ 
+-	reg = tc0480scp->ctrl[7];
+-	if (!flip)  reg = -reg;
+-	tc0480scp->bgscrolly[3] = reg;
++		reg = tc0480scp->ctrl[4 + layer];
++		if (flip)	reg = -reg;
++		tc0480scp->bgscrolly[layer] = reg;
++	}
+ 
+ 	reg = tc0480scp->ctrl[0x0c];
+ 	if (!flip)	reg -= tc0480scp->text_xoffs;
+@@ -3626,6 +3606,9 @@ static STATE_POSTLOAD( tc0480scp_postload )
+ 	if (flip)	reg += tc0480scp->text_yoffs;
+ 	tilemap_set_scrolly(tc0480scp->tilemap[4][0], 0, -reg);
+ 	tilemap_set_scrolly(tc0480scp->tilemap[4][1], 0, -reg);
++
++	/* the text characters are in RAM */
++	gfx_element_set_source(machine->gfx[tc0480scp->tx_gfx], (uint8_t *)tc0480scp->char_ram);
+ }
+ 
+ /*****************************************************************************
+diff --git a/src/mame/video/tmnt.c b/src/mame/video/tmnt.c
+index f494904..40f7d5b 100644
+--- a/src/mame/video/tmnt.c
++++ b/src/mame/video/tmnt.c
+@@ -270,6 +270,19 @@ VIDEO_START( lgtnfght )	/* also tmnt2, ssriders */
+ 	state_save_register_global(machine, state->lasten);
+ }
+ 
++static int glfgreat_roz_bank_drawn;	/* the bank roz_tilemap was last told about; drawing its 8192x8192 pixels takes many frames */
++
++static STATE_POSTLOAD( glfgreat_postload )
++{
++	tmnt_state *state = (tmnt_state *)machine->driver_data;
++
++	if (glfgreat_roz_bank_drawn != state->glfgreat_roz_rom_bank)
++	{
++		glfgreat_roz_bank_drawn = state->glfgreat_roz_rom_bank;
++		tilemap_mark_all_tiles_dirty(state->roz_tilemap);
++	}
++}
++
+ VIDEO_START( glfgreat )
+ {
+ 	tmnt_state *state = (tmnt_state *)machine->driver_data;
+@@ -277,12 +290,15 @@ VIDEO_START( glfgreat )
+ 	state->roz_tilemap = tilemap_create(machine, glfgreat_get_roz_tile_info, tilemap_scan_rows, 16, 16, 512, 512);
+ 	tilemap_set_transparent_pen(state->roz_tilemap,0);
+ 
+-	state->glfgreat_roz_rom_bank = 0;
++	state->glfgreat_roz_rom_bank = glfgreat_roz_bank_drawn = 0;
++	tilemap_set_keep_on_load(state->roz_tilemap, TRUE);
++	state_save_register_postload(machine, glfgreat_postload, NULL);
+ 	state->glfgreat_roz_char_bank = 0;
+ 	state->glfgreat_roz_rom_mode = 0;
+ 	state_save_register_global(machine, state->glfgreat_roz_rom_bank);
+ 	state_save_register_global(machine, state->glfgreat_roz_char_bank);
+ 	state_save_register_global(machine, state->glfgreat_roz_rom_mode);
++	state_save_register_global(machine, state->glfgreat_pixel);
+ }
+ 
+ VIDEO_START( prmrsocr )
+@@ -447,7 +463,7 @@ WRITE16_HANDLER( glfgreat_122000_w )
+ 		/* bit 5 = 53596 tile rom bank selection */
+ 		if (state->glfgreat_roz_rom_bank != (data & 0x20) >> 5)
+ 		{
+-			state->glfgreat_roz_rom_bank = (data & 0x20) >> 5;
++			state->glfgreat_roz_rom_bank = glfgreat_roz_bank_drawn = (data & 0x20) >> 5;
+ 			tilemap_mark_all_tiles_dirty(state->roz_tilemap);
+ 		}
+ 
+diff --git a/src/mame/video/vicdual.c b/src/mame/video/vicdual.c
+index d20f853..87f6739 100644
+--- a/src/mame/video/vicdual.c
++++ b/src/mame/video/vicdual.c
+@@ -31,6 +31,12 @@ WRITE8_HANDLER( vicdual_palette_bank_w )
+ }
+ 
+ 
++VIDEO_START( vicdual )
++{
++	state_save_register_global(machine, palette_bank);
++}
++
++
+ VIDEO_UPDATE( vicdual_bw )
+ {
+ 	uint8_t x = 0;
+diff --git a/src/mame/video/ygv608.c b/src/mame/video/ygv608.c
+index 0ce9365..d0e4f9c 100644
+--- a/src/mame/video/ygv608.c
++++ b/src/mame/video/ygv608.c
+@@ -50,6 +50,10 @@ static tilemap_t *tilemap_A = NULL;
+ static tilemap_t *tilemap_B = NULL;
+ static bitmap_t *work_bitmap = NULL;
+ 
++/* position inside the byte sequences of ports #0 and #3, for reads and writes */
++static int read_p0_state, read_p3_state, read_name_base;
++static int write_p0_state, write_p3_state, write_name_base;
++
+ static void HandleYGV608Reset( running_machine *machine );
+ static void HandleRomTransfers( running_machine *machine );
+ static void SetPreShortcuts( int reg, int data );
+@@ -479,7 +483,9 @@ static STATE_POSTLOAD( ygv608_postload )
+ 	ygv608.screen_resize = 1;
+ 	ygv608.tilemap_resize = 1;
+ 
+-	for(i = 0; i < 50; i++)
++	/* #0 and #1 are only wrapped to the page size when they are written,
++       and the page size known here is still the one from before the load */
++	for(i = 2; i < 50; i++)
+ 		SetPostShortcuts(machine, i);
+ }
+ 
+@@ -491,6 +497,12 @@ static void ygv608_register_state_save(running_machine *machine)
+ 	state_save_register_item_array(machine, "ygv608", NULL, 0, ygv608.sprite_attribute_table.b);
+ 	state_save_register_item_2d_array(machine, "ygv608", NULL, 0, ygv608.scroll_data_table);
+ 	state_save_register_item_2d_array(machine, "ygv608", NULL, 0, ygv608.colour_palette);
++	state_save_register_item(machine, "ygv608", NULL, 0, read_p0_state);
++	state_save_register_item(machine, "ygv608", NULL, 0, read_p3_state);
++	state_save_register_item(machine, "ygv608", NULL, 0, read_name_base);
++	state_save_register_item(machine, "ygv608", NULL, 0, write_p0_state);
++	state_save_register_item(machine, "ygv608", NULL, 0, write_p3_state);
++	state_save_register_item(machine, "ygv608", NULL, 0, write_name_base);
+ 
+ 	state_save_register_postload(machine, ygv608_postload, NULL);
+ }
+@@ -933,9 +945,9 @@ VIDEO_UPDATE( ygv608 )
+ 
+ READ16_HANDLER( ygv608_r )
+ {
+-	static int p0_state = 0;
+-	static int p3_state = 0;
+-	static int pattern_name_base = 0;  /* pattern name table base address */
++	int &p0_state = read_p0_state;
++	int &p3_state = read_p3_state;
++	int &pattern_name_base = read_name_base;  /* pattern name table base address */
+ 	int pn=0;
+ 	uint16_t  data = 0;
+ 
+@@ -1089,9 +1101,9 @@ READ16_HANDLER( ygv608_r )
+ 
+ WRITE16_HANDLER( ygv608_w )
+ {
+-	static int p0_state = 0;
+-	static int p3_state = 0;
+-	static int pattern_name_base = 0;  /* pattern name table base address */
++	int &p0_state = write_p0_state;
++	int &p3_state = write_p3_state;
++	int &pattern_name_base = write_name_base;  /* pattern name table base address */
+ 	int pn=0;
+ 
+ 	data = ( data >> 8 ) & 0xff;

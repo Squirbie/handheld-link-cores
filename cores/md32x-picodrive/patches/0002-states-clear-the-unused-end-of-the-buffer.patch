@@ -1,0 +1,23 @@
+Savestates: clear the unused end of the buffer
+
+retro_serialize_size() has room for 32X, so a plain Mega Drive state only fills about a fifth of the
+buffer and the rest kept whatever was in it before. RetroArch hands out cleared buffers, but another
+frontend may not, and then two states of the same frame differ (a hash over the whole buffer, file
+sizes after compression). The states themselves and their size are unchanged.
+
+diff --git a/platform/libretro/libretro.c b/platform/libretro/libretro.c
+index 52cb446b..c8be7453 100644
+--- a/platform/libretro/libretro.c
++++ b/platform/libretro/libretro.c
+@@ -924,6 +924,11 @@ bool retro_serialize(void *data, size_t size)
+ 
+    ret = PicoStateFP(&state, 1, NULL, state_write,
+       NULL, state_fseek);
++
++   /* the size told to the frontend has room for 32X, but most states are much
++    * shorter. Don't leave old contents of the buffer in the rest of it */
++   if (ret == 0 && state.pos < size)
++      memset(state.save_buf + state.pos, 0, size - state.pos);
+    return ret == 0;
+ }
+ 

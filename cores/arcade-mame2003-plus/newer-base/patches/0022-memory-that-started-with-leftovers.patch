@@ -1,0 +1,68 @@
+States that are the same in every run: memory that started with leftovers
+
+libretro/mame2003-plus-libretro 1f12287 (2026-12-27, PR #2264), without its changes to discrete.c and to Pit and Run / Jump Kun. The 93C46 EEPROM of
+simpl156.c (Chain Reaction, Charlie Ninja, Magical Drop, Osman) holds 0x80 bytes but 0x100 were loaded,
+half of it from the stack or past the end of the default. The voices of the BSMT2000 (Battletoads), the
+CPU contexts and the memory regions start cleared.
+
+diff --git a/src/common.c b/src/common.c
+--- a/src/common.c
++++ b/src/common.c
+@@ -625,11 +625,7 @@ size_t memory_region_length(int num)
+    other memory, or a state cannot tell which of the two it means (extra_presave in state.c) */
+ static UINT8 *region_alloc(size_t length)
+ {
+-	UINT8 *base = malloc(length + 16);
+-
+-	if (base)
+-		memset(base + length, 0, 16);
+-	return base;
++	return calloc(1, length + 16);
+ }
+ 
+ /*-------------------------------------------------
+diff --git a/src/cpuintrf.c b/src/cpuintrf.c
+--- a/src/cpuintrf.c
++++ b/src/cpuintrf.c
+@@ -909,7 +909,7 @@ int cpuintrf_init_cpu(int cpunum, int cputype)
+ 	}
+ 
+ 	/* allocate a context buffer for the CPU */
+-	cpu[cpunum].context = malloc(size);
++	cpu[cpunum].context = calloc(1, size);
+ 	if (cpu[cpunum].context == NULL)
+ 	{
+ 		/* that's really bad :( */
+diff --git a/src/drivers/simpl156.c b/src/drivers/simpl156.c
+--- a/src/drivers/simpl156.c
++++ b/src/drivers/simpl156.c
+@@ -709,7 +709,7 @@ static NVRAM_HANDLER( simpl156 )
+ 				data8_t eeprom_data[0x100]; /* lazy*/
+ 				memcpy (eeprom_data, simpl156_default_eeprom, 0x80);
+ 
+-				EEPROM_set_data(eeprom_data,0x100);
++				EEPROM_set_data(eeprom_data,0x80);
+ 			}
+ 		}
+ 	}
+@@ -727,7 +727,7 @@ static NVRAM_HANDLER( prtytime )
+ 		else
+ 		{
+ 			if (simpl156_default_eeprom)	/* Set the EEPROM to Factory Defaults */
+-				EEPROM_set_data(simpl156_default_eeprom,0x100);
++				EEPROM_set_data(simpl156_default_eeprom,0x80);
+ 		}
+ 	}
+ }
+diff --git a/src/sound/bsmt2000.c b/src/sound/bsmt2000.c
+--- a/src/sound/bsmt2000.c
++++ b/src/sound/bsmt2000.c
+@@ -373,7 +373,7 @@ int BSMT2000_sh_start(const struct MachineSound *msound)
+ 	{
+ 		/* allocate the voices */
+ 		bsmt2000[i].voices = intf->voices[i];
+-		bsmt2000[i].voice = malloc(bsmt2000[i].voices * sizeof(struct BSMT2000Voice));
++		bsmt2000[i].voice = calloc(bsmt2000[i].voices, sizeof(struct BSMT2000Voice));
+ 		if (!bsmt2000[i].voice)
+ 			return 1;
+ 

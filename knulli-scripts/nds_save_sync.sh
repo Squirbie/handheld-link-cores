@@ -10,6 +10,9 @@
 #   2026-11-24 b: the ppsspp.ini fallback is skipped on builds whose launcher cannot read that file (Python 3.12 or newer with a
 #   configgen ppssppConfig.py that still calls readfp, so the file is rewritten from scratch on every launch and only holds the
 #   previous game's value). Before, a single-player PSP game started right after an ad-hoc game was reported as ad-hoc.
+#   2026-12-29: saves are put back through hb_cp (written next to the target, compared, then swapped in), so a full card or a
+#   power cut no longer leaves half a file. FBNeo: when RetroArch keeps the guest's files in <system>/.netplay/, your own
+#   .nv/.fs are left alone. Before, they went back to how they were when the game started, records set in between included.
 # ES 게임 시작/종료 훅 (scripts/ 폴더에는 실행 파일이 하나만 있어야 함: exFAT이라 모든 파일이 실행돼서)
 # (11/23) 지난 판 도우미 끄기: 예전엔 끌 때마다 pkill -f 로 프로세스 전체(250개 안팎)를 훑음(한 번 0.06~0.07초 · 켤 때 3번 · 끌 때 2번).
 #   이제 띄울 때 적어 둔 번호(/tmp/hb_hook_pids — 램 · 부팅마다 새로)로 바로 끔. 그 번호의 명령 줄에 같은 글이 있을 때만(번호 재사용 막기).
@@ -25,6 +28,13 @@ hb_kill() {   # $1 = 번호 파일 이름 · $2 = 명령 줄에 든 글(예전 p
   if [ ! -e "$HB_PIDS/$1.on" ]; then
     pkill -f "$2" 2>/dev/null; : > "$HB_PIDS/$1.on" 2>/dev/null
   fi
+}
+# (12/29) 세이브 안전 복사 $1 → $2(4 · 16 · 23번): 옆에 새 파일로 다 쓰고 · 카드에 확정하고 · 원본과 견준 뒤에만 바꿔치기.
+#   쓰다 끊기거나 카드가 꽉 차면 $2 는 그대로 두고 실패로 끝남(예전 cp 는 반쯤 쓴 파일이 남아 다음에 켤 때도 그대로 쓰였음).
+hb_cp() {
+  cp -p "$1" "$2.hbtmp" 2>/dev/null; sync "$2.hbtmp" 2>/dev/null
+  cmp -s "$1" "$2.hbtmp" && mv -f "$2.hbtmp" "$2" 2>/dev/null && return 0
+  rm -f "$2.hbtmp" 2>/dev/null; return 1
 }
 # 20) 각자 세이브(10/21 4판): 시작 때 지난 거래(강제 종료 · 배터리로 끝난 판의 중간 저장 포함)를 먼저 마무리하고 램만 정리,
 #     끝날 때 이번 판 2P 결과를 확인해 자기 1P 세이브에 씀(표 · 롬 CRC · 2P 확인 · CRC32 · SHA-256 · 원본 그대로일 때만).
@@ -89,7 +99,7 @@ if [ "$1" = "gameStart" ]; then
     [ -e $HB_PIDS/fw55355.ok ] || { { iptables -C INPUT -p udp --dport 55355 ! -i lo -j DROP 2>/dev/null || iptables -I INPUT -p udp --dport 55355 ! -i lo -j DROP 2>/dev/null; } && : > $HB_PIDS/fw55355.ok; }
     n="${5##*/}"; n="${n%.*}"; s="/userdata/saves/$2/$n.srm"; b="/userdata/saves/.netplay_backup/$2/$n.srm.bak"
     if [ -f "$b" ] && [ -f "$s" ] && [ ! -s "$s" ]; then
-      cp -f "$b" "$s" && echo "$(date '+%F %T') restored $s from $b" >> /userdata/system/logs/netplay_sram_flush.log
+      hb_cp "$b" "$s" && echo "$(date '+%F %T') restored $s from $b" >> /userdata/system/logs/netplay_sram_flush.log
     fi
     nohup python3 /userdata/system/claude/netplay_sram_flush.py "$4" "$2" "$5" >> /userdata/system/logs/netplay_sram_flush.log 2>&1 < /dev/null &
     echo $! > $HB_PIDS/npflush
@@ -324,7 +334,7 @@ if [ "$1" = "gameStart" ] && [ "$2" = "psx" ]; then
   esac
   s=/userdata/saves/psx
   if [ -n "$pv" ] && [ ! -e "$s/$n.srm" ] && [ -s "$s/$pv.srm" ]; then
-    cp "$s/$pv.srm" "$s/$n.srm" && echo "$(date '+%m-%d %H:%M') $pv → $n 메모리카드 복사" >> /userdata/system/logs/hb_memcard_carry.log
+    hb_cp "$s/$pv.srm" "$s/$n.srm" && echo "$(date '+%m-%d %H:%M') $pv → $n 메모리카드 복사" >> /userdata/system/logs/hb_memcard_carry.log
   fi
 fi
 # 21) Beetle NeoPop Dual(네오지오 포켓 두 대를 한 에뮬에서 돌림, 10/21): 통신 케이블로 같이하는 NGP 게임만 게임별로 이 코어를 씀
@@ -365,6 +375,22 @@ if [ "$1" = "gameStart" ] && [ "$4" = "genesisplusgx_gg_dual" ]; then
   n="${5##*/}"; n="${n%.*}"; d="/userdata/system/configs/retroarch/config/Genesis Plus GX GG Dual"
   mkdir -p "$d" && printf 'gg_dual_screen = "%s"\ngg_dual_link = "on"\n' "$m" > "$d/$n.opt"
 fi
+# 26) (2026-12-27) 화면 두 개를 이어 붙인 오락실 기계(orunners · scross · titlef): cores/arcade-fbneo 의 소스 패치 fixes/0014 가 든
+#     FBNeo(새 판 fbneo2026)에서만 뜻이 있음. 같이하기에서 방장은 왼쪽 자리에 앉으므로, 손님이면 켤 때 이 게임 전용 설정(.opt)의 Shown_Screens 를
+#     Right 로 적고 손님이 아니면 Both 로 되돌림. 게임 전용 .opt 가 없으면 아무것도 안 함. harddunk 는 1P~3P 가 모두 왼쪽 화면이라 뺌.
+if [ "$1" = "gameStart" ] && { [ "$4" = "fbneo" ] || [ "$4" = "fbneo2026" ]; }; then
+  n="${5##*/}"; n="${n%.*}"
+  case "$n" in orunners|scross|titlef)
+    m=Both; c="$(tr '\0' ' ' < /proc/$PPID/cmdline 2>/dev/null)"
+    case "$c" in *emulatorlauncher*) ;; *) c="$(for p in /proc/[0-9]*; do tr '\0' ' ' < "$p/cmdline" 2>/dev/null; echo; done | grep emulatorlauncher)" ;; esac
+    case "$c" in *"-netplaymode client"*) m=Right ;; esac
+    [ -f /tmp/hb_joinask.json ] && m=Right     # 17번 창에서 '같이'(손님)를 골랐음
+    d="/userdata/system/configs/retroarch/config/FinalBurn Neo"; k="fbneo-dipswitch-$n-Shown_Screens"
+    if [ -s "$d/$n.opt" ]; then
+      grep -v "^$k " "$d/$n.opt" > /tmp/hb_shown.opt; printf '%s = "%s"\n' "$k" "$m" >> /tmp/hb_shown.opt; cat /tmp/hb_shown.opt > "$d/$n.opt"; rm -f /tmp/hb_shown.opt
+    fi ;;
+  esac
+fi
 # 25) (12/25) 상태가 큰 게임의 넷플레이가 붙자마자 끊기던 것: 방장은 손님에게 게임 상태를 한 번에 소켓 버퍼만큼(약 230KB)만 내보내고
 #     나머지는 손님을 기다리는 동안 안 보내다가 5초 뒤 스스로 끊음(레트로아크 1.22 · 개발판에서는 고쳐짐). 버퍼 처음 크기를 4MB 로 키워 한 번에 다 나가게.
 [ "$1" = "gameStart" ] && [ "$3" = "libretro" ] && echo "4096 4194304 8388608" > /proc/sys/net/ipv4/tcp_wmem 2>/dev/null
@@ -373,20 +399,27 @@ fi
 #     고친 FBNeo(9e31af94)는 EEPROM 을 넷플레이 상태에 실어 두 기기를 맞추므로, 손님 기기의 이 파일은 끝날 때 방장 것으로 써짐.
 #     → 켤 때 사본(.pre, 없던 파일은 .none) · netplay_sram_flush.py 가 손님(guest)을 보면 /tmp/hb_np_guest 에 롬 이름을 적음 ·
 #     끝날 때 그 표시가 이 롬이면 사본으로 되돌림(없던 파일은 지움). 방장 · 혼자는 그대로(사본만 지움). 사본 자리 saves/.netplay_backup/fbneo_guest/<기종>/
-if [ "$3" = "libretro" ] && [ "$4" = "fbneo" ]; then
-  n="${5##*/}"; n="${n%.*}"; d="/userdata/saves/$2/fbneo"; k="/userdata/saves/.netplay_backup/fbneo_guest/$2"
+#     (12/29) 레트로아크 1.22.2 는 손님(창 · 로비 · 게임 안 메뉴 모두)의 저장 자리를 saves/<기종>/.netplay 로 나눠서 FBNeo 도 .netplay/fbneo/ 에 씀
+#     → 그 폴더가 있으면 내 파일은 방장 것으로 바뀌지 않으니 사본도 안 만들고 되돌리지도 않음(되돌리면 혼자 하다가 메뉴로 들어간 판에서 그 전에 세운 내 기록이 옛것으로 돌아감).
+#     끝날 때까지 그 폴더가 안 생긴 때만 되돌리고, 되돌리기가 안 되면 사본을 <롬>.<nv|fs>.keep 으로 남김.
+if [ "$3" = "libretro" ] && { [ "$4" = "fbneo" ] || [ "$4" = "fbneo2026" ] || [ "$4" = "fbneo_mj" ]; }; then   # fbneo2026 = 새 판 · fbneo_mj = 마작 감싸개(속은 FBNeo 라 저장 자리가 같음)
+  n="${5##*/}"; n="${n%.*}"; d="/userdata/saves/$2/fbneo"; k="/userdata/saves/.netplay_backup/fbneo_guest/$2"; j="/userdata/saves/$2/.netplay/fbneo"
   if [ "$1" = "gameStart" ]; then
     rm -f /tmp/hb_np_guest; mkdir -p "$k"
     for e in nv fs; do
       rm -f "$k/$n.$e.pre" "$k/$n.$e.none"
-      if [ -f "$d/$n.$e" ]; then cp -p "$d/$n.$e" "$k/$n.$e.pre"; else : > "$k/$n.$e.none"; fi
+      [ -d "$j" ] && continue
+      if [ -f "$d/$n.$e" ]; then hb_cp "$d/$n.$e" "$k/$n.$e.pre"; else : > "$k/$n.$e.none"; fi
     done
   elif [ "$1" = "gameStop" ]; then
-    if [ "$(cat /tmp/hb_np_guest 2>/dev/null)" = "$n" ]; then
+    if [ "$(cat /tmp/hb_np_guest 2>/dev/null)" = "$n" ] && [ ! -d "$j" ]; then
+      m=restored
       for e in nv fs; do
-        if [ -f "$k/$n.$e.pre" ]; then cp -p "$k/$n.$e.pre" "$d/$n.$e"; elif [ -f "$k/$n.$e.none" ]; then rm -f "$d/$n.$e"; fi
+        if [ -f "$k/$n.$e.pre" ]; then
+          cmp -s "$k/$n.$e.pre" "$d/$n.$e" || hb_cp "$k/$n.$e.pre" "$d/$n.$e" || { mv -f "$k/$n.$e.pre" "$k/$n.$e.keep"; m="NOT restored (.keep)"; }
+        elif [ -f "$k/$n.$e.none" ]; then rm -f "$d/$n.$e"; fi
       done
-      sync; echo "$(date '+%F %T') fbneo guest: own .nv/.fs of $n restored" >> /userdata/system/logs/netplay_sram_flush.log
+      sync; echo "$(date '+%F %T') fbneo guest: own .nv/.fs of $n $m" >> /userdata/system/logs/netplay_sram_flush.log
     fi
     rm -f /tmp/hb_np_guest "$k/$n.nv.pre" "$k/$n.nv.none" "$k/$n.fs.pre" "$k/$n.fs.none"
   fi

@@ -75,6 +75,49 @@ static uint16_t pad, pad_prev;
 static unsigned hold_l, hold_r;
 static int key_cell = -1;             /* A 를 누르는 동안 누르는 칸 */
 
+/* 게임을 열거나 리셋할 때, 그리고 아래 꼬리가 없는 옛 상태를 읽었을 때: 처음 자리(N) · 아무 버튼도 안 누른 것으로 */
+static void mj_clear(void)
+{
+   cursor = NCELL - 1;
+   key_cell = -1;
+   pad = pad_prev = 0;
+   hold_l = hold_r = 0;
+   bar_timer = 0;
+}
+
+/* ---- 저장 상태의 꼬리(16바이트) ----
+ * 고른 칸과 눌린 버튼도 게임 입력이라 상태와 함께 다녀야 한다. 없으면 상태를 불러오거나 되감은 뒤에
+ * 게임은 그때로 돌아가는데 고른 칸은 지금 자리에 남아서, A 를 누르면 다른 패가 버려진다. */
+#define MJ_TAIL 16
+static const uint8_t mj_mark[4] = { 'M', 'J', 'P', '1' };
+
+static uint8_t hold_pack(unsigned h) { return (uint8_t)(h > 24 ? 19 + (h - 19) % 6 : h); }   /* 되풀이 박자는 그대로 */
+
+static void mj_tail_write(uint8_t *t)
+{
+   memset(t, 0, MJ_TAIL);
+   memcpy(t, mj_mark, 4);
+   t[4] = (uint8_t)cursor;
+   t[5] = (uint8_t)(key_cell + 1);
+   t[6] = (uint8_t)show_bar;
+   t[7] = (uint8_t)bar_timer;
+   t[8] = (uint8_t)(pad & 0xff);
+   t[9] = (uint8_t)(pad >> 8);
+   t[10] = hold_pack(hold_l);
+   t[11] = hold_pack(hold_r);
+}
+
+static void mj_tail_read(const uint8_t *t)
+{
+   cursor = t[4] < NCELL ? t[4] : NCELL - 1;
+   key_cell = t[5] <= NCELL ? (int)t[5] - 1 : -1;
+   show_bar = t[6] != 0;
+   bar_timer = t[7];
+   pad = pad_prev = (uint16_t)(t[8] | (t[9] << 8));
+   hold_l = t[10];
+   hold_r = t[11];
+}
+
 static int16_t pad_btn(unsigned id)
 {
    return fe_state ? fe_state(0, RETRO_DEVICE_JOYPAD, 0, id) : 0;
@@ -245,14 +288,37 @@ RETRO_API unsigned retro_api_version(void) { load_real(); return p_retro_api_ver
 RETRO_API void retro_get_system_info(struct retro_system_info *info) { load_real(); p_retro_get_system_info(info); }
 RETRO_API void retro_get_system_av_info(struct retro_system_av_info *info) { p_retro_get_system_av_info(info); }
 RETRO_API void retro_set_controller_port_device(unsigned port, unsigned device) { p_retro_set_controller_port_device(port, device); }
-RETRO_API void retro_reset(void) { p_retro_reset(); }
+RETRO_API void retro_reset(void) { mj_clear(); p_retro_reset(); }
 RETRO_API void retro_run(void) { p_retro_run(); }
-RETRO_API size_t retro_serialize_size(void) { return p_retro_serialize_size(); }
-RETRO_API bool retro_serialize(void *data, size_t size) { return p_retro_serialize(data, size); }
-RETRO_API bool retro_unserialize(const void *data, size_t size) { return p_retro_unserialize(data, size); }
+RETRO_API size_t retro_serialize_size(void)
+{
+   size_t n = p_retro_serialize_size();
+   return n ? n + MJ_TAIL : 0;
+}
+RETRO_API bool retro_serialize(void *data, size_t size)
+{
+   if (size < MJ_TAIL || !p_retro_serialize(data, size - MJ_TAIL))
+      return false;
+   mj_tail_write((uint8_t *)data + size - MJ_TAIL);
+   return true;
+}
+RETRO_API bool retro_unserialize(const void *data, size_t size)
+{
+   const uint8_t *t = (const uint8_t *)data + size - MJ_TAIL;
+   if (size < MJ_TAIL || memcmp(t, mj_mark, 4)) {   /* 꼬리가 없던 판이나 진짜 코어로 저장한 상태 */
+      if (!p_retro_unserialize(data, size))
+         return false;
+      mj_clear();
+      return true;
+   }
+   if (!p_retro_unserialize(data, size - MJ_TAIL))
+      return false;
+   mj_tail_read(t);
+   return true;
+}
 RETRO_API void retro_cheat_reset(void) { p_retro_cheat_reset(); }
 RETRO_API void retro_cheat_set(unsigned index, bool enabled, const char *code) { p_retro_cheat_set(index, enabled, code); }
-RETRO_API bool retro_load_game(const struct retro_game_info *game) { return p_retro_load_game(game); }
+RETRO_API bool retro_load_game(const struct retro_game_info *game) { mj_clear(); return p_retro_load_game(game); }
 RETRO_API bool retro_load_game_special(unsigned type, const struct retro_game_info *info, size_t num) { return p_retro_load_game_special(type, info, num); }
 RETRO_API void retro_unload_game(void) { p_retro_unload_game(); }
 RETRO_API unsigned retro_get_region(void) { return p_retro_get_region(); }

@@ -1,0 +1,140 @@
+Cycle Warriors, Big Fight: the background is drawn as current MAME does it
+
+Vertical wraparound inside a page, the colour and priority bits of the tiles, and the road
+layer's colour bank. The ranking text of Cycle Warriors stayed on the screen for the whole game.
+
+diff --git a/src/vidhrdw/tatsumi.c b/src/vidhrdw/tatsumi.c
+index 1e74a09..b7c1bb1 100644
+--- a/src/vidhrdw/tatsumi.c
++++ b/src/vidhrdw/tatsumi.c
+@@ -954,45 +954,76 @@ last pixel of first road is really colour from 2nd road line? */
+ 	}
+ }
+ 
+-static void draw_bg(struct mame_bitmap *dst, const struct tilemap *src, const UINT16* scrollx, const UINT16* scrolly, const UINT16* tilemap_ram, int tile_bank, int xscroll_offset, int yscroll_offset, int xsize, int ysize)
++/* Drawn straight from the tile RAM, one scanline at a time, the way current MAME does it (tatsumi/cyclwarr.cpp):
++   - vertical wraparound inside a page: without it the ranking text of Cycle Warriors stays on screen for the whole game
++   - tile bits 12-13 colour, 14 opaque, 15 in front of the sprites; every layer but the text one uses the upper colour banks
++   - the Cycle Warriors road layer takes its colour bank from the scroll table */
++static void draw_bg(struct mame_bitmap *dst, const UINT16 *vram, int layer, int xscroll_offset, int width, int page_size, int is_road, int category)
+ {
+ 	/*
+ 		Each tile (0x4000 of them) has a lookup table in ROM to build an individual 3-bit palette
+ 		from sets of 8 bit palettes!  
+ 	*/
+-	const UINT8* tile_cluts = memory_region(REGION_GFX4);
+-	const struct mame_bitmap *src_bitmap = tilemap_get_pixmap(src);
+-	int src_y_mask=ysize-1;
+-	int src_x_mask=xsize-1;
+-	int tile_y_mask=(ysize/8)-1;
+-	int tile_x_mask=(xsize/8)-1;
+-	int tiles_per_x_line=(xsize/8);
+-	int x, y, p, pp, ppp;
++	const UINT8 *tile_cluts = memory_region(REGION_GFX4);
++	const struct GfxElement *gfx = Machine->gfx[1];
++	const UINT16 *scrollx = vram + ((layer & 1) ? 0x000 : 0x200);
++	const UINT16 *scrolly = scrollx + 0x100;
++	int height_mask = 0x8000 / width - 1;
++	int x, y;
+ 
+ 	for (y=0; y<240; y++)
+ 	{
+-		for (x=0; x<320; x++)
++		UINT32 *dest = (UINT32 *)dst->line[y];
++		int sy = scrolly[(scrollx[0] & 0x1000) ? 0 : y];
++		int sx = (scrollx[(scrollx[0] & 0x2000) ? 0 : y] & 0x7ff) + xscroll_offset;
++		int no_wrap = sy & 0x800;
++		int bank_colour = layer ? 4 : 0;
++		const UINT16 *row;
++
++		if (is_road && (sy & 0x8000))
+ 		{
+-			int src_x = x + scrollx[y] + xscroll_offset;
+-			int src_y = y + scrolly[y] + yscroll_offset;
+-			int tile_index = (((src_x>>3)&tile_x_mask) + (((src_y>>3)&tile_y_mask) * tiles_per_x_line));
+-			int bank = (tile_bank >> (((tilemap_ram[(tile_index+0x400)&0x7fff]&0xc00)>>10)*4))&0xf;
+-			int tile = (tilemap_ram[(tile_index+0x400)&0x7fff]&0x3ff) | (bank<<10);
+-
+-			/*p=*BITMAP_ADDR16(src_bitmap, src_y&src_y_mask, src_x&src_x_mask); */
+-			p = ((UINT16 *)src_bitmap->line[src_y&src_y_mask])[src_x&src_x_mask]; /* correct i think */
+-			pp=tile_cluts[tile*8 + (p&0x7)];
+-			ppp=pp + ((p&0x78)<<5);
+-
+-			if ((p&0x7)!=0 || ((p&0x7)==0 && (pp&0x7)!=0)) /* Not quite correct - some opaque pixels show as transparent */
+-			/*	*BITMAP_ADDR32(dst, y, x) = Machine->pens[ppp]; */
+-			/*plot_pixel(dst,y,x,Machine->pens[ppp]);*/ /* correct.?? */
+-            ((UINT32 *)dst->line[y])[x] = Machine->pens[ppp]; /* this seems correct */
++			bank_colour |= (sy >> 13) & 3;
++			no_wrap = 1;
++		}
++		sy = (sy & 0x7ff) + y;
++		if (!no_wrap && sy - scrolly[0xff] >= page_size)
++			sy -= page_size;
++		row = vram + ((sy >> 3) & height_mask) * width;
+ 
++		for (x = -(sx & 7); x < 320; x += 8)
++		{
++			int tile = row[((x + sx) >> 3) & (width - 1)];
++			int code, i, opaque;
++			const UINT8 *src, *clut;
++			const pen_t *pens;
++
++			if ((tile >> 15) != category)
++				continue;
++			code = ((tile & 0x3ff) | (((bigfight_a40000[0] >> (((tile & 0xc00) >> 10) * 4)) & 0xf) << 10)) % gfx->total_elements;
++			opaque = tile & 0x4000;
++			src = gfx->gfxdata + code * gfx->char_modulo + (sy & 7) * gfx->line_modulo;
++			clut = tile_cluts + code * 8;
++			pens = &Machine->pens[(((tile >> 12) & 3) | bank_colour) << 8];
++			for (i=0; i<8; i++)
++			{
++				int p = (gfx->flags & GFX_PACKED) ? ((src[i >> 1] >> ((i & 1) * 4)) & 7) : (src[i] & 7);
++				int pp = clut[p];
++				/* Transparent pixels are set by both the tile pixel data==0 AND colour palette & 7 == 0 */
++				if ((opaque || p || (pp & 7)) && x + i >= 0 && x + i < 320)
++					dest[x + i] = pens[pp];
++			}
+ 		}
+ 	}
+ }
+ 
++static void draw_bg_layers(struct mame_bitmap *bitmap, int width, int text_page_size, int has_road, int category)
++{
++	draw_bg(bitmap, cyclwarr_videoram1, 3, 8, width, 0x200, 0, category);
++	draw_bg(bitmap, cyclwarr_videoram1, 2, 8, width, 0x200, 0, category);
++	draw_bg(bitmap, cyclwarr_videoram0, 1, 8, 128, 0x200, has_road, category);
++	draw_bg(bitmap, cyclwarr_videoram0, 0, 0x10, width, text_page_size, 0, category);
++}
++
+ static void update_cluts(int fake_palette_offset, int object_base, int length)
+ {
+ 	/* Object palettes are build from a series of cluts stored in the object roms.
+@@ -1081,12 +1112,10 @@ VIDEO_UPDATE( cyclwarr )
+ 
+ 	fillbitmap(bitmap,Machine->pens[0],cliprect);
+ 
+-	draw_bg(bitmap, layer3, &cyclwarr_videoram1[0x000], &cyclwarr_videoram1[0x100], cyclwarr_videoram1, bigfight_a40000[0], 8, -0x80, 512, 4096);
+-	draw_bg(bitmap, layer2, &cyclwarr_videoram1[0x200], &cyclwarr_videoram1[0x300], cyclwarr_videoram1, bigfight_a40000[0], 8, -0x80, 512, 4096);
+-	draw_bg(bitmap, layer1, &cyclwarr_videoram0[0x000], &cyclwarr_videoram0[0x100], cyclwarr_videoram0, bigfight_a40000[0], 8, -0x40, 1024, 2048);
+ 	update_cluts(8192, 4096, 8192);
++	draw_bg_layers(bitmap, 64, 0x100, 1, 0);
+ 	draw_sprites(bitmap,cliprect,0,(tatsumi_sprite_control_ram[0xe0]&0x1000) ? 0x1000 : 0);
+-	draw_bg(bitmap, layer0, &cyclwarr_videoram0[0x200], &cyclwarr_videoram0[0x300], cyclwarr_videoram0, bigfight_a40000[0], 0x10, -0x80, 512, 4096); 
++	draw_bg_layers(bitmap, 64, 0x100, 1, 1);
+ 
+ }
+ 
+@@ -1103,11 +1132,9 @@ VIDEO_UPDATE( bigfight )
+ 	}
+ 
+ 	fillbitmap(bitmap,Machine->pens[0],cliprect);
+-	draw_bg(bitmap, layer3, &cyclwarr_videoram1[0x000], &cyclwarr_videoram1[0x100], cyclwarr_videoram1, bigfight_a40000[0], 8, -0x40, 1024, 2048);
+-	draw_bg(bitmap, layer2, &cyclwarr_videoram1[0x200], &cyclwarr_videoram1[0x300], cyclwarr_videoram1, bigfight_a40000[0], 8, -0x40, 1024, 2048);
+-	draw_bg(bitmap, layer1, &cyclwarr_videoram0[0x000], &cyclwarr_videoram0[0x100], cyclwarr_videoram0, bigfight_a40000[0], 8, -0x40, 1024, 2048);
+ 	update_cluts(8192, 4096, 8192);
++	draw_bg_layers(bitmap, 128, 0x200, 0, 0);
+ 	draw_sprites(bitmap,cliprect,0,(tatsumi_sprite_control_ram[0xe0]&0x1000) ? 0x1000 : 0);
+-	draw_bg(bitmap, layer0, &cyclwarr_videoram0[0x200], &cyclwarr_videoram0[0x300], cyclwarr_videoram0, bigfight_a40000[0], 0x10, -0x40, 1024, 2048);
++	draw_bg_layers(bitmap, 128, 0x200, 0, 1);
+ 
+ }

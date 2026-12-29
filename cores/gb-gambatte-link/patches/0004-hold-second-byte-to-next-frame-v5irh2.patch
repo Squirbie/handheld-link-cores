@@ -1,5 +1,5 @@
 Subject: Gambatte: hold the second byte of a run until the receiver has run into its next frame (v5irh2)
-Series-Step: 4/5 (gambatte link v5irh3)
+Series-Step: 4/6 (gambatte link v5irh4)
 Origin: hanbang (this project); record name hanbang_gb_v5irh2_from_v5irh.diff
 요약: 받는 쪽이 첫 바이트를 읽기 전에 같은 장 안에 둘째 바이트가 와 덮어쓰던 것(포켓몬 카드 GB2 "통신 오류")을 다음 장 반 틱까지 붙잡아 고침.
 

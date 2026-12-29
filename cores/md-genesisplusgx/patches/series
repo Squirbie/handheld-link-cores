@@ -1,0 +1,5 @@
+# Apply on libretro/Genesis-Plus-GX 302fe82fccbe2e036c3e13891db6513982a497ac in this order (git apply)
+# With patch, use: patch -p1 --binary
+0001-vdp-fifo-timing-during-dma.patch
+0002-netplay-complete-states-and-sound.patch
+0003-pause-button-in-the-state.patch

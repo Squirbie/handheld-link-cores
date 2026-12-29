@@ -1,0 +1,461 @@
+PS1 boards: flat textured polygons and sprites, 16 pixels at a time (arm64)
+
+Gamshara draws 1 to 1.8 million such pixels a frame. The pixels are the same as before;
+whatever does not fit takes the old path.
+
+diff --git a/src/vidhrdw/psx_vidhrdw.c b/src/vidhrdw/psx_vidhrdw.c
+index 4a3cda1..f5d203f 100644
+--- a/src/vidhrdw/psx_vidhrdw.c
++++ b/src/vidhrdw/psx_vidhrdw.c
+@@ -2236,6 +2236,389 @@ static void FlatPolygon( int n_points )
+ 	}
+ }
+ 
++#if PSX_TEXSPAN && defined( __aarch64__ ) && defined( __BYTE_ORDER__ ) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
++#define PSX_FLAT	1
++/*
++	Textured rectangles, sprites and the spans of flat textured polygons
++	(one colour for the whole primitive, 4 or 8-bit texture, no texture
++	window), 16 pixels at a time. The colour does not change, so for a
++	4-bit texture the 16 CLUT entries are shaded once, before drawing, and
++	each pixel is a table lookup; an 8-bit texture is taken when the shade
++	is 128 (its own colours). Semi-transparency adds the prepared colour to
++	the frame buffer with all three channels in one lane. The next rows are
++	prefetched and blocks without a pixel to draw do not touch the frame
++	buffer. Gamshara draws 1 to 1.8 million such pixels a frame.
++	The pixels are those of the shade and transparency tables. Whatever
++	does not fit (texture coordinates that wrap, the texture or the CLUT
++	inside the drawn area, the last rows of vram) returns 0 with nothing
++	drawn, and the caller uses the other code.
++*/
++struct psx_flat
++{
++	uint8x16_t c_lo, c_hi;	/* 4-bit: the colour to store, or to blend */
++	uint8x16_t c_op, c_bl;	/* 4-bit: 0xff for a visible entry, for a blended entry */
++	const UINT16 *clut;
++	int tp, mode;			/* mode: 0 opaque, 1 + abr semi-transparent */
++};
++
++static int psx_flat_setup( struct psx_flat *f, UINT32 tp, const UINT16 *clut, UINT32 r, UINT32 g, UINT32 b, int semi, UINT32 abr )
++{
++	if( m_n_twh != 256 || m_n_tww != 256 || m_n_twx != 0 || m_n_twy != 0 ||
++		tp > 1 || clut + ( tp == 0 ? 16 : 256 ) > m_p_vram + m_n_vram_size || r > 255 || g > 255 || b > 255 || ( tp == 1 && ( r != 0x80 || g != 0x80 || b != 0x80 ) ) )
++	{
++		return 0;
++	}
++	f->tp = tp;
++	f->clut = clut;
++	f->mode = semi ? 1 + ( abr & 3 ) : 0;
++	if( tp == 0 )
++	{
++		const uint16x8_t m5 = vdupq_n_u16( 0x1f );
++		uint16x8_t a_v[ 2 ], a_op[ 2 ], a_bl[ 2 ];
++		int i;
++		for( i = 0; i < 2; i++ )
++		{
++			const uint16x8_t c = vld1q_u16( clut + i * 8 );
++			const uint16x8_t cr = vshrq_n_u16( vmulq_n_u16( vandq_u16( c, m5 ), r ), 7 );
++			const uint16x8_t cg = vshrq_n_u16( vmulq_n_u16( vandq_u16( vshrq_n_u16( c, 5 ), m5 ), g ), 7 );
++			const uint16x8_t cb = vshrq_n_u16( vmulq_n_u16( vandq_u16( vshrq_n_u16( c, 10 ), m5 ), b ), 7 );
++			a_v[ i ] = vorrq_u16( vminq_u16( cr, m5 ), vorrq_u16( vshlq_n_u16( vminq_u16( cg, m5 ), 5 ), vshlq_n_u16( vminq_u16( cb, m5 ), 10 ) ) );
++			a_op[ i ] = vtstq_u16( c, c );
++			a_bl[ i ] = vdupq_n_u16( 0 );
++			if( semi )
++			{
++				/* 0: 0.5 x F, 1 and 2: 1.0 x F, 3: 0.25 x F, before the clamp */
++				const int16x8_t sh = vdupq_n_s16( abr == 0 ? -1 : abr == 3 ? -2 : 0 );
++				const uint16x8_t fr = vminq_u16( vshlq_u16( cr, sh ), m5 ), fg = vminq_u16( vshlq_u16( cg, sh ), m5 ), fb = vminq_u16( vshlq_u16( cb, sh ), m5 );
++				a_bl[ i ] = vtstq_u16( c, vdupq_n_u16( 0x8000 ) );
++				a_v[ i ] = vbslq_u16( a_bl[ i ], vorrq_u16( fr, vorrq_u16( vshlq_n_u16( fg, 5 ), vshlq_n_u16( fb, 10 ) ) ), a_v[ i ] );
++			}
++		}
++		f->c_lo = vcombine_u8( vmovn_u16( a_v[ 0 ] ), vmovn_u16( a_v[ 1 ] ) );
++		f->c_hi = vcombine_u8( vshrn_n_u16( a_v[ 0 ], 8 ), vshrn_n_u16( a_v[ 1 ], 8 ) );
++		f->c_op = vcombine_u8( vmovn_u16( a_op[ 0 ] ), vmovn_u16( a_op[ 1 ] ) );
++		f->c_bl = vcombine_u8( vmovn_u16( a_bl[ 0 ] ), vmovn_u16( a_bl[ 1 ] ) );
++	}
++	return 1;
++}
++
++/* 8 pixels: v the colours, op the visible ones, bl the blended ones */
++PSX_TS_ALWAYS void psx_flat_store( UINT16 *p_vram, uint16x8_t v, uint16x8_t op, uint16x8_t bl, const int mode )
++{
++	const uint16x8_t dst = vld1q_u16( p_vram );
++	if( mode != 0 )
++	{
++		uint16x8_t res;
++		if( mode == 3 )
++		{
++			/* 1.0 x B - 1.0 x F */
++			const uint16x8_t m_r = vdupq_n_u16( 0x001f ), m_g = vdupq_n_u16( 0x03e0 ), m_b = vdupq_n_u16( 0x7c00 );
++			res = vorrq_u16( vqsubq_u16( vandq_u16( dst, m_r ), vandq_u16( v, m_r ) ),
++				vorrq_u16( vqsubq_u16( vandq_u16( dst, m_g ), vandq_u16( v, m_g ) ),
++				vqsubq_u16( vandq_u16( dst, m_b ), vandq_u16( v, m_b ) ) ) );
++		}
++		else
++		{
++			/* B (or 0.5 x B) + F, each channel clamped to 31: the carry out of a channel is
++			   the lowest bit of the next one, once its own two lowest bits are taken off */
++			const uint16x8_t back = mode == 1 ? vandq_u16( vshrq_n_u16( dst, 1 ), vdupq_n_u16( 0x3def ) ) : vandq_u16( dst, vdupq_n_u16( 0x7fff ) );
++			const uint16x8_t sum = vaddq_u16( back, v );
++			const uint16x8_t carry = vandq_u16( vsubq_u16( sum, vandq_u16( veorq_u16( back, v ), vdupq_n_u16( 0x0421 ) ) ), vdupq_n_u16( 0x8420 ) );
++			res = vorrq_u16( vsubq_u16( sum, carry ), vsubq_u16( carry, vshrq_n_u16( carry, 5 ) ) );
++		}
++		v = vbslq_u16( bl, res, v );
++	}
++	vst1q_u16( p_vram, vbslq_u16( op, v, dst ) );
++}
++
++/*
++	n_h rows of n_w pixels from p_dst; the texture row starts at row, u is
++	16.16 stepped by du along the row, both go down one vram row at a time
++*/
++PSX_TS_ALWAYS void psx_flat_rows( const struct psx_flat *f, UINT16 *p_dst, const UINT16 *row, UINT32 u, INT32 du, INT32 n_w, INT32 n_h, const int tp, const int mode, const int step1 )
++{
++	static const UINT8 a_tail[ 32 ] =
++	{
++		0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
++		0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
++	};
++	static const UINT32 a_lane[ 4 ] = { 0, 1, 2, 3 };
++	const uint8x16_t m0f = vdupq_n_u8( 0x0f );
++	const uint8x16_t c_lo = f->c_lo, c_hi = f->c_hi, c_op = f->c_op, c_bl = f->c_bl;
++	const UINT16 *clut = f->clut;
++	const UINT32 n_stride = m_n_vram_width;
++	const uint32x4_t lane = vmulq_n_u32( vld1q_u32( a_lane ), du );
++
++	for( ; n_h > 0; n_h--, row += n_stride, p_dst += n_stride )
++	{
++		const UINT8 *p_tex = (const UINT8 *)row;
++		UINT16 *p_d = p_dst;
++		UINT32 n_u = u;
++		INT32 n = n_w;
++
++		__builtin_prefetch( p_tex + ( tp == 0 ? u >> 17 : u >> 16 ) + n_stride * 4 );
++		do
++		{
++			uint8x16_t idx, op;
++			UINT64 n_op;
++			uint16x8_t b0, b1;
++
++			__builtin_prefetch( p_d + n_stride * 2, 1 );
++			if( step1 )
++			{
++				/* consecutive texels */
++				if( tp == 0 )
++				{
++					const uint8x16_t t = vld1q_u8( p_tex + ( n_u >> 17 ) );
++					const uint8x16_t lo = vandq_u8( t, m0f ), hi = vshrq_n_u8( t, 4 );
++					idx = vzip1q_u8( lo, hi );
++					if( ( n_u & 0x10000 ) != 0 )
++					{
++						idx = vextq_u8( idx, vzip2q_u8( lo, hi ), 1 );
++					}
++				}
++				else
++				{
++					idx = vld1q_u8( p_tex + ( n_u >> 16 ) );
++				}
++			}
++			else
++			{
++				/* 16 pixels stay within 32 texels: which one of them for each pixel */
++				const INT32 n_first = (INT32)n_u >> 16, n_last = ( (INT32)n_u + du * 15 ) >> 16;
++				const INT32 n_low = n_first < n_last ? n_first : n_last;
++				/* below 0 only for pixels past the end of the span */
++				const UINT32 n_base = n_low < 0 ? 0 : n_low & ~1;
++				const uint32x4_t p0 = vaddq_u32( vdupq_n_u32( n_u - ( n_base << 16 ) ), lane );
++				const uint32x4_t d4 = vdupq_n_u32( (UINT32)du * 4 );
++				const uint32x4_t p1 = vaddq_u32( p0, d4 ), p2 = vaddq_u32( p1, d4 ), p3 = vaddq_u32( p2, d4 );
++				const uint8x16_t rel = vcombine_u8( vmovn_u16( vcombine_u16( vshrn_n_u32( p0, 16 ), vshrn_n_u32( p1, 16 ) ) ),
++					vmovn_u16( vcombine_u16( vshrn_n_u32( p2, 16 ), vshrn_n_u32( p3, 16 ) ) ) );
++				uint8x16x2_t t;
++				if( tp == 0 )
++				{
++					const uint8x16_t b = vld1q_u8( p_tex + ( n_base >> 1 ) );
++					const uint8x16_t lo = vandq_u8( b, m0f ), hi = vshrq_n_u8( b, 4 );
++					t.val[ 0 ] = vzip1q_u8( lo, hi );
++					t.val[ 1 ] = vzip2q_u8( lo, hi );
++				}
++				else
++				{
++					t.val[ 0 ] = vld1q_u8( p_tex + n_base );
++					t.val[ 1 ] = vld1q_u8( p_tex + n_base + 16 );
++				}
++				idx = vqtbl2q_u8( t, rel );
++			}
++			if( tp == 0 )
++			{
++				b0 = b1 = vdupq_n_u16( 0 );
++				op = vqtbl1q_u8( c_op, idx );
++			}
++			else
++			{
++				UINT8 a_i[ 16 ];
++				UINT16 a_c[ 16 ];
++				int i;
++				vst1q_u8( a_i, idx );
++				for( i = 0; i < 16; i++ )
++				{
++					a_c[ i ] = clut[ a_i[ i ] ];
++				}
++				b0 = vld1q_u16( a_c );
++				b1 = vld1q_u16( a_c + 8 );
++				op = vcombine_u8( vmovn_u16( vtstq_u16( b0, b0 ) ), vmovn_u16( vtstq_u16( b1, b1 ) ) );
++			}
++			if( n < 16 )
++			{
++				op = vandq_u8( op, vld1q_u8( a_tail + 16 - n ) );
++			}
++			n_op = vget_lane_u64( vreinterpret_u64_u8( vshrn_n_u16( vreinterpretq_u16_u8( op ), 4 ) ), 0 );
++			if( n_op != 0 )
++			{
++				uint16x8_t v0, v1, bl0, bl1;
++				if( tp == 0 )
++				{
++					const uint8x16_t lo = vqtbl1q_u8( c_lo, idx ), hi = vqtbl1q_u8( c_hi, idx );
++					v0 = vreinterpretq_u16_u8( vzip1q_u8( lo, hi ) );
++					v1 = vreinterpretq_u16_u8( vzip2q_u8( lo, hi ) );
++					bl0 = bl1 = vdupq_n_u16( 0 );
++					if( mode != 0 )
++					{
++						const uint8x16_t bl = vqtbl1q_u8( c_bl, idx );
++						bl0 = vreinterpretq_u16_u8( vzip1q_u8( bl, bl ) );
++						bl1 = vreinterpretq_u16_u8( vzip2q_u8( bl, bl ) );
++					}
++				}
++				else
++				{
++					const uint16x8_t m15 = vdupq_n_u16( 0x7fff );
++					v0 = vandq_u16( b0, m15 );
++					v1 = vandq_u16( b1, m15 );
++					bl0 = vreinterpretq_u16_s16( vshrq_n_s16( vreinterpretq_s16_u16( b0 ), 15 ) );
++					bl1 = vreinterpretq_u16_s16( vshrq_n_s16( vreinterpretq_s16_u16( b1 ), 15 ) );
++					if( mode == 1 )
++					{
++						const uint16x8_t m = vdupq_n_u16( 0x3def );
++						v0 = vbslq_u16( bl0, vandq_u16( vshrq_n_u16( v0, 1 ), m ), v0 );
++						v1 = vbslq_u16( bl1, vandq_u16( vshrq_n_u16( v1, 1 ), m ), v1 );
++					}
++					else if( mode == 4 )
++					{
++						const uint16x8_t m = vdupq_n_u16( 0x1ce7 );
++						v0 = vbslq_u16( bl0, vandq_u16( vshrq_n_u16( v0, 2 ), m ), v0 );
++						v1 = vbslq_u16( bl1, vandq_u16( vshrq_n_u16( v1, 2 ), m ), v1 );
++					}
++				}
++				if( mode == 0 && n_op == ~(UINT64)0 )
++				{
++					vst1q_u16( p_d, v0 );
++					vst1q_u16( p_d + 8, v1 );
++				}
++				else
++				{
++					psx_flat_store( p_d, v0, vreinterpretq_u16_u8( vzip1q_u8( op, op ) ), bl0, mode );
++					psx_flat_store( p_d + 8, v1, vreinterpretq_u16_u8( vzip2q_u8( op, op ) ), bl1, mode );
++				}
++			}
++			n_u += (UINT32)du * 16;
++			p_d += 16;
++			n -= 16;
++		} while( n > 0 );
++	}
++}
++
++/* the same, after the checks: the first pixel at n_x, n_y, everything already clipped */
++static int psx_flat_draw( const struct psx_flat *f, INT32 n_x, INT32 n_y, INT32 n_w, INT32 n_h, UINT32 n_tx, UINT32 n_line, UINT32 u, INT32 du )
++{
++	const INT64 n_u0 = u, n_u1 = (INT64)u + (INT64)du * ( n_w - 1 );
++	const UINT32 n_umin = (UINT32)( ( n_u0 < n_u1 ? n_u0 : n_u1 ) >> 16 ), n_umax = (UINT32)( ( n_u0 < n_u1 ? n_u1 : n_u0 ) >> 16 );
++	const int n_shift = 2 - f->tp;
++	const UINT32 n_stride = m_n_vram_width, n_height = m_n_vram_height;
++	const UINT32 n_trow = n_line % n_height, n_clut = f->clut - m_p_vram, n_entries = f->tp == 0 ? 16 : 256;
++	const UINT32 n_tx0 = n_tx + ( n_umin >> n_shift ), n_tx1 = n_tx + ( n_umax >> n_shift );
++	UINT16 *p_dst;
++	const UINT16 *row;
++
++	if( du < -0x1e000 || du > 0x1e000 || n_u1 < 0 || n_u1 > 0x1ffffff || u > 0x1ffffff ||
++		n_x < 0 || n_y < 0 || (UINT32)( n_x + n_w ) > n_stride || n_tx1 >= n_stride ||
++		/* up to 16 pixels and 32 texture bytes further are read, and the pixels written back as they were */
++		(UINT32)( n_y + n_h ) >= n_height || n_trow + n_h >= n_height )
++	{
++		return 0;
++	}
++	/* the texture inside the drawn rectangle */
++	if( n_tx0 < (UINT32)( n_x + n_w ) && n_tx1 >= (UINT32)n_x && n_trow < (UINT32)( n_y + n_h ) && (UINT32)n_y < n_trow + n_h )
++	{
++		return 0;
++	}
++	/* the CLUT, which can run into the next row */
++	if( n_clut + n_entries > (UINT32)n_y * n_stride && n_clut < (UINT32)( n_y + n_h ) * n_stride )
++	{
++		const UINT32 n_c0 = n_clut % n_stride;
++		if( n_c0 + n_entries > n_stride || ( n_c0 < (UINT32)( n_x + n_w ) && n_c0 + n_entries > (UINT32)n_x ) )
++		{
++			return 0;
++		}
++	}
++	p_dst = m_p_vram + (UINT32)n_y * n_stride + n_x;
++	row = m_p_vram + n_trow * n_stride + n_tx;
++
++#define PSX_FLAT_MODES( TP, STEP1 ) \
++	switch( f->mode ) \
++	{ \
++	case 0: psx_flat_rows( f, p_dst, row, u, du, n_w, n_h, TP, 0, STEP1 ); break; \
++	case 1: psx_flat_rows( f, p_dst, row, u, du, n_w, n_h, TP, 1, STEP1 ); break; \
++	case 3: psx_flat_rows( f, p_dst, row, u, du, n_w, n_h, TP, 3, STEP1 ); break; \
++	case 4: psx_flat_rows( f, p_dst, row, u, du, n_w, n_h, TP, 4, STEP1 ); break; \
++	default: psx_flat_rows( f, p_dst, row, u, du, n_w, n_h, TP, 2, STEP1 ); break; \
++	}
++	if( f->tp == 0 )
++	{
++		if( du == 0x10000 )
++		{
++			PSX_FLAT_MODES( 0, 1 )
++		}
++		else
++		{
++			PSX_FLAT_MODES( 0, 0 )
++		}
++	}
++	else
++	{
++		if( du == 0x10000 )
++		{
++			PSX_FLAT_MODES( 1, 1 )
++		}
++		else
++		{
++			PSX_FLAT_MODES( 1, 0 )
++		}
++	}
++	return 1;
++}
++
++/* a rectangle or sprite: clip it to the drawing area */
++static int psx_flat_rect( const struct psx_flat *f, INT32 n_x, INT32 n_y, INT32 n_w, INT32 n_h, UINT32 n_u, UINT32 n_v, UINT32 n_tx, UINT32 n_ty )
++{
++	INT32 n_skip = (INT32)m_n_drawarea_y1 - n_y;
++	if( n_skip > 0 )
++	{
++		n_y += n_skip; n_v += n_skip; n_h -= n_skip;
++	}
++	if( n_h > ( (INT32)m_n_drawarea_y2 - n_y ) + 1 )
++	{
++		n_h = ( (INT32)m_n_drawarea_y2 - n_y ) + 1;
++	}
++	n_skip = (INT32)m_n_drawarea_x1 - n_x;
++	if( n_skip > 0 )
++	{
++		n_x += n_skip; n_u += n_skip; n_w -= n_skip;
++	}
++	if( n_w > ( (INT32)m_n_drawarea_x2 - n_x ) + 1 )
++	{
++		n_w = ( (INT32)m_n_drawarea_x2 - n_x ) + 1;
++	}
++	if( n_w < 1 || n_h < 1 )
++	{
++		return 1;
++	}
++	/* the texture coordinates are bytes here */
++	if( n_u + n_w > 256 || n_v + n_h > 256 || n_ty + n_v + n_h > 1024 )
++	{
++		return 0;
++	}
++	return psx_flat_draw( f, n_x, n_y, n_w, n_h, n_tx, n_ty + n_v, n_u << 16, 0x10000 );
++}
++
++/* a span of a flat textured polygon (left clipped by the caller) */
++static int psx_flat_span( const struct psx_flat *f, INT32 n_x, INT32 n_y, INT32 n_w, UINT32 u, INT32 du, UINT32 v, INT32 dv, UINT32 n_tx, UINT32 n_ty )
++{
++	if( n_w > ( (INT32)m_n_drawarea_x2 - n_x ) + 1 )
++	{
++		n_w = ( (INT32)m_n_drawarea_x2 - n_x ) + 1;
++	}
++	if( n_w < 1 || dv != 0 || n_ty + ( v >> 16 ) >= 1024 )
++	{
++		return 0;
++	}
++	return psx_flat_draw( f, n_x, n_y, n_w, 1, n_tx, n_ty + ( v >> 16 ), u, du );
++}
++
++#define FLATRECT( X, U, W, H ) \
++	if( n_ti == 0 && n_du == 1 && n_dv == 1 && n_h < 1024 ) \
++	{ \
++		struct psx_flat s_flat; \
++		if( psx_flat_setup( &s_flat, n_tp, p_clut, n_r.w.h, n_g.w.h, n_b.w.h, ( n_cmd & 0x02 ) != 0, n_abr ) && \
++			psx_flat_rect( &s_flat, (INT16)( X ), n_y, (INT16)( W ), H, U, n_v, n_tx, n_ty ) ) \
++		{ \
++			return; \
++		} \
++	}
++#else
++#define PSX_FLAT	0
++#define FLATRECT( X, U, W, H )
++#endif
++
+ static void FlatTexturedPolygon( int n_points )
+ {
+ 	INT16 n_y;
+@@ -2290,6 +2673,10 @@ static void FlatTexturedPolygon( int n_points )
+ 	UINT16 *p_clut;
+ 	UINT16 *p_vram;
+ 	UINT32 n_bgr;
++#if PSX_FLAT
++	struct psx_flat s_flat;
++	int n_flat;
++#endif
+ 
+ #if defined( MAME_DEBUG )
+ 	if( m_n_debugskip == 2 )
+@@ -2324,6 +2711,10 @@ static void FlatTexturedPolygon( int n_points )
+ 		break;
+ 	}
+ 
++#if PSX_FLAT
++	n_flat = n_ti == 0 && psx_flat_setup( &s_flat, n_tp, p_clut, n_r.w.h, n_g.w.h, n_b.w.h, ( n_cmd & 0x02 ) != 0, n_abr );
++#endif
++
+ 	if( n_points == 4 )
+ 	{
+ 		p_n_rightpointlist = m_p_n_nextpointlist4;
+@@ -2439,6 +2830,12 @@ static void FlatTexturedPolygon( int n_points )
+ 				n_distance -= ( m_n_drawarea_x1 - n_x );
+ 				n_x = m_n_drawarea_x1;
+ 			}
++#if PSX_FLAT
++			if( n_flat && psx_flat_span( &s_flat, n_x, n_y, n_distance, n_u.d, n_du, n_v.d, n_dv, n_tx, n_ty ) )
++			{
++			}
++			else
++#endif
+ 			TEXTURESPAN( INT32, n_u.d, n_du, n_v.d, n_dv, 0xffff, 0xffff, 0, 0, 0 )
+ 			{
+ 				TEXTUREFILL( FLATTEXTUREDPOLYGONUPDATE, n_u.w.h, n_v.w.h );
+@@ -3407,6 +3804,8 @@ static void FlatTexturedRectangle( void )
+ 	n_y = S11_COORD_Y( m_packet.FlatTexturedRectangle.n_coord ) + m_n_drawoffset_y;
+ 	n_h = SIZE_H( m_packet.FlatTexturedRectangle.n_size );
+ 
++	FLATRECT( S11_COORD_X( m_packet.FlatTexturedRectangle.n_coord ) + m_n_drawoffset_x, TEXTURE_U( m_packet.FlatTexturedRectangle.n_texture ), SIZE_W( m_packet.FlatTexturedRectangle.n_size ), n_h )
++
+ 	while( n_h > 0 )
+ 	{
+ 		n_x = S11_COORD_X( m_packet.FlatTexturedRectangle.n_coord ) + m_n_drawoffset_x;
+@@ -3514,6 +3913,8 @@ static void Sprite8x8( void )
+ 	n_y = S11_COORD_Y( m_packet.Sprite8x8.n_coord ) + m_n_drawoffset_y;
+ 	n_h = 8;
+ 
++	FLATRECT( S11_COORD_X( m_packet.Sprite8x8.n_coord ) + m_n_drawoffset_x, TEXTURE_U( m_packet.Sprite8x8.n_texture ), 8, 8 )
++
+ 	while( n_h > 0 )
+ 	{
+ 		n_x = S11_COORD_X( m_packet.Sprite8x8.n_coord ) + m_n_drawoffset_x;
+@@ -3621,6 +4022,8 @@ static void Sprite16x16( void )
+ 	n_y = S11_COORD_Y( m_packet.Sprite16x16.n_coord ) + m_n_drawoffset_y;
+ 	n_h = 16;
+ 
++	FLATRECT( S11_COORD_X( m_packet.Sprite16x16.n_coord ) + m_n_drawoffset_x, TEXTURE_U( m_packet.Sprite16x16.n_texture ), 16, 16 )
++
+ 	while( n_h > 0 )
+ 	{
+ 		n_x = S11_COORD_X( m_packet.Sprite16x16.n_coord ) + m_n_drawoffset_x;

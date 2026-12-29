@@ -35,7 +35,7 @@ DRASTIC_LAUNCH=/userdata/system/configs/advanced_drastic/launch.sh
 FORK_BEGIN='# >>> handheld-link-cores: DSperate hand-over (added by install.sh) >>>'
 FORK_END='# <<< handheld-link-cores: DSperate hand-over <<<'
 
-ALL_PKGS="ds-melonds-ds ds-dsperate gb-gambatte-link gba-mgba-dual gba-gpsp-rfu wswan-mednafen-dual ngp-mednafen-dual gg-genesisplusgx-dual md-genesisplusgx ps1-pcsx-rearmed msx-bluemsx nes-fceumm-mapper14 dos-dosbox-pure-ipx arcade-mame2003-plus arcade-fbneo arcade-mahjong-pad knulli-scripts"
+ALL_PKGS="ds-melonds-ds ds-dsperate gb-gambatte-link gba-mgba-dual gba-gpsp-rfu wswan-mednafen-dual ngp-mednafen-dual gg-genesisplusgx-dual md-genesisplusgx md32x-picodrive ps1-pcsx-rearmed msx-bluemsx nes-fceumm-mapper14 dos-dosbox-pure-ipx arcade-mame2003-plus arcade-mame2010 arcade-fbneo2026 arcade-fbneo arcade-mahjong-pad knulli-scripts"
 
 ROOT=""          # --root: prefix for every absolute path (testing)
 FROM=""          # --from: use zips from this folder instead of downloading
@@ -131,6 +131,7 @@ EOF
 # ---------------------------------------------------------------- package table
 # Sets M_SYS M_DESC M_LIBS M_INFOS M_HINT for a package.
 #  M_LIBS items:  <file in zip>=<name in /usr/lib/libretro>   a trailing ! means "replaces the stock core of that name"
+#  M_INFOS items: <file in zip>, or <file in zip>=<name in /usr/share/libretro/info>
 pkg_meta() {
   M_SYS=""; M_DESC=""; M_LIBS=""; M_INFOS=""; M_HINT=""
   case "$1" in
@@ -169,6 +170,10 @@ pkg_meta() {
       M_SYS="Mega Drive"; M_DESC="netplay that stays in sync (replaces the stock Genesis Plus GX)"
       M_LIBS="genesisplusgx_libretro.so=genesisplusgx_libretro.so!"
       M_HINT="none needed: it replaces Genesis Plus GX under its own name" ;;
+    md32x-picodrive)
+      M_SYS="Sega 32X"; M_DESC="netplay that stays in sync (replaces the stock PicoDrive; non-commercial)"
+      M_LIBS="picodrive_libretro.so=picodrive_libretro.so!"
+      M_HINT="none needed: it replaces PicoDrive under its own name" ;;
     ps1-pcsx-rearmed)
       M_SYS="PlayStation"; M_DESC="netplay that stays in sync (replaces the stock PCSX ReARMed)"
       M_LIBS="pcsx_rearmed_libretro.so=pcsx_rearmed_libretro.so!"
@@ -189,6 +194,14 @@ pkg_meta() {
       M_SYS="Arcade"; M_DESC="save states that keep netplay in sync (replaces the stock core; non-commercial)"
       M_LIBS="mame2003_plus_libretro.so=mame2003_plus_libretro.so!"
       M_HINT='add arcade.lightgun_map=0 (otherwise L1, R1, B and Y press two buttons at once); if it is not the default for arcade: arcade["<ROM file>"].core=mame2003_plus' ;;
+    arcade-mame2010)
+      M_SYS="Arcade"; M_DESC="MAME 2010 with complete save states: saving, rewind and netplay (replaces the stock core; non-commercial)"
+      M_LIBS="mame2010_libretro.so=mame0139_libretro.so!"; M_INFOS="mame2010_libretro.info=mame0139_libretro.info"
+      M_HINT='arcade["<ROM file>"].core=mame0139; add arcade.lightgun_map=0 (otherwise L1, R1, B and Y press two buttons at once)' ;;
+    arcade-fbneo2026)
+      M_SYS="Arcade"; M_DESC="December 2026 FBNeo: complete netplay states, faster boards (new core next to the stock one; non-commercial)"
+      M_LIBS="fbneo2026_libretro.so=fbneo2026_libretro.so"; M_INFOS="fbneo2026_libretro.info"
+      M_HINT='arcade["<ROM file>"].core=fbneo2026; add <core name="fbneo2026" features="netplay" /> to es_features_*.cfg to get "start netplay game"; save states made with the old FBNeo often do not load in it' ;;
     arcade-fbneo)
       M_SYS="Arcade"; M_DESC="leaner netplay states, fixed input table (replaces the stock core; non-commercial)"
       M_LIBS="fbneo_libretro.so=fbneo_libretro.so!"
@@ -560,7 +573,9 @@ install_cores() { # pkg   (generic: libs + info files)
     place_link "$HCL/$ic_src" "/usr/lib/libretro/$ic_link" "$ic_pkg" "$ic_stock"
   done
   for ic_info in $M_INFOS; do
-    place_file "$PKGDIR/$ic_info" "/usr/share/libretro/info/$ic_info" 644 "$ic_pkg"
+    place_file "$PKGDIR/${ic_info%%=*}" "/usr/share/libretro/info/${ic_info#*=}" 644 "$ic_pkg"
+    # RetroArch keeps a list of the info files; without this it goes on using the old text
+    if [ "$DRY" != 1 ]; then rm -f "$ROOT/usr/share/libretro/info/core_info.cache"; fi
   done
 }
 

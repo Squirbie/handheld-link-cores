@@ -1,32 +1,54 @@
 <p align="center"><a href="README.md"><img src="../../docs/images/lang-en-off.svg" height="44" alt="English"></a><a href="README.ko.md"><img src="../../docs/images/lang-ko-on.svg" height="44" alt="한국어 (선택됨)"></a></p>
 
-# FBNeo — 가벼워진 넷플레이 상태와 고친 입력표
+# FBNeo — 어긋나지 않는 넷플레이, 작은 기기에서 더 빠르게
 
-> 기계어 9바이트만 고친 FBNeo 레트로아크 코어예요. Taito F3 넷플레이 상태를 작고 안정적으로 만들고, 한 오락실 게임의 2P 입력표 오류를 바로잡았어요.
+> FBNeo 레트로아크 코어 두 가지예요. 하나는 이 폴더의 패치를 모두 걸어 소스에서 새로 빌드한 것이고, 하나는 기기에 들어 있던 코어에서 9바이트만 고친 것이에요.
 
-[![Download](https://img.shields.io/badge/download-linux%20aarch64-2f81f7?style=for-the-badge&logo=github)](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/arcade-fbneo-linux-aarch64.zip) &nbsp; [← 전체 코어](../../README.ko.md)
+[![새 판 받기](https://img.shields.io/badge/new%20build-linux%20aarch64-2f81f7?style=for-the-badge&logo=github)](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/arcade-fbneo2026-linux-aarch64.zip) &nbsp; [![옛 판 받기](https://img.shields.io/badge/old%20build-linux%20aarch64-6e7781?style=for-the-badge&logo=github)](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/arcade-fbneo-linux-aarch64.zip) &nbsp; [← 전체 코어](../../README.ko.md)
 
-| | |
-|---|---|
-| 코어 파일 | `fbneo_libretro.so`, 77,036,704 바이트, aarch64 리눅스 (릴리스 zip `arcade-fbneo-linux-aarch64.zip` 안에 있어요) |
-| 버전 | 버전 표시 `v1.0.0.03 74a979724` 그대로예요(바뀐 바이트는 9개뿐이에요). 원래 코어 `fa5feb62b5d8c4f9a71786bc649409cd` 를 두 단계로 고쳤고, 중간 판 `9e31af9441611566af6d61cee10a1e7b` 를 거쳐 이 파일이 나와요(기록 속 이름: "FBNeo c942499f") |
-| md5 | `c942499fc72a61400d4e6a486841fb37`<br>sha256 `49dba24f3742618a8849deffd1ced19f6f4706154dc7df3fce837b54eb1f4d0b` |
-| 원본 | [libretro/FBNeo](https://github.com/libretro/FBNeo) 커밋 `74a9797` ("(libretro) update files", 2025-03-01). 같은 커밋이 드라이버가 있는 [finalburnneo/FBNeo](https://github.com/finalburnneo/FBNeo) 에도 있어요. 전체 해시: `74a979724da9a3c4c8986076123c3293861614c5` |
-| 라이선스 | FBNeo **비상업** 라이선스. 쓰는 것은 자유지만 **팔 수 없어요**. [라이선스](#라이선스) 참고 |
-| 시험한 기기 | Anbernic RG35XX Pro (H700, aarch64, RAM 1GB) · KNULLI · RetroArch 1.22 |
+| | 새 판 | 옛 판 |
+|---|---|---|
+| 코어 파일 | `fbneo2026_libretro.so`, 87,804,168 바이트 | `fbneo_libretro.so`, 77,036,704 바이트 |
+| 릴리스 zip | `arcade-fbneo2026-linux-aarch64.zip` (`fbneo2026_libretro.info` 도 들어 있어요) | `arcade-fbneo-linux-aarch64.zip` |
+| 어떻게 만들었나 | [`patches/series-a559778`](patches/series-a559778) 에 적힌 패치 41개를 걸어 소스에서 빌드했어요 | 기기에 들어 있던 코어의 9바이트를 스크립트 2개로 고쳤어요([`patches/series`](patches/series)) |
+| 버전 표시 | `v1.0.0.03 261225 GITa559778-hlc1` | `v1.0.0.03 74a979724` (원래 코어 그대로) |
+| md5 | `e200f17ef3b892dd79c1f46c40b730fb` | `c942499fc72a61400d4e6a486841fb37` |
+| sha256 | `fdcaf21c92aeacbc33b14e6b828fa6035bba6f5440c2092cedb172c2d14db386` | `49dba24f3742618a8849deffd1ced19f6f4706154dc7df3fce837b54eb1f4d0b` |
+| 원본 | [libretro/FBNeo](https://github.com/libretro/FBNeo) `a559778` (2026-12-25), 전체 해시 `a559778bdc4566fe6fa6c27947a320200faf7778` | libretro/FBNeo `74a9797` (2025-03-01), 전체 해시 `74a979724da9a3c4c8986076123c3293861614c5`. 같은 커밋이 드라이버가 있는 [finalburnneo/FBNeo](https://github.com/finalburnneo/FBNeo) 에도 있어요 |
+| 소스 전체 | 같은 릴리스의 [`source-arcade-fbneo.tar.xz`](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/source-arcade-fbneo.tar.xz). 패치 41개를 건 소스예요 | 위 원본 커밋과 [`patches/`](patches/) 의 스크립트 2개 |
+| 필요한 것 | aarch64 리눅스, glibc 2.17 이상 | aarch64 리눅스, glibc 2.17 이상 |
+| 시험한 곳 | 가상 머신에서 우리가 쓰는 판과 견줬어요([아래](#새-판을-어떻게-확인했나) 참고). 우리가 쓰는 판은 Anbernic RG35XX Pro · KNULLI · RetroArch 1.22 에서 돌고 있어요. 이 파일도 두 대에 넣어 건버드 2를 넷플레이로 해 봤어요(2026-12-29) | Anbernic RG35XX Pro (H700, aarch64, RAM 1GB) · KNULLI · RetroArch 1.22 |
+
+둘 다 FBNeo **비상업** 라이선스예요. 쓰는 것은 자유지만 **팔 수 없어요**. [라이선스](#라이선스)를 보세요.
 
 > 이 코어는 FBNeo 의 **비공식 수정판**이에요. 이 판의 문제를 원본 개발자에게 물어보지 마세요. ROM · BIOS · 세이브는 이 저장소에 없어요. ROM 은 직접 가진 것만 쓰세요.
 
-## 무엇을 하나
+## 어느 파일을 쓰면 되나
 
-FBNeo 는 레트로아크의 올인원 오락실 코어예요. 우리는 이 코어를 다시 빌드하지 않고, 기기에 들어 있던 파일에서 9바이트만 직접 고쳐 두 가지 문제를 풀었어요.
+**아래 경우가 아니라면 새 판 `fbneo2026_libretro.so` 를 쓰세요.** 이 문서에 적은 넷플레이 · 상태 저장 · 속도 패치가 모두 들어 있어요. 옛 판에는 [옛 판: 무엇을 고쳤나](#옛-판-무엇을-고쳤나)에 적은 작은 고침 네 가지만 있어요.
+
+이럴 때는 옛 판 `fbneo_libretro.so` 를 그대로 쓰세요.
+
+- **아직 이어서 해야 하는 상태 저장이 있을 때.** 새 판은 22개월쯤 뒤의 소스로 만들었고, 그사이 상태를 담는 방식이 달라진 게임이 많아요. 우리 휴대 게임기에서 쓰는 판(상태를 담는 방식이 이 파일과 같아요)으로 게임 249개를 해 보니 옛 판에서 저장한 상태가 새 판에서 **174개는 안 열렸고**, 66개는 열려서 똑같이 이어졌고, 9개는 열렸지만 그림이 달랐어요(`ddayjlc` · `battlex` · `sraider` · `tsamurai` 등). 맞지 않는 상태는 읽지 않고 넘어가니 망가지는 것은 없지만, 거기서 이어 할 수는 없어요. 그런 게임은 옛 판에서 마저 끝내고 옮기세요.
+- **게임이 안 켜질 때.** FBNeo 는 가끔 롬 목록을 바꿔요. 옛 판에서 되던 zip 이라도 새 판은 더 새로운 것을 찾을 수 있어요.
+
+파일 이름이 달라서 둘 다 넣어 두고 게임마다 고를 수 있어요. 그럴 때 알아 둘 것이 두 가지 있어요.
+
+- **함께 하는 사람은 모두 같은 파일이어야 해요.** 새 판과 옛 판끼리는 같이 할 수 없어요.
+- 두 코어 모두 자기 이름을 "FinalBurn Neo" 라고 알려서, 레트로아크가 상태 저장과 게임별 설정을 같은 자리에 둬요. 한쪽 코어로 저장하면 같은 칸에 있던 다른 쪽의 상태는 지워지고 새것으로 바뀌어요.
+
+아래에는 옛 판을 먼저 적고, 그다음에 새 판에 들어간 소스 패치를 적었어요.
+
+## 옛 판: 무엇을 하나
+
+FBNeo 는 레트로아크의 올인원 오락실 코어예요. 옛 판은 새로 빌드한 것이 아니에요. 기기에 들어 있던 파일에서 9바이트만 직접 고쳐 두 가지 문제를 풀었어요.
 
 - **Taito F3 넷플레이가 갈라지고 무거웠어요.** 넷플레이에서는 방장이 자기 상태를 손님에게 보내요. 그런데 게임 설정과 최고 점수가 든 작은 저장 칩(EEPROM)이 그 상태에 들어 있지 않아서 두 쪽의 값이 달랐고, 곧 화면과 진행이 어긋났어요. 상태도 쓸데없이 컸어요(4.8MB. FBNeo 의 F3 에뮬이 쓰지도 않는 4MB 짜리 DSP 지연 메모리까지 담았거든요). 되감기가 장마다 상태를 복사하기 때문에 방장은 메모리를 약 710MB(가상 머신에서 잰 값) 썼고, 램이 1GB 인 기기에는 버거웠어요. 게다가 되감기 뒤나 손님이 방장 상태를 불러올 때 동전이 사라지거나 어긋나기도 했어요.
-- **한 오락실 게임(`grainbow`)에서 2P 위 · 아래가 안 먹었어요.** 2P 의 위(뛰기)와 아래(숙이기)가 아예 동작하지 않았어요. 게임의 입력표에서 다른 단추가 같은 비트를 가리키고 있었기 때문이에요.
+- **한 오락실 게임(`grainbow`)에서 2P 위 · 아래가 안 먹었어요.** 2P 의 위(뛰기)와 아래(숙이기)가 아예 동작하지 않았어요. 게임의 입력표에서 다른 버튼이 같은 비트를 가리키고 있었기 때문이에요.
 
 고친 곳이 아주 작아서 패치는 소스 패치가 아니라 **파이썬 스크립트 2개**예요.
 
-## 무엇을 고쳤나
+## 옛 판: 무엇을 고쳤나
 
 원래 코어는 기기 이미지에 들어 있던 파일이에요. md5 `fa5feb62b5d8c4f9a71786bc649409cd`, 버전 표시 `v1.0.0.03 74a979724`, GCC `Ubuntu/Linaro 7.5.0` 로 빌드된 것이에요. 우리가 빌드한 게 아니고, 어느 빌드 서버에서 어떤 명령으로 나왔는지도 확인하지 못했어요. **그래서 바이트 패치는 이 정확한 파일에만 맞아요.**
 
@@ -56,7 +78,7 @@ FBNeo 는 레트로아크의 올인원 오락실 코어예요. 우리는 이 코
 - `coin` 고침은 동전 신호 방식이 바뀌어요. 두 기기 크레디트 수가 같아지는 것은 확인했지만, '한 번 누르면 정확히 1 크레디트'인지는 따로 확인한 기록이 없어요.
 - `dram` 고침 뒤에는 **F3 게임의 옛 상태 파일을 못 읽어요**(넣기 전에 F3 상태 저장 파일이 두 기기에 0개인 것을 확인했어요).
 - 입력표 고침으로 이 게임이 3인용이 되는 건 아니에요. 원작은 2인용이고, P3 · P4 START 는 서비스 메뉴 입력 시험 칸에만 보여요.
-- 소스로 새로 빌드해 시험한 것이 아니라 **이미 빌드된 파일을 고친 것**이에요. 소스에서 빌드한다면 `dram` 과 `coin` 은 컴파일해서 시험까지 한 [`patches/fixes/0003-taito-f3-netplay-state.patch`](patches/fixes/0003-taito-f3-netplay-state.patch) 를 쓰세요. [소스에서 빌드](#소스에서-빌드)의 나머지 수정은 바이트 패치와 같은 뜻이지만 직접 컴파일해 보지는 않았어요.
+- 옛 판은 소스로 새로 빌드한 것이 아니라 **이미 빌드된 파일을 고친 것**이에요. 소스에서 빌드한다면 `dram` 과 `coin` 은 컴파일해서 시험까지 한 [`patches/fixes/0003-taito-f3-netplay-state.patch`](patches/fixes/0003-taito-f3-netplay-state.patch) 를 쓰세요. [소스에서 빌드](#소스에서-빌드)의 나머지 수정은 바이트 패치와 같은 뜻이지만 직접 컴파일해 보지는 않았어요.
 
 ## 소스 패치: 하이퍼스톤 게임 속도
 
@@ -83,14 +105,10 @@ H700(1.5GHz)에서 한 장을 만드는 데 걸린 시간이에요(밀리초, 16
 
 **어떻게 확인했나**: 같은 소스를 패치 없이 한 번, 걸고 한 번 빌드해서 하이퍼스톤 게임 39개를 정해 둔 입력으로 1,200장씩, 'Speed Hacks' 를 켜고 끄며 돌렸어요. 78번 모두 화면 · 소리 · 마지막 상태 저장이 똑같았어요. 8051 계열을 쓰는 다른 게임 132개도 900장씩 돌려서 똑같은 것을 확인했어요. 같은 컴퓨터에서 걸린 시간은 56% 로 줄었어요.
 
-```sh
-git clone https://github.com/libretro/FBNeo && cd FBNeo && git checkout a559778bdc4566fe6fa6c27947a320200faf7778
-git apply <이 폴더>/patches/hyperstone/0001-faster-hyperstone-mcs51-qs1000.patch
-cd src/burner/libretro && make generate-files && make platform=unix CC=aarch64-linux-gnu-gcc CXX=aarch64-linux-gnu-g++ -j8
-```
+이 패치들을 걸어 빌드하는 방법은 [새 판 빌드하기](#새-판-빌드하기)에 있어요.
 
 - Clang 으로 빌드할 때는 `cpu/e132xs/e132xs.o` 에 `-mllvm -enable-tail-merge=0 -mllvm -tail-dup-indirect-size=400 -mllvm -tail-dup-pred-size=40000 -mllvm -tail-dup-succ-size=40000 -mllvm -simplifycfg-sink-common=0` 을 더해 주세요. 그러지 않으면 갈림길이 하나로 합쳐져서 빨라지는 폭이 줄어요.
-- 릴리즈에는 이 패치를 건 파일이 따로 없어요. 원본에는 보내지 않았어요. 원본을 돌보는 분들이 작은 기기용 속도 고침은 따로 두는 쪽을 바라기 때문이에요.
+- 새 판에 들어 있어요. 원본에는 보내지 않았어요. 원본을 돌보는 분들이 작은 기기용 속도 고침은 따로 두는 쪽을 바라기 때문이에요.
 
 **두 번째 패치** [`0002-hyperstone-copy-loops-powerdown-masked-writes.patch`](patches/hyperstone/0002-hyperstone-copy-loops-powerdown-masked-writes.patch) 도 있어요. `0001` 다음에 걸면 돼요.
 
@@ -140,11 +158,7 @@ H700(1.5GHz)에서 한 장을 만드는 데 걸린 시간이에요(밀리초, 16
 
 **어떻게 확인했나**: 패치 없이 한 번, 걸고 한 번 빌드해서 우리가 가진 MS32 · SPI · NA-1 · NB-1/2 · TC0480SCP 게임을 모두 정해 둔 입력으로 2,400장씩 돌렸어요. 코어가 시작할 때 시각으로 난수를 정해서 같은 빌드끼리도 달라지기 때문에, 견줄 때만 난수 시작값을 고정했어요. 화면과 소리는 모든 게임에서 똑같았어요. 상태 저장도 똑같았는데, 시계 칩이 있는 게임만 달랐고 그 게임은 패치를 안 건 코어를 두 번 돌려도 같은 곳이 달라요.
 
-```sh
-git apply <이 폴더>/patches/speed/0001-faster-ymf271-m37710-tc0480scp-namco.patch
-```
-
-libretro/FBNeo `a559778` 에 맞춰 만들었고, 하이퍼스톤 패치를 걸었든 안 걸었든 걸려요. 더 옛날 소스라면 그 커밋의 `m37710.cpp` 와 `m37710.h` 를 먼저 가져와야 할 수 있어요. 이 패치도 릴리즈에 파일로 들어 있지 않고, 원본에는 보내지 않았어요.
+libretro/FBNeo `a559778` 에 맞춰 만들었고, 하이퍼스톤 패치를 걸었든 안 걸었든 걸려요. 더 옛날 소스라면 그 커밋의 `m37710.cpp` 와 `m37710.h` 를 먼저 가져와야 할 수 있어요. 이 패치도 새 판에 들어 있고, 원본에는 보내지 않았어요.
 
 ## 소스 패치: 타이토 F3 · 카네코 · 세가 시스템 24/32 · 남코 C45/C169, 그리고 기다리기만 하는 게임
 
@@ -221,9 +235,9 @@ H700(1.5GHz)에서 한 장을 만드는 데 걸린 시간이에요(밀리초, 16
 
 하나 더 있어요. `0016` 은 `0015` 다음에 걸어요. 카네코 슈퍼 노바 기판의 배경을 남겨 두고 바뀐 곳만 다시 그리고, 세타 2 의 확대 스프라이트를 토막으로 옮기고, ARM7 의 레지스터를 지역 변수로 다뤄요. 이 패치만의 앞뒤 차이는 한 장 평균 밀리초로 `crysking` 26.5 → 14.8(처음 700장), `sengekis` 16.9 → 14.0, `mj4simai` 11.4 → 10.5 예요.
 
-## 소스 패치: 고침 열아홉 가지
+## 소스 패치: 고침
 
-[`patches/fixes/`](patches/fixes/) 에 있어요. `0007` 이 속도 패치와 같은 파일을 고치기도 해서, 속도 패치 다음에 순서대로 걸어야 해요.
+[`patches/fixes/`](patches/fixes/) 에 22개가 있어요. 속도 패치와 같은 파일을 고치기도 해서, 속도 패치 다음에 순서대로 걸어야 해요.
 
 | 패치 | 고치는 것 |
 |---|---|
@@ -247,6 +261,8 @@ H700(1.5GHz)에서 한 장을 만드는 데 걸린 시간이에요(밀리초, 16
 | `0018-cps3-join-in-progress-raiden2-palette.patch` | **이미 하고 있는 CPS-3 게임에 들어가는 것**이에요(`sfiii3` · `jojo` 등 여섯). 들어온 쪽은 다음 장면이 나올 때까지, 길면 50초쯤 캐릭터가 깨져 보였어요. 게임이 그림 메모리에 풀어 둔 캐릭터를 상태를 불러온 뒤 다시 풀지 않고 있었어요. 손님이 오기 전에 방장이 저장해 둔 상태를 불러왔더라도, 이 패치로 만든 상태라면 괜찮아요. `r2dx` 는 불러온 뒤에도 예전 색이 남았어요. |
 | `0019-netplay-frames-replayed-exactly-2.patch` | **넷플레이에서 어긋나거나 깜빡이던 것 하나 더**예요. `0016` 다음에 걸어요. 아래에 적었어요. |
 | `0020-ganbare-medal-hopper.patch` | `ganbare` 에서 메달을 돌려받으려 하면 "HOPPER JAM ERROR" 로 멈췄어요. 센서 앞으로 메달이 지나가는 일이 없었기 때문이에요. 이제 메달 통을 흉내 내서 메달이 나와요. |
+| `0021-states-coin-counter-sizes-cps3-transfer-list.patch` | **넷플레이 상태에 관한 작은 것 세 가지**예요. 동전 버튼을 누르고 있는 시간을 세는 값(`0002`)을 첫 장에서 지웠는데, 방장의 상태가 그보다 먼저 와 있어도 지웠어요. 그래서 동전 버튼을 누르고 있는 동안 들어온 손님 쪽에서는 동전이 하나 더 들어갈 수 있었어요. `0017` 이 기억하는 상태 크기는 게임을 닫을 때 잊어요. 그리고 CPS-3 의 상태에 담는 그림 풀기 목록(`0018`)에 뒤의 것이 덮어쓴 항목이 남을 수 있었어요. 이것은 만일을 위한 고침이에요. `sfiii` 와 `redearth` 를 12분씩 돌려 보니 16,384칸 가운데 많아야 1,559칸만 필요했고, 고치기 전과 뒤가 같았어요. 그래도 가득 차는 일이 생기면 이제 로그에 한 줄을 남겨요. |
+| `0022-makefile-links-with-lld.patch` | 게임을 고치는 것은 아니에요. makefile 에 적힌 링커 옵션 하나를 Clang 과 Zig 의 링커(LLD)가 받지 않아서 표기를 고쳤어요. |
 
 6장은 시험해서 정한 값이에요. 게임 2,200개쯤에 이 길이로 동전 한 닢씩을 여덟 가지 때에 맞춰 넣어 봤어요. 12장이면 `btoads` · `lordgun` · `sbubsm` · `popper` 가 여전히 동전을 안 받고, 딱 8장이면 `hoccer` 와 `mirax` 가 안 받아요. MAME 2003-Plus 의 `mario` 와 `vssoccer` 는 10장만 돼도 안 받아요.
 
@@ -286,20 +302,41 @@ H700(1.5GHz)에서 한 장을 만드는 데 걸린 시간이에요(밀리초, 16
 
 타이토 F3 에서는 게임이 스프라이트 잔상을 켤 때 넷플레이 상태의 크기가 달라지지 않게 했어요. 레트로아크는 처음보다 커진 상태를 보내지 못하거든요. 시스템 멀티 32 게임은 두 사람이 서로 다른 화면을 봐도 상태가 같아요.
 
-그 세 게임의 소리 칩과 CPS-3, 타이토 F3 를 빼면, 이 값들은 넷플레이와 미리 돌리기(run-ahead)가 쓰는 상태에만 넣었어요. **전에 저장해 둔 상태는 그대로 열려요.** CPS-3 와 타이토 F3 도 예전 배치를 알아보고 열어요. 두 가지 상태를 가려서 읽는 `0017` 과 꼭 같이 쓰세요. 같이 하는 두 쪽 모두 이 패치가 있어야 해요.
+그 세 게임의 소리 칩과 CPS-3, 타이토 F3 를 빼면, 이 값들은 넷플레이와 미리 돌리기(run-ahead)가 쓰는 상태에만 넣었어요. **같은 소스(`a559778`)로 만든 코어에서 `0016` 전에 저장해 둔 상태는 그대로 열려요.** CPS-3 와 타이토 F3 도 예전 배치를 알아보고 열어요. 옛 판의 상태는 다른 이야기예요. [어느 파일을 쓰면 되나](#어느-파일을-쓰면-되나)를 보세요. 두 가지 상태를 가려서 읽는 `0017` 과 꼭 같이 쓰세요. 같이 하는 두 쪽 모두 이 패치가 있어야 해요.
 
-```sh
-git clone https://github.com/libretro/FBNeo && cd FBNeo && git checkout a559778bdc4566fe6fa6c27947a320200faf7778
-for p in <이 폴더>/patches/hyperstone/*.patch <이 폴더>/patches/speed/*.patch <이 폴더>/patches/fixes/*.patch; do git apply "$p"; done
-```
+패치 41개는 모두 새 판 `fbneo2026_libretro.so` 에 들어 있어요. 2026-12-27 에 일부를 FBNeo 에 보냈다가 거두었어요. 한꺼번에 너무 많았고, 계속 관리해야 하는 쪽에 드릴 만큼 충분히 확인하지 못했어요. 이 패치에 문제가 있으면 FBNeo 가 아니라 여기에 알려 주세요. 아직 남은 것도 있어요. `0006` 은 네오지오 마작 게임이 꺼지는 것만 막고, DIP 스위치 목록은 아직 실제 기판과 맞지 않아요.
 
-이 패치들을 건 파일은 릴리즈에 따로 없어요. 패치는 여기에만 있어요. 2026-12-27 에 일부를 FBNeo 에 보냈다가 거두었어요. 한꺼번에 너무 많았고, 계속 관리해야 하는 쪽에 드릴 만큼 충분히 확인하지 못했어요. 이 패치에 문제가 있으면 FBNeo 가 아니라 여기에 알려 주세요. 아직 남은 것도 있어요. `0006` 은 네오지오 마작 게임이 꺼지는 것만 막고, DIP 스위치 목록은 아직 실제 기판과 맞지 않아요.
+### 새 판을 어떻게 확인했나
+
+우리 휴대 게임기에서 쓰는 판과 견줬어요. 그 판에는 `0020` 까지 같은 패치가 들어 있고, 이 저장소에 없는 롬 세트 몇 개와 시작 버튼 도우미가 더 있어요. 아래 표는 모두 2026-12-29 에 aarch64 가상 머신에서 한 것이에요. 그 뒤에 이 파일을 RG35XX Pro 두 대에 넣어 건버드 2를 넷플레이로 둘이 해 봤고, 두 화면이 같았어요.
+
+- **그림과 소리가 같아요.** CPS-1 · CPS-2 · CPS-3 · 네오지오 · 타이토 · 세가 · 코나미 · 사이쿄 · 카네코 · PGM 등의 게임 43개를 두 판에서 같은 버튼으로 돌렸어요. 게임마다 2,100장과 마지막 상태를 견줬고, 42개가 똑같았어요. 나머지 하나인 `f1gp2` 는 우리 판의 시작 버튼 도우미가 건드리는 게임이에요. START 를 누르지 않으면 이것도 똑같았어요.
+- **하고 있는 게임에 들어가기.** 1,200장째에 첫 번째 코어의 상태를 두 번째 코어가 받고, 넷플레이처럼 여덟 장마다 많게는 여섯 장씩 되감게 했어요. 43개 모두 600장 동안 그림이 같았어요. 소리도 같았는데, `altbeast` 와 `goldnaxe` 는 한 장, `hotgmck` 는 마지막 97장이 달랐어요. `hotgmck` 와 `goldnaxe` 는 우리가 쓰는 판에서도 똑같이 그래요.
+- **방장이 동전 버튼을 누르고 있을 때 들어가기(`0021`).** 손님이 첫 장을 돌리기 전에 상태가 오는 경우를 게임 다섯 개로 봤어요. 패치가 없으면 다섯 개 모두 그림이 달랐고, 있으면 하나도 다르지 않았어요.
+- **못 한 것**: 이 파일을 휴대 게임기에서 돌려 보기, 이 파일로 Wi-Fi 넷플레이 해 보기, 우리가 쓰는 판과 속도 견주기.
 
 ## 코어 옵션
 
-추가하거나 바꾼 옵션은 없어요. 함께 쓴 게임별 레트로아크 설정은 아래 넣는 법 4번에 있어요.
+- **옛 판**: 추가하거나 바꾼 옵션은 없어요. 함께 쓴 게임별 레트로아크 설정은 아래 넣는 법 4번에 있어요.
+- **새 판**: 시스템 멀티 32 게임 넷(`orunners` · `scross` · `titlef` · `harddunk`)에 "Shown Screens" 하나가 늘었어요. 그 게임의 코어 옵션 가운데 DIP 스위치 자리에 있어요. 위의 `0014` 를 보세요.
 
 ## KNULLI 에 넣기
+
+### 새 판
+
+[최신 릴리스](https://github.com/Squirbie/handheld-link-cores/releases/latest)에서 `arcade-fbneo2026-linux-aarch64.zip` 을 받아 풀어 주세요. 이미 있는 FBNeo 옆에 따로 들어가고, 있던 파일은 하나도 바꾸지 않아요.
+
+1. `fbneo2026_libretro.so` 를 SD 카드의 `/userdata/system/hanbang_cores/` 에 넣고 md5 를 맞춰 봐요. `/usr/lib/libretro/` 에 같은 이름의 바로가기(심볼릭 링크)를 만들어요.
+2. `fbneo2026_libretro.info` 를 `/usr/share/libretro/info/` 에 넣어요.
+3. 바로가기와 `.info` 파일은 KNULLI 의 덧칠(overlay)에 있으니 `knulli-save-overlay` 로 저장해요.
+4. 어느 게임에 쓸지 `/userdata/system/knulli.conf` 에서 게임마다 골라요. 고치기 전에 이 파일의 사본을 남겨 두세요.
+   ```
+   arcade["<ROM 이름>.zip"].core=fbneo2026
+   arcade["<ROM 이름>.zip"].emulator=libretro
+   ```
+5. 함께 할 기기마다 똑같이 해요. 되돌리려면 그 게임의 두 줄을 지우면 돼요.
+
+### 옛 판
 
 [최신 릴리스](https://github.com/Squirbie/handheld-link-cores/releases/latest)에서 `arcade-fbneo-linux-aarch64.zip` 을 받아 풀어 주세요. 우리가 넣은 방식은 이래요.
 
@@ -312,12 +349,12 @@ for p in <이 폴더>/patches/hyperstone/*.patch <이 폴더>/patches/speed/*.pa
 
 ### 다른 기기 · OS 에서 쓸 때 주의
 
+- 새 판은 KNULLI 에만 있는 것을 쓰지 않아요. RetroArch 와 glibc 2.17 이상이 있는 aarch64 리눅스라면 될 것 같지만, 우리는 KNULLI 의 RetroArch 1.22 에서만 써 봤어요.
 - **`patch_fbneo.py` 는 원래 코어 `fa5feb62b5d8c4f9a71786bc649409cd` 에만 맞아요.** 다른 FBNeo 빌드(버전 · 컴파일러 · 레트로아크 빌드 서버가 다른 것)는 오프셋이 달라 스크립트가 멈춰요. 억지로 값을 바꾸지 마세요. `patch_grainbow.py` 는 입력표를 찾는 방식이라 같은 구조의 다른 aarch64 FBNeo 빌드에서도 될 수 있지만, 이 빌드에서만 확인했어요.
-- 파일은 aarch64 리눅스 전용이에요(glibc 2.17 이상이면 돼요). 다른 CPU · OS 는 소스를 그 기기용으로 빌드하세요.
+- 두 파일 모두 aarch64 리눅스 전용이에요(glibc 2.17 이상이면 돼요). 다른 CPU · OS 는 소스를 그 기기용으로 빌드하세요.
 - 두 기기는 **같은 파일**일 때만 시험했어요. `dram` 때문에 F3 상태 모양이 원본과 달라요.
 - `eeprom` 고침 때문에 **손님 기기의 저장 파일이 방장 값으로 덮여요.** 각자 자기 휴대 게임기에 자기 저장을 지켜야 한다면 반드시 훅(또는 같은 일을 하는 것)이 필요해요.
 - `eeprom` 은 EEPROM 을 쓰는 FBNeo 게임 모두에 영향을 주고(상태에 EEPROM 1KB 가 더 들어가요), `dram` · `coin` 은 Taito F3 에만 영향을 줘요. 네오지오는 `EEPROMScan` 을 부르지 않고 F3 도 아니라서 바뀐 코드가 돌지 않는다고 분석했어요(그쪽 게임을 따로 시험하지는 않았어요).
-- 기기에는 이 코어와 별개로 더 새로운 FBNeo 코어가 다른 이름으로 하나 더 들어 있어요. 위에 적은 소스 패치를 모두 걸어 빌드한 것이에요.
 
 ### 같이 쓰는 스크립트
 
@@ -326,13 +363,54 @@ for p in <이 폴더>/patches/hyperstone/*.patch <이 폴더>/patches/speed/*.pa
 - [`nds_save_sync.sh`](../../knulli-scripts/nds_save_sync.sh) — 게임 시작 · 끝 훅이에요. 그 안의 23번(FBNeo 넷플레이 손님의 `.nv` · `.fs` 지키기)이 `eeprom` 고침의 짝이에요. 훅은 `/userdata/system/scripts/nds_save_sync.sh` (미리 빌드한 파일이 쓰는 기본 자리)에, 나머지 스크립트는 `/userdata/system/claude/` (미리 빌드한 파일이 쓰는 기본 자리)에 두세요.
 - [`netplay_sram_flush.py`](../../knulli-scripts/netplay_sram_flush.py) — 넷플레이 중 게임 속 저장을 바로 파일로 써요(위 훅이 손님 표시를 이 파일로 넘겨요).
 
+RetroArch 1.22.2 는 넷플레이 손님의 저장 파일을 따로 폴더(`.netplay`)에 두기 때문에, 어느 판을 쓰든 손님의 원래 파일은 그대로예요. 훅은 그렇게 하지 않는 버전을 위한 것이고, `fbneo` 와 `fbneo2026`, 마작 감싸개를 지켜요.
+
+이 훅은 새 판에서 화면 두 개짜리 게임 셋(`orunners` · `scross` · `titlef`)도 도와요. 손님으로 들어가면 오른쪽 화면으로 바꾸고, 혼자 하거나 방장일 때는 두 화면으로 되돌려요. 그 게임 전용 옵션 파일(`config/FinalBurn Neo/<게임>.opt`)이 이미 있을 때만 해요. 레트로아크의 *코어 옵션 관리 › 게임 옵션 저장* 으로 만들 수 있어요.
+
 ## 소스에서 빌드
+
+### 새 판 빌드하기
+
+순서가 중요해요. `hyperstone`, `speed`, `fixes` 차례예요. [`patches/series-a559778`](patches/series-a559778) 에 41개가 그 순서대로 적혀 있어요. 아래를 스크립트로 저장해서 빈 폴더에서 돌리세요. 하나라도 실패하면 거기서 멈춰요.
+
+```sh
+#!/bin/sh
+set -eu
+git clone https://github.com/Squirbie/handheld-link-cores.git
+git clone https://github.com/libretro/FBNeo.git
+P="$PWD/handheld-link-cores/cores/arcade-fbneo/patches"
+cd FBNeo
+git checkout a559778bdc4566fe6fa6c27947a320200faf7778
+while IFS= read -r p; do
+  git apply --check "$P/$p"
+  git apply "$P/$p"
+done < "$P/series-a559778"
+cd src/burner/libretro
+make platform=unix CC=aarch64-linux-gnu-gcc CXX=aarch64-linux-gnu-g++ -j4
+```
+
+나오는 파일 이름은 `fbneo_libretro.so` 예요. 옛 판도 같이 둘 거라면 `fbneo2026_libretro.so` 로 바꾸세요.
+
+올라가 있는 파일은 맥에서 Zig 0.15.2(Clang 20.1.2)로 만들었어요. 마지막 줄 대신 아래 명령을 쓰고, 그다음 `llvm-strip --strip-unneeded` 를 돌렸어요.
+
+```sh
+make platform=unix CC="zig cc -target aarch64-linux-gnu.2.17 -mcpu=cortex_a53" \
+     CXX="zig c++ -target aarch64-linux-gnu.2.17 -mcpu=cortex_a53" \
+     LD="zig c++ -target aarch64-linux-gnu.2.17" \
+     GIT_DATE=261225 GIT_VERSION=" a559778-hlc1" -j2
+```
+
+- Zig 로 만들었다면 완성된 파일에 `NODELETE` 표시(dynamic 구역의 `DF_1_NODELETE`)도 있어야 해요. 없으면 게임을 끌 때 레트로아크가 죽을 수 있어요. 우리는 완성된 파일에 나중에 표시했어요. 보통은 링크할 때 `-Wl,-z,nodelete` 를 주면 같은 표시가 들어가요.
+- 하이퍼스톤 패치 쪽에 적은 `cpu/e132xs/e132xs.o` 용 옵션은 꼭 필요한 것은 아니에요. 올라가 있는 파일은 그 옵션 없이 만들었어요.
+
+### 옛 판 만들기
 
 컴파일할 것이 없어요. 올라가 있는 파일은 원래 바이너리에서 9바이트만 바꾼 것이라 패치가 파이썬 스크립트 2개예요. 파이썬 3 만 있으면 돼요(`python3 -I` 로 돌리면 돼요).
 
 ```sh
-python3 -I patches/patch_fbneo.py    <원래 fbneo_libretro.so, md5 fa5feb62b5d8c4f9a71786bc649409cd>  step1.so            # md5 9e31af9441611566af6d61cee10a1e7b
-python3 -I patches/patch_grainbow.py step1.so                                                         fbneo_libretro.so   # md5 c942499fc72a61400d4e6a486841fb37
+# stock_fbneo.so 는 기기에 들어 있던 원래 코어예요. md5 fa5feb62b5d8c4f9a71786bc649409cd
+python3 -I patches/patch_fbneo.py    stock_fbneo.so step1.so           # md5 9e31af9441611566af6d61cee10a1e7b
+python3 -I patches/patch_grainbow.py step1.so       fbneo_libretro.so  # md5 c942499fc72a61400d4e6a486841fb37
 ```
 
 - `patch_fbneo.py` 는 세 가지(`eeprom` · `dram` · `coin`)를 한꺼번에 넣어요. 셋째 인자(`eeprom,dram,coin` 중 골라서 쉼표로 이은 것)로 일부만 넣을 수도 있어요.
@@ -349,7 +427,14 @@ python3 -I patches/patch_grainbow.py step1.so                                   
 
 ## 패치
 
-[`patches/series`](patches/series) 의 순서대로 돌려요. 스크립트 머리의 주석은 한국어예요.
+두 판은 시작점이 달라서 순서표도 따로 있어요.
+
+| 쓰는 곳 | 순서표 | 들어 있는 것 |
+|---|---|---|
+| 새 판 (`a559778` 소스에) | [`patches/series-a559778`](patches/series-a559778) | `git apply` 로 거는 소스 패치 41개: `hyperstone/` 3 · `speed/` 16 · `fixes/` 22 |
+| 옛 판 (기기에 들어 있던 코어에) | [`patches/series`](patches/series) | 파이썬 스크립트 2개 |
+
+소스 패치는 위에 적었고, 아래는 스크립트 2개예요. 스크립트 머리의 주석은 한국어예요.
 
 | 순서 | 파일 | 하는 일 |
 |---|---|---|
@@ -358,8 +443,9 @@ python3 -I patches/patch_grainbow.py step1.so                                   
 
 ### 확인한 것과 못 한 것
 
-- **확인함**: 스크립트 두 개를 순서대로 돌려 원래 코어에서 기기 파일과 바이트까지 같은 결과가 나와요. 2026-10-29 에는 원본 `master` 에 네 곳이 그대로였고, 지금 상태는 [원본에 보내기](#원본에-보내기)에 있어요. 두 저장소(libretro/FBNeo · finalburnneo/FBNeo)의 커밋 해시가 같아요(API 로 확인, 2026-10-29). 입력표 고침의 근거는 서비스 메뉴 시험 화면과 40장 입력 시험이에요.
-- **못 함**: 원래 코어의 출처(빌드 서버 · 명령줄) 확인, 이 파일을 소스에서 똑같이 다시 만드는 것(소스 패치를 건 새 코어는 빌드해서 시험했어요), `coin` 고침의 '한 번 = 1 크레디트' 확인, F3 넷플레이를 `dram` 만 또는 `coin` 만 따로 넣어 보는 시험(`eeprom` 단독 · `eeprom + dram` · 셋 모두는 해 봤어요).
+- **확인함(새 판)**: 패치 41개가 새로 받은 `a559778` 에 적힌 순서대로 모두 걸려요(2026-12-29). 올라가 있는 파일은 그 소스로 빌드했어요.
+- **확인함(옛 판)**: 스크립트 두 개를 순서대로 돌려 원래 코어에서 기기 파일과 바이트까지 같은 결과가 나와요. 2026-10-29 에는 원본 `master` 에 네 곳이 그대로였고, 지금 상태는 [원본에 보내기](#원본에-보내기)에 있어요. 두 저장소(libretro/FBNeo · finalburnneo/FBNeo)의 커밋 해시가 같아요(API 로 확인, 2026-10-29). 입력표 고침의 근거는 서비스 메뉴 시험 화면과 40장 입력 시험이에요.
+- **못 함**: 새 판 파일을 진짜 기기에서 돌려 보는 것, 새 판을 다시 빌드해도 같은 md5 가 나오는지, 원래 코어의 출처(빌드 서버 · 명령줄) 확인, `coin` 고침의 '한 번 = 1 크레디트' 확인, F3 넷플레이를 `dram` 만 또는 `coin` 만 따로 넣어 보는 시험(`eeprom` 단독 · `eeprom + dram` · 셋 모두는 해 봤어요).
 
 ## 원본에 보내기
 
@@ -372,15 +458,22 @@ python3 -I patches/patch_grainbow.py step1.so                                   
 | `dram` | F3 `DrvScan` 의 "All Ram" 이 `TaitoRamStart` ~ `TaitoRamEnd`(ES5510 DRAM 포함) 그대로예요. |
 | `coin` | `previous_coin` 이 상태 밖의 `static UINT8` 이고 `SCAN_VAR` 로 안 담겨요. |
 
-- **남은 둘은 F3 넷플레이에만 관계가 있어요.** 2026-12-27 에 둘을 소스 패치로도 만들었어요: [`patches/fixes/0003-taito-f3-netplay-state.patch`](patches/fixes/0003-taito-f3-netplay-state.patch). `coin` 부분은 [FBNeo PR 3000](https://github.com/finalburnneo/FBNeo/pull/3000) 으로 보냈고, `dram` 은 아직이에요.
+- **남은 둘은 F3 넷플레이에만 관계가 있어요.** 2026-12-27 에 둘을 소스 패치로도 만들었어요: [`patches/fixes/0003-taito-f3-netplay-state.patch`](patches/fixes/0003-taito-f3-netplay-state.patch). `coin` 부분은 [FBNeo PR 3000](https://github.com/finalburnneo/FBNeo/pull/3000) 으로 보냈다가 다른 것들과 함께 거두어서 FBNeo 에는 들어가지 않았어요. `dram` 은 보내지 않았어요.
 
 ## 라이선스
 
-FBNeo 는 **FBNeo 비상업 라이선스**예요(원본 `src/license.txt`. 이 저장소에도 [`LICENSES/FBNeo_src_license.txt`](../../LICENSES/FBNeo_src_license.txt) 로 사본을 두었어요). 이 스크립트 · 고친 코어도 같은 조건이에요. 요점은 이래요.
+FBNeo 는 **FBNeo 비상업 라이선스**예요(원본 `src/license.txt`). 두 소스의 글이 조금 달라서, 이 폴더에 각각 원본 그대로 두었어요.
+
+| 판 | 라이선스 전문 | sha256 |
+|---|---|---|
+| 새 판, `a559778` | [`licenses/a559778_license.txt`](licenses/a559778_license.txt) | `96fca694dfe45cd8cc5cb68ab2c6e10efa1ec3d6d1660205a8be30d5dbce81ab` |
+| 옛 판, `74a9797` | [`licenses/74a9797_license.txt`](licenses/74a9797_license.txt) | `967f1775d23e773975c8a27a9a70c86778e7f031666f5a45304bd163f6d894dd` |
+
+패치와 스크립트, 두 코어 모두 같은 조건이에요. 요점은 이래요.
 
 - 소스든 바이너리든 **팔거나 빌려주거나 돈을 벌려고 쓸 수 없어요.** 이 코어를 넣은 기기나 카드를 돈 받고 파는 것도 안 돼요.
-- 소스에 한 **고침은 공개**해야 해요. 이 폴더의 스크립트와 위 설명이 우리 고침이에요.
-- 나눌 때 **라이선스 전문을 그대로 함께** 넣어야 해요. 이 저장소의 `LICENSES/` 에 사본이 있으니, 바이너리를 넘길 때 같이 넣으세요.
+- 소스에 한 **고침은 공개**해야 해요. 우리 고침은 모두 이 폴더에 있어요. 새 판은 패치 41개, 옛 판은 스크립트 2개예요. 새 판의 소스 전체는 같은 릴리스의 [`source-arcade-fbneo.tar.xz`](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/source-arcade-fbneo.tar.xz) 에 있어요. 코어를 다른 사람에게 줄 때는 소스도 함께 주세요.
+- 나눌 때 **라이선스 전문을 그대로 함께** 넣어야 해요. 그 판에 맞는 것을 넣으세요. 릴리스 zip 에는 `license.txt` 로 들어 있어요.
 - ROM 을 같이 나누면 안 돼요(나눌 권리가 있을 때만 괜찮아요). FBNeo 소스를 쓰는 프로젝트를 위해 후원을 요청하면 안 돼요.
 - 원래 Final Burn 의 조건(비상업 · 저작권 표시 유지 · 소스 공개 또는 링크)과 MAME 의 라이선스(MAME 코드를 쓴 부분)도 같이 적용돼요.
-- 이 폴더의 스크립트는 FBNeo 의 소스를 담지 않지만, 고친 바이너리는 FBNeo 의 파생물이라 위 조건을 따라요.
+- 스크립트 2개는 FBNeo 의 소스를 담지 않지만, 고친 바이너리는 FBNeo 의 파생물이라 위 조건을 따라요.

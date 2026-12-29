@@ -15,6 +15,7 @@ Who gets flushed:
   'Special save directory for netplay clients'), but one that joins from the in-game menu would write the host's
   save into its own .srm on exit, so for a guest this copies its own .srm to /userdata/saves/.netplay_backup/<system>/
   once.
+  (12/29 확인: 1.22.2 는 메뉴로 들어가도 게임을 다시 불러오며 .netplay/ 로 나눔 — 방장을 하다 손님이 돼도 내 .srm 은 안 바뀜. 이 사본은 만일을 위한 것.)
 After each flush whose content changed, the .srm is also kept as .netplay_backup/<system>/<name>.srm.bak; the hook puts it
 back if a reset in the middle of a flush left a 0-byte .srm.
 It keeps going after a disconnect, because RetroArch does not turn autosave back on when a guest loses the host. Exits
@@ -263,9 +264,9 @@ while os.path.exists(f'/proc/{pid}'):
         if data:
             h = hashlib.md5(data).hexdigest()
             if h != last_hash:
-                last_hash = h
                 try:
                     copy_safely(SRM, f'{BAKDIR}/{STEM}.srm.bak')
+                    last_hash = h   # (12/29) 사본을 다 쓴 뒤에만 적음 — 실패하면 다음 번(10초 뒤)에 다시
                 except OSError as e:
                     log(f'backup copy failed ({e})')
         if reply != last_reply or flushes == 1 or stale == 3:

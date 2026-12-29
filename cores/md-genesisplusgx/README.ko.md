@@ -14,6 +14,7 @@
 | sha256 | `d28b2aa44b8165526699f75d3b5b0f10c319c4dc22a52142aad1551055842b8d` |
 | 원본 | [libretro/Genesis-Plus-GX](https://github.com/libretro/Genesis-Plus-GX) @ [`302fe82`](https://github.com/libretro/Genesis-Plus-GX/commit/302fe82fccbe2e036c3e13891db6513982a497ac) (2024-02-27). KNULLI 에 든 순정 코어와 같은 커밋이에요 |
 | 라이선스 | Genesis Plus GX 라이선스: **비상업이라 팔 수 없고**, 고친 판은 소스 전체를 함께 내야 해요(아래 라이선스 참고) |
+| 소스 전체 | 같은 릴리즈의 [`source-md-genesisplusgx.tar.xz`](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/source-md-genesisplusgx.tar.xz) |
 | 시험한 기기 | Anbernic RG35XX Pro · KNULLI |
 
 ## 무엇을 하나
@@ -75,24 +76,37 @@ knulli-save-overlay
 
 ## 소스에서 짓기
 
+아래 명령을 파일(예: `build.sh`)로 저장해 `sh build.sh` 로 돌리세요. 한 줄이라도 실패하면 거기서 멈춰서, 패치가 안 얹혔는데 빌드로 넘어가는 일이 없어요.
+
 ```sh
-git clone https://github.com/libretro/Genesis-Plus-GX
+set -e        # 한 줄이라도 실패하면 거기서 멈춰요
+
+# 패치(이 저장소)
+git clone --depth 1 https://github.com/Squirbie/handheld-link-cores.git
+CORE="$PWD/handheld-link-cores/cores/md-genesisplusgx"
+
+# 기준 커밋의 원본
+git clone https://github.com/libretro/Genesis-Plus-GX.git
 cd Genesis-Plus-GX
 git checkout 302fe82fccbe2e036c3e13891db6513982a497ac
-patch -p1 --binary < /path/to/patches/0001-vdp-fifo-timing-during-dma.patch
-patch -p1 --binary < /path/to/patches/0002-netplay-complete-states-and-sound.patch
-patch -p1 --binary < /path/to/patches/0003-pause-button-in-the-state.patch
+
+# 패치를 차례대로 얹기
+while read -r p; do
+  case "$p" in ''|'#'*) continue ;; esac
+  git apply "$CORE/patches/$p" || exit 1
+done < "$CORE/patches/series" || exit 1
+
 make -f Makefile.libretro platform=unix CC="cc -mcpu=cortex-a53" GIT_VERSION="-302fe82-hb3"      # Debian 12 aarch64, gcc 12
 strip genesis_plus_gx_libretro.so
 # KNULLI 에서는 파일 이름이 genesisplusgx_libretro.so 예요
 ```
 
-`--binary` 를 꼭 붙여요. 이 프로젝트에는 줄바꿈이 윈도우 꼴인 파일이 많고, 패치도 그 꼴 그대로예요.
+- 줄바꿈이 윈도우 꼴인 파일이 많고 패치도 그 꼴 그대로예요. `git apply` 대신 `patch` 를 쓴다면 `patch -p1 --binary` 로 얹으세요.
 
 ## 알려진 한계
 
 - 이 저장소의 게임기어 케이블 코어([`gg-genesisplusgx-dual`](../gg-genesisplusgx-dual/README.ko.md))는 다른 파일이에요. 두 게임기를 나름의 방법으로 맞춰 돌리기 때문에 이 고침이 필요 없어요.
-- 32X 게임은 다른 코어(PicoDrive)로 돌아요.
+- 32X 게임은 다른 코어(PicoDrive)로 돌아요. 저희가 고친 것은 [`md32x-picodrive`](../md32x-picodrive/README.ko.md) 에 있어요.
 - 메가 CD 는 램 카트리지와 디스크 위치를 따로 가지고 있어서, 저희 목록에 있는 것만 확인했어요.
 
 ## 원본에 보냈나
@@ -101,4 +115,4 @@ strip genesis_plus_gx_libretro.so
 
 ## 라이선스
 
-Genesis Plus GX 는 자체 **비상업 라이선스**예요([`LICENSES/Genesis-Plus-GX_LICENSE.txt`](../../LICENSES/Genesis-Plus-GX_LICENSE.txt)). 팔거나 상업적으로 쓸 수 없고, 고친 판은 소스 전체를 함께 내야 해요. 위 원본 커밋에 이 패치 세 장을 더한 것이 이 파일의 소스 전체이고, 패치도 같은 조건이에요.
+Genesis Plus GX 는 자체 **비상업 라이선스**예요([`LICENSES/Genesis-Plus-GX_LICENSE.txt`](../../LICENSES/Genesis-Plus-GX_LICENSE.txt)). 팔거나 상업적으로 쓸 수 없고, 고친 판은 소스 전체를 함께 내야 해요. 이 파일의 소스 전체(패치 세 장을 얹은 것)는 같은 릴리즈의 [`source-md-genesisplusgx.tar.xz`](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/source-md-genesisplusgx.tar.xz) 에 있어요. 패치도 같은 조건이에요. 코어를 다른 사람에게 줄 때는 소스도 함께 주세요.

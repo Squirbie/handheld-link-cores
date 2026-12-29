@@ -1,0 +1,132 @@
+Netplay states: coin counters, sizes of another game, and the CPS-3 transfer list
+
+- A state that arrives before the first input poll keeps its coin counters.
+- State sizes of a game that has been closed are not accepted for the next one.
+- CPS-3: a character transfer whose end is not a multiple of 8 stayed in the list of
+  the netplay state for good, although later ones had replaced it. A precaution: the
+  games we measured never came near the end of the list.
+
+Base: libretro/FBNeo a559778bdc4566fe6fa6c27947a320200faf7778, after 0020
+
+diff --git a/src/burn/drv/cps3/cps3run.cpp b/src/burn/drv/cps3/cps3run.cpp
+index 90be4b0..5a1e18c 100644
+--- a/src/burn/drv/cps3/cps3run.cpp
++++ b/src/burn/drv/cps3/cps3run.cpp
+@@ -516,7 +516,8 @@ static void CharDmaTidy()
+ 		bool bNeeded = false;
+ 		CharDmaRange(&CharDmaList[i], nStart, nEnd);
+ 		nStart >>= 3;
+-		if (nEnd & 7) bNeeded = true;	// this one shares its last unit
++		// it shares its last unit: only later ones that have filled this unit replace that part
++		if ((nEnd & 7) && (~Done[nEnd >> 6] & (1 << ((nEnd >> 3) & 7)))) bNeeded = true;
+ 		nEnd >>= 3;
+ 		for (UINT32 j = nStart; j < nEnd; j++) {
+ 			if ((j & 7) == 0 && j + 8 <= nEnd) {
+@@ -532,8 +533,11 @@ static void CharDmaTidy()
+ 	nCharDmaList = CHARDMA_LIST - n;
+ 	memmove(CharDmaList, CharDmaList + n, nCharDmaList * sizeof(CharDma));
+ 
+-	// Still nearly full: forget the oldest ones
++	// Still nearly full: forget the oldest ones. Somebody joining now misses what they have drawn, so leave a note in the log
+ 	if (nCharDmaList > CHARDMA_LIST * 7 / 8) {
++		static bool bTold = false;
++		if (!bTold) bprintf(PRINT_IMPORTANT, _T("CPS-3: too many character transfers for a netplay state, the oldest ones are left out\n"));
++		bTold = true;
+ 		n = nCharDmaList - CHARDMA_LIST * 7 / 8;
+ 		nCharDmaList -= n;
+ 		memmove(CharDmaList, CharDmaList + n, nCharDmaList * sizeof(CharDma));
+diff --git a/src/burner/libretro/libretro.cpp b/src/burner/libretro/libretro.cpp
+index de1a837..ff22838 100644
+--- a/src/burner/libretro/libretro.cpp
++++ b/src/burner/libretro/libretro.cpp
+@@ -3084,6 +3084,7 @@ bool retro_load_game_special(unsigned game_type, const struct retro_game_info *i
+ 
+ void retro_unload_game(void)
+ {
++	ForgetStateSizes();
+ 	ArtworkLayeredExit();
+ 	if (nBurnDrvActive != ~0U)
+ 	{
+diff --git a/src/burner/libretro/retro_common.h b/src/burner/libretro/retro_common.h
+index 5b178ac..612be60 100644
+--- a/src/burner/libretro/retro_common.h
++++ b/src/burner/libretro/retro_common.h
+@@ -272,6 +272,7 @@ extern UINT32 nDiagInputHoldCounter;
+ extern bool bDiagComboActivated;
+ #define MAX_COIN_INPUTS 8
+ extern UINT8 nCoinHoldCounter[MAX_COIN_INPUTS];
++void ForgetStateSizes();
+ extern int bDrvOkay;
+ 
+ char* str_char_replace(char* destination, char c_find, char c_replace);
+diff --git a/src/burner/libretro/retro_input.cpp b/src/burner/libretro/retro_input.cpp
+index c536474..de5cce7 100644
+--- a/src/burner/libretro/retro_input.cpp
++++ b/src/burner/libretro/retro_input.cpp
+@@ -57,14 +57,14 @@ UINT32 nDiagInputHoldCounter = 0;
+ #define COIN_MAX_FRAMES 6
+ UINT8 nCoinHoldCounter[MAX_COIN_INPUTS];
+ static INT8 nCoinSlot[1024];
+-static UINT32 nCoinDrv = ~0U;
+ static bool bLimitCoin = true;
+ 
++// Called when a game is opened, not at its first input poll: in netplay the state of the host can come before that,
++// and the counters in it have to stay.
+ static void FindCoinInputs()
+ {
+ 	INT32 n = 0;
+ 
+-	nCoinDrv = nBurnDrvActive;
+ 	bLimitCoin = strncmp(BurnDrvGetTextA(DRV_NAME), "ironfort", 8) != 0; // looks at the coin switch less than once in 6 frames
+ 	memset(nCoinSlot, -1, sizeof(nCoinSlot));
+ 	memset(nCoinHoldCounter, 0, sizeof(nCoinHoldCounter));
+@@ -3174,9 +3174,6 @@ void InputMake(void)
+ 	if (cBurnerKeyCallback)
+ 		BurnerHandlerKeyCallback();
+ 
+-	if (nCoinDrv != nBurnDrvActive)
+-		FindCoinInputs();
+-
+ 	struct GameInp* pgi;
+ 	UINT32 i;
+ 
+@@ -3390,6 +3387,7 @@ void InputInit()
+ 
+ 	GameInpInit();
+ 	GameInpDefault();
++	FindCoinInputs();
+ 
+ 	memset(nRumbleState, 0, sizeof(nRumbleState));
+ 	bRumbleAvailable = environ_cb(RETRO_ENVIRONMENT_GET_RUMBLE_INTERFACE, &sRumbleInterface) && sRumbleInterface.set_rumble_state;
+diff --git a/src/burner/libretro/retro_memory.cpp b/src/burner/libretro/retro_memory.cpp
+index 7c738f5..59a53bd 100644
+--- a/src/burner/libretro/retro_memory.cpp
++++ b/src/burner/libretro/retro_memory.cpp
+@@ -347,16 +347,24 @@ static void TweakScanFlags(INT32 &nAction)
+ // Sizes that the frontend has been told in this session. The size of a few games changes a little while they run,
+ // and netplay keeps using the one it asked for when it started.
+ static size_t nToldSizes[16];
++static UINT32 nNextToldSize = 0;
+ 
+-static void RememberToldSize(size_t size)
++// The game is closed: the states of the next one have nothing to do with these. Not when a reset opens the same game
++// again with other IPS patches, because netplay goes on with the size it has.
++void ForgetStateSizes()
+ {
+-	static UINT32 nNext = 0;
++	memset(nToldSizes, 0, sizeof(nToldSizes));
++	memset(nStateLen, 0, sizeof(nStateLen));
++	nNextToldSize = 0;
++}
+ 
++static void RememberToldSize(size_t size)
++{
+ 	for (INT32 i = 0; i < 16; i++)
+ 		if (nToldSizes[i] == size)
+ 			return;
+ 
+-	nToldSizes[nNext++ & 15] = size;
++	nToldSizes[nNextToldSize++ & 15] = size;
+ }
+ 
+ // During netplay (and runahead) a state holds a few more values than a normal one. The player can save during netplay

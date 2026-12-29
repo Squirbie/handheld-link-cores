@@ -1,6 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # hb_dsperate_run.sh - Starts a DS game with DSperate (link play, solo, join prompt).
+#   2026-12-29: when that first copy fails, unpacked ROMs left from an earlier session are cleared and it is tried once more.
 # (2026-10-12): DS 게임을 DSperate 로 켜기
 # 기기: /userdata/system/configs/dsperate/hb_dsperate_run.sh
 # advanced_drastic/launch.sh 가 games.txt 에 있는 게임이면 이 스크립트로 넘긴다. ES 에게는 그대로 DraStic 게임으로 보여서
@@ -20,7 +21,13 @@ D=/userdata/system/configs/dsperate
 ROM="$1"
 LOG=/tmp/hb_dsperate.log
 echo "== $(date '+%F %T') $ROM" > $LOG
-python3 $D/hb_dsperate.py pre "$ROM" >> $LOG 2>&1
+python3 $D/hb_dsperate.py pre "$ROM" >> $LOG 2>&1; PRE=$?
+# (12/29) 3 = 세이브 맞추기가 실패했고 나아간 진행은 .dsv 쪽(카드가 꽉 참 등) → 지난번에 남은 푼 롬(최대 2GB)을 비우고 한 번 더.
+#   그래도 안 되면 끈 뒤 post 가 이 값을 보고 .dsv 를 덮지 않음(예전엔 옛 .sav 가 .dsv 를 덮었음)
+if [ $PRE = 3 ]; then
+  rm -rf "$D/cache" "${ROM%/*}/.dsperate"
+  python3 $D/hb_dsperate.py pre "$ROM" >> $LOG 2>&1; PRE=$?
+fi
 # (10/19) dsperate.ini [net] mode 는 늘 off — 같이하기는 아래 --netplay 로만 켬(위 14줄 · 설정 파일 주석과 같은 설계).
 #   10/16 01:55 부터 두 기기 ini 가 auto 로 저장돼 있어서, 창에서 '혼자 하기'를 골라 인자 없이 켜도 같은 그룹 방에 손님으로 붙었음
 #   (10/19 20:03 두 기기 테트리스 DS 시험). 멈춤 메뉴 NETWORK FEATURES 로 다시 바뀌어도 다음에 켤 때 off 로 되돌림.
@@ -128,7 +135,7 @@ if [ -n "$FBV" ] && [ "$(cat $FB/virtual_size 2>/dev/null)" != "$FBV" ]; then
   echo 0,0 > $FB/pan 2>/dev/null; echo "$FBV" > $FB/virtual_size 2>/dev/null
 fi
 echo "fb: $(cat $FB/virtual_size 2>/dev/null) pan $(cat $FB/pan 2>/dev/null)" >> $LOG
-python3 $D/hb_dsperate.py post "$ROM" >> $LOG 2>&1
+python3 $D/hb_dsperate.py post "$ROM" $PRE >> $LOG 2>&1
 # (10/20 22:0x) 켠 뒤 40초 안에 끝난 판은 기록을 남김 — 성검전설 '처음 켤 때 가끔 일찍 꺼짐'(8번 중 1번, 그때 기록은 다음 게임이 덮어 못 봄)이
 #   다시 생기면 원인을 보려고. /userdata/system/logs/hb_dsperate_short_<월일_시분초>.log · 최근 5개만 남김
 if [ -n "${HB_T0:-}" ] && [ $(( $(date +%s) - HB_T0 )) -lt 40 ]; then

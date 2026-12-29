@@ -1,0 +1,567 @@
+Netplay: both devices go on exactly the same (upstream c8816799)
+
+The work of cores/ps1-pcsx-rearmed (base 9aefd42), on the newer source that BananaOS 0.8.1 uses.
+With the stock core two devices had different states from the first frame a guest received.
+
+During netplay only:
+- a compiled block is entered at its start, and the compiler thread is off, so the cycles that are
+  counted do not depend on what was compiled before
+- no automatic frameskip; the picture is always handed over
+In every state (old states still load):
+- the SPU channels' "just started", "ignore loop" and "off" flags, the XA information and the sound
+  that was left over from mixing, the memory cards and their timer, the GPU values as they were
+  saved, the size of the CD buffer. Only timers that ran over are repaired.
+
+The frontend says "netplay" only while a state is saved or loaded, so it is asked there. After 120
+frames without a netplay state the core goes back to normal.
+
+plugins/dfsound/freeze.c has CRLF line ends: apply with git apply, or patch --binary.
+
+diff --git a/frontend/libretro.c b/frontend/libretro.c
+index 9dd3502..c13ff94 100644
+--- a/frontend/libretro.c
++++ b/frontend/libretro.c
+@@ -1336,9 +1336,31 @@ struct PcsxSaveFuncs SaveFuncs = {
+ 	save_open, save_read, save_write, save_seek, save_close
+ };
+ 
++static int netplay_idle; // frames without a netplay state
++
++static void set_netplay(int enable)
++{
++   netplay_idle = 0;
++   if (psxNetplay == enable)
++      return;
++   psxNetplay = enable;
++   pl_rearmed_cbs.frameskip = (frameskip_type != FRAMESKIP_NONE && !psxNetplay) ? -1 : 0;
++   plugin_call_rearmed_cbs();
++}
++
++// The frontend only answers this for the states of netplay itself (one before each
++// frame), it is always "normal" at any other time, so don't ask in retro_run().
++static void check_netplay(void)
++{
++   int context = RETRO_SAVESTATE_CONTEXT_NORMAL;
++   environ_cb(RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT, &context);
++   set_netplay(context == RETRO_SAVESTATE_CONTEXT_ROLLBACK_NETPLAY);
++}
++
+ bool retro_serialize(void *data, size_t size)
+ {
+    int ret;
++   check_netplay();
+    CdromFrontendId = disk_current_index;
+    ret = SaveState(data);
+ 
+@@ -1352,6 +1374,7 @@ static bool disk_set_image_index(unsigned int index);
+ bool retro_unserialize(const void *data, size_t size)
+ {
+    int ret;
++   check_netplay();
+    CdromFrontendId = -1;
+    ret = LoadState(data);
+    if (ret)
+@@ -2311,7 +2334,7 @@ static void update_variables(bool in_flight)
+          frameskip_type = FRAMESKIP_FIXED_INTERVAL;
+    }
+ 
+-   if (frameskip_type != 0)
++   if (frameskip_type != 0 && !psxNetplay)
+       pl_rearmed_cbs.frameskip = -1;
+    
+    var.value = NULL;
+@@ -3516,8 +3539,14 @@ void retro_run(void)
+    set_vout_fb();
+    print_internal_fps();
+ 
++   // netplay is over when its states stop coming
++   if (psxNetplay && ++netplay_idle > 120)
++      set_netplay(0);
++
+    /* Check whether current frame should be skipped */
+-   if (frameskip_type != FRAMESKIP_NONE && !pl_rearmed_cbs.fskip_force &&
++
++   // (a skipped frame is not drawn into the vram, which is a part of the state)
++   if (frameskip_type != FRAMESKIP_NONE && !psxNetplay && !pl_rearmed_cbs.fskip_force &&
+        frameskip_counter < frameskip_interval)
+    {
+       bool skip_frame = false;
+@@ -3560,6 +3589,9 @@ void retro_run(void)
+    if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &updated) && updated)
+       update_variables(true);
+ 
++   if (psxCpu == &psxRec)
++      ndrc_set_single_entry(psxNetplay);
++
+    psxRegs.stop = 0;
+    psxCpu->Execute(&psxRegs);
+ 
+@@ -3575,7 +3607,8 @@ void retro_run(void)
+       pl_rearmed_cbs.fskip_dirty = 0;
+    }
+ 
+-   video_cb((vout_fb_dirty || !vout_can_dupe) ? vout_buf_ptr : NULL,
++   // netplay replays frames without showing them, the picture could have changed in one of those
++   video_cb((vout_fb_dirty || !vout_can_dupe || psxNetplay) ? vout_buf_ptr : NULL,
+        vout_width, vout_height, vout_pitch_b);
+    vout_fb_dirty = 0;
+ 
+diff --git a/libpcsxcore/cdrom.c b/libpcsxcore/cdrom.c
+index 11c435f..6aaefac 100644
+--- a/libpcsxcore/cdrom.c
++++ b/libpcsxcore/cdrom.c
+@@ -1777,7 +1777,9 @@ int cdrFreeze(void *f, int Mode) {
+ 		getCdInfo();
+ 
+ 		cdr.FifoOffset = tmp < DATA_SIZE ? tmp : DATA_SIZE;
+-		cdr.FifoSize = (cdr.Mode & MODE_SIZE_2340) ? 2340 : 2048 + 12;
++		// the mode may have changed since the fifo was filled
++		if (cdr.FifoSize != 2340 && cdr.FifoSize != 2048 + 12)
++			cdr.FifoSize = (cdr.Mode & MODE_SIZE_2340) ? 2340 : 2048 + 12;
+ 		if (cdr.SubqForwardSectors > SUBQ_FORWARD_SECTORS)
+ 			cdr.SubqForwardSectors = SUBQ_FORWARD_SECTORS;
+ 
+diff --git a/libpcsxcore/misc.c b/libpcsxcore/misc.c
+index 1072f04..543656f 100644
+--- a/libpcsxcore/misc.c
++++ b/libpcsxcore/misc.c
+@@ -46,6 +46,7 @@ char CdromLabel[33] = "";
+ int  CdromFrontendId; // for frontend use
+ 
+ static u32 save_counter;
++int psxNetplay; // rollback netplay is on
+ static char *manuallyLoadedExePath;
+ 
+ // PSX Executable types
+@@ -771,11 +772,41 @@ struct misc_save_data {
+ 	u32 frame_counter;
+ 	int CdromFrontendId;
+ 	u32 save_counter;
+-	u32 reserved[32];
++	u32 cardFlags;
++	u32 subCycle;
++	u32 reserved[30];
+ };
+ 
+ #define EX_SCREENPIC_SIZE (128 * 96 * 3)
+ 
++#define STATE_SIZE_MAX 0x440000 // retro_serialize_size
++#define STREAM_WORDS_MAX 16384
++int CALLBACK SPUfreezeStreams(int save, uint32_t *buf, int max_words);
++
++static void streamsFreeze(void *f, int mode)
++{
++	long pos = SaveFuncs.seek(f, 0, SEEK_CUR);
++	int words, max_words = (STATE_SIZE_MAX - pos) / 4 - 8;
++	uint32_t *buf;
++
++	if (pos < 0 || max_words < 4)
++		return;
++	if (max_words > STREAM_WORDS_MAX)
++		max_words = STREAM_WORDS_MAX;
++	buf = calloc(max_words, 4);
++	if (buf == NULL)
++		return;
++	if (mode) {
++		words = SPUfreezeStreams(1, buf, max_words);
++		SaveFuncs.write(f, buf, words ? words * 4 : 4 * 4);
++	}
++	else if (SaveFuncs.read(f, buf, 4 * 4) == 4 * 4 && buf[0] == 0x4d525453
++			&& (u64)buf[1] + buf[2] <= max_words - 4
++			&& SaveFuncs.read(f, buf + 4, (buf[1] + buf[2]) * 4) >= 0)
++		SPUfreezeStreams(0, buf, max_words);
++	free(buf);
++}
++
+ int SaveState(const char *file) {
+ 	struct misc_save_data *misc = (void *)(psxRegs.ptrs.psxH + 0xf000);
+ 	struct origin_info oi = { 0, };
+@@ -808,7 +839,9 @@ int SaveState(const char *file) {
+ 	misc->gpuSr = HW_GPU_STATUS;
+ 	misc->frame_counter = frame_counter;
+ 	misc->CdromFrontendId = CdromFrontendId;
+-	misc->save_counter = ++save_counter;
++	misc->save_counter = psxNetplay ? 0 : ++save_counter; // the states of both sides are compared
++	misc->cardFlags = sioGetCardFlags();
++	misc->subCycle = psxRegs.subCycle;
+ 	memset(misc->reserved, 0, sizeof(misc->reserved));
+ 
+ 	psxCpu->Notify(R3000ACPU_NOTIFY_BEFORE_SAVE, NULL);
+@@ -867,6 +900,7 @@ int SaveState(const char *file) {
+ 	mdecFreeze(f, 1);
+ 	ndrc_freeze(f, 1);
+ 	padFreeze(f, 1);
++	streamsFreeze(f, 1);
+ 
+ 	memset(misc, 0xff, sizeof(*misc));
+ 	SaveFuncs.close(f);
+@@ -877,6 +911,7 @@ int LoadState(const char *file) {
+ 	struct misc_save_data *misc = (void *)(psxRegs.ptrs.psxH + 0xf000);
+ 	u32 biosBranchCheckOld = psxRegs.biosBranchCheck;
+ 	u32 oldCP0sr = psxRegs.CP0.n.SR;
++	u32 cardFlags = 0;
+ 	union {
+ 		// save stack space
+ 		GPUFreeze_t gpu_hdr;
+@@ -951,6 +986,7 @@ int LoadState(const char *file) {
+ 		CdromFrontendId = misc->CdromFrontendId;
+ 		if (misc->save_counter)
+ 			save_counter = misc->save_counter;
++		cardFlags = misc->cardFlags;
+ 	}
+ 
+ 	if (Config.HLE)
+@@ -982,6 +1018,8 @@ int LoadState(const char *file) {
+ 	}
+ 
+ 	sioFreeze(f, 0);
++	if (psxNetplay) // the same cards are still there
++		sioSetCardFlags(cardFlags);
+ 	cdrFreeze(f, 0);
+ 	psxHwFreeze(f, 0);
+ 	psxRcntFreeze(f, 0);
+@@ -994,6 +1032,7 @@ int LoadState(const char *file) {
+ 	}
+ 	ndrc_freeze(f, 0);
+ 	padFreeze(f, 0);
++	streamsFreeze(f, 0);
+ 
+ 	events_restore();
+ 	if (Config.HLE)
+@@ -1002,6 +1041,8 @@ int LoadState(const char *file) {
+ 		psxMemOnIsolate((psxRegs.CP0.n.SR >> 16) & 1);
+ 
+ 	psxCpu->Notify(R3000ACPU_NOTIFY_AFTER_LOAD_STATE, NULL);
++	if (misc->magic == MISC_MAGIC)
++		psxRegs.subCycle = misc->subCycle & 0xffff; // 0 in older states
+ 
+ 	result = 0;
+ cleanup:
+diff --git a/libpcsxcore/misc.h b/libpcsxcore/misc.h
+index c88abf7..f5684f4 100644
+--- a/libpcsxcore/misc.h
++++ b/libpcsxcore/misc.h
+@@ -65,6 +65,7 @@ int CheckCdrom();
+ int CheckResetManualExe();
+ int Load(const char *ExePath);
+ 
++extern int psxNetplay;
+ int SaveState(const char *file);
+ int LoadState(const char *file);
+ int CheckState(const char *file);
+diff --git a/libpcsxcore/new_dynarec/emu_if.c b/libpcsxcore/new_dynarec/emu_if.c
+index a6333f2..0e8f609 100644
+--- a/libpcsxcore/new_dynarec/emu_if.c
++++ b/libpcsxcore/new_dynarec/emu_if.c
+@@ -49,7 +49,8 @@ void ndrc_freeze(void *f, int mode)
+ 	ari64_thread_sync();
+ 
+ 	if (mode != 0) { // save
+-		size = new_dynarec_save_blocks(addrs, sizeof(addrs));
++		// what was compiled is different on each machine, the states of a netplay session are compared
++		size = psxNetplay ? 0 : new_dynarec_save_blocks(addrs, sizeof(addrs));
+ 		if (size == 0)
+ 			return;
+ 
+@@ -93,6 +94,21 @@ void ndrc_clear_full(void)
+ 	new_dynarec_clear_full();
+ }
+ 
++static int ndrc_single_entry_on;
++static void ari64_thread_init(void);
++
++// For netplay: the emulated time must not depend on what was compiled before,
++// or on how long the compiler thread took (code is interpreted meanwhile)
++void ndrc_set_single_entry(int enable)
++{
++	if (ndrc_single_entry_on == enable)
++		return;
++	ari64_thread_sync();
++	ndrc_single_entry_on = enable;
++	new_dynarec_set_single_entry(enable);
++	ari64_thread_init();
++}
++
+ #if !defined(DRC_DISABLE) && !defined(LIGHTREC)
+ #include "linkage_offsets.h"
+ 
+@@ -275,6 +291,8 @@ static void ari64_notify(enum R3000Anote note, void *data) {
+ 		new_dyna_pcsx_mem_isolate(note == R3000ACPU_NOTIFY_CACHE_ISOLATED);
+ 		break;
+ 	case R3000ACPU_NOTIFY_BEFORE_SAVE:
++		// the emulated icache isn't saved, so make saving do to it what loading does
++		psxInt.Notify(R3000ACPU_NOTIFY_CACHE_ISOLATED, data);
+ 		break;
+ 	case R3000ACPU_NOTIFY_AFTER_LOAD:
+ 		ari64_on_ext_change(data == NULL, 0);
+@@ -543,7 +561,7 @@ static void ari64_thread_init(void)
+ {
+ 	int enable;
+ 
+-	if ((ndrc_g.hacks_pergame & NDHACK_THREAD_FORCE) ||
++	if (ndrc_single_entry_on || (ndrc_g.hacks_pergame & NDHACK_THREAD_FORCE) ||
+ 	    (ndrc_g.hacks & NDHACK_NO_LD_DELAY))
+ 		enable = 0;
+ 	else if (ndrc_g.hacks & NDHACK_THREAD_FORCE)
+@@ -628,6 +646,7 @@ void new_dynarec_init() {}
+ void new_dyna_start(void *context) {}
+ void new_dynarec_cleanup() {}
+ void new_dynarec_clear_full() {}
++int  new_dynarec_set_single_entry(int enable) { return 0; }
+ void new_dynarec_invalidate_all_pages() {}
+ void new_dynarec_invalidate_range(unsigned int start, unsigned int end) {}
+ void new_dyna_pcsx_mem_init(void) {}
+diff --git a/libpcsxcore/new_dynarec/new_dynarec.c b/libpcsxcore/new_dynarec/new_dynarec.c
+index fb99df6..6a882ad 100644
+--- a/libpcsxcore/new_dynarec/new_dynarec.c
++++ b/libpcsxcore/new_dynarec/new_dynarec.c
+@@ -434,6 +434,12 @@ void *ndrc_get_addr_ht(u_int vaddr, struct ht_entry *ht);
+ void ndrc_write_invalidate_one(u_int addr);
+ static void ndrc_write_invalidate_many(u_int addr, u_int end);
+ 
++// The cycles counted for some code depend on where its block starts and ends,
++// and normally that depends on what was compiled before. Machines linked by
++// netplay compile things in a different order, so the emulated time drifts
++// apart. With this set, a block depends only on its start address: it can only
++// be entered at the start and other blocks don't make it shorter.
++static int ndrc_single_entry;
+ static int new_recompile_block(u_int addr);
+ static void invalidate_block(struct block_info *block);
+ static void block_clear_jump_outs(struct block_info *block, int unlink);
+@@ -6636,6 +6642,15 @@ static int get_cycle_multiplier(void)
+      ? Config.cycle_multiplier_override : Config.cycle_multiplier;
+ }
+ 
++int new_dynarec_set_single_entry(int enable)
++{
++  if (ndrc_single_entry == enable)
++    return 0;
++  ndrc_single_entry = enable;
++  new_dynarec_clear_full();
++  return 1;
++}
++
+ // clear the state completely, instead of just marking
+ // things invalid like invalidate_all_pages() does
+ void new_dynarec_clear_full(void)
+@@ -7536,7 +7551,7 @@ static noinline void pass1a_disassemble(struct compile_state *st, u_int pagelimi
+     /* Is this the end of the block? */
+     if (i > 0 && dops[i-1].is_ujump) {
+       // Don't recompile stuff that's already compiled
+-      if (check_addr(start + i*4+4)) {
++      if (!ndrc_single_entry && check_addr(start + i*4+4)) {
+         done = 1;
+         continue;
+       }
+@@ -7567,7 +7582,7 @@ static noinline void pass1a_disassemble(struct compile_state *st, u_int pagelimi
+       else {
+         // jal(r) - continue or perf may suffer for platforms without
+         // runtime block linking (like in crash3)
+-        if (stop_after_jal)
++        if (stop_after_jal && !ndrc_single_entry)
+           done = 2;
+       }
+     }
+@@ -10018,7 +10033,7 @@ static int noinline new_recompile_block(u_int addr)
+   assert(st.instr_addr[0]);
+   for (i = 1; i < st.slen; i++)
+   {
+-    if (dops[i].bt && st.instr_addr[i])
++    if (!ndrc_single_entry && dops[i].bt && st.instr_addr[i])
+       jump_in_count++;
+   }
+ 
+@@ -10029,7 +10044,7 @@ static int noinline new_recompile_block(u_int addr)
+   int jump_in_i = 0;
+   for (i = 0; i < st.slen; i++)
+   {
+-    if ((i == 0 || dops[i].bt) && st.instr_addr[i])
++    if ((i == 0 || (!ndrc_single_entry && dops[i].bt)) && st.instr_addr[i])
+     {
+       assem_debug("%p (%d) <- %8x\n", log_addr(st.instr_addr[i]), i, st.start + i*4);
+       u_int vaddr = st.start + i*4;
+diff --git a/libpcsxcore/new_dynarec/new_dynarec.h b/libpcsxcore/new_dynarec/new_dynarec.h
+index 387aaac..6623cd9 100644
+--- a/libpcsxcore/new_dynarec/new_dynarec.h
++++ b/libpcsxcore/new_dynarec/new_dynarec.h
+@@ -34,6 +34,7 @@ extern struct ndrc_globals ndrc_g;
+ void new_dynarec_init(void);
+ void new_dynarec_cleanup(void);
+ void new_dynarec_clear_full(void);
++int  new_dynarec_set_single_entry(int enable);
+ int  new_dynarec_save_blocks(void *save, int size);
+ void new_dynarec_load_blocks(const void *save, int size);
+ void new_dynarec_print_stats(void);
+diff --git a/libpcsxcore/psxcounters.c b/libpcsxcore/psxcounters.c
+index 471980e..6fb6e70 100644
+--- a/libpcsxcore/psxcounters.c
++++ b/libpcsxcore/psxcounters.c
+@@ -604,7 +604,8 @@ s32 psxRcntFreeze( void *f, s32 Mode )
+         {
+             _psxRcntWmode( i, rcnts[i].mode );
+             count = (psxRegs.cycle - rcnts[i].cycleStart) / rcnts[i].rate;
+-            if (count > 0x1000)
++            // only repair timers that ran past their end (old states); touching a good one loses the remainder
++            if (count > 0x1000 && psxRegs.cycle - rcnts[i].cycleStart >= rcnts[i].cycle + 0x10000)
+                 _psxRcntWcount( i, count & 0xffff );
+         }
+         scheduleRcntBase();
+diff --git a/libpcsxcore/r3000a.h b/libpcsxcore/r3000a.h
+index a7933af..c40cc09 100644
+--- a/libpcsxcore/r3000a.h
++++ b/libpcsxcore/r3000a.h
+@@ -248,6 +248,7 @@ extern psxRegisters psxRegs;
+ /* new_dynarec stuff */
+ void ndrc_freeze(void *f, int mode);
+ void ndrc_clear_full(void);
++void ndrc_set_single_entry(int enable);
+ 
+ int  psxInit();
+ void psxReset();
+diff --git a/libpcsxcore/sio.c b/libpcsxcore/sio.c
+index e25e729..3828da2 100644
+--- a/libpcsxcore/sio.c
++++ b/libpcsxcore/sio.c
+@@ -766,6 +766,18 @@ void sioReset() {
+ 	McdFlag[0] = McdFlag[1] = 8;
+ }
+ 
++// The "card was changed" bits, for the savestates. 0 is what older states have there.
++u32 sioGetCardFlags(void) {
++	return 0x5a000000 | (McdFlag[1] << 8) | McdFlag[0];
++}
++
++void sioSetCardFlags(u32 flags) {
++	if ((flags >> 24) != 0x5a)
++		return;
++	McdFlag[0] = flags;
++	McdFlag[1] = flags >> 8;
++}
++
+ int sioFreeze(void *f, int Mode) {
+ 	u16 StatReg_ = SWAPu16(StatReg);
+ 	u16 ModeReg_ = SWAPu16(ModeReg);
+diff --git a/libpcsxcore/sio.h b/libpcsxcore/sio.h
+index 8e03e5f..f5956ab 100644
+--- a/libpcsxcore/sio.h
++++ b/libpcsxcore/sio.h
+@@ -48,6 +48,8 @@ unsigned short sioReadStat16(); // debug
+ void sioReset();
+ void sioInterrupt();
+ int sioFreeze(void *f, int Mode);
++u32 sioGetCardFlags(void);
++void sioSetCardFlags(u32 flags);
+ 
+ void LoadMcd(int mcd, char *str);
+ void LoadMcds(char *mcd1, char *mcd2);
+diff --git a/plugins/dfsound/freeze.c b/plugins/dfsound/freeze.c
+index 046ec9a..f733a8e 100644
+--- a/plugins/dfsound/freeze.c
++++ b/plugins/dfsound/freeze.c
+@@ -186,6 +186,8 @@ static void save_channel(SPUCHAN_orig *d, const SPUCHAN *s, int ch)
+  d->ADSRX.EnvelopeVol = (uint32_t)s->ADSRX.EnvelopeVol << 16;
+  d->ADSRX.StepCounter = s->ADSRX.StepCounter;
+  d->ADSRX.lVolume = d->bOn; // hmh
++ d->ADSRX.lDummy2 = s->bStarting | (s->bIgnoreLoop << 1)
++  | (!!(spu.dwChannelDead & (1<<ch)) << 2); // 0 in old savestates
+ }
+ 
+ static void load_channel(SPUCHAN *d, const SPUCHAN_orig *s, int ch)
+@@ -227,6 +229,11 @@ static void load_channel(SPUCHAN *d, const SPUCHAN_orig *s, int ch)
+  d->ADSRX.ReleaseRate = s->ADSRX.ReleaseRate;
+  d->ADSRX.EnvelopeVol = s->ADSRX.EnvelopeVol >> 16;
+  d->ADSRX.StepCounter = s->ADSRX.StepCounter;
++ if (!(s->ADSRX.lDummy2 & ~7)) {
++  d->bStarting = s->ADSRX.lDummy2 & 1;
++  d->bIgnoreLoop = (s->ADSRX.lDummy2 >> 1) & 1;
++  if (s->ADSRX.lDummy2 & 4) spu.dwChannelDead |= 1<<ch;
++ }
+  if (s->bOn) spu.dwChannelsAudible |= 1<<ch;
+  else d->ADSRX.EnvelopeVol = 0;
+ }
+@@ -358,6 +365,9 @@ long DoFreeze(int ulFreezeMode, struct SPUFreeze * pF, unsigned short **ram,
+  spu.CDDAPlay = spu.CDDAFeed = spu.CDDAStart;
+  spu.cdClearSamples = 512;
+  if (pFO && pFO->xa_left && pFO->xa.nsamples) {        // start xa again
++  static xa_decode_t xa_restored;
++  xa_restored = pFO->xa;
++  spu.xapGlobal = &xa_restored;                        // for the next save
+   FeedXA(&pFO->xa);
+   spu.XAPlay = spu.XAFeed - pFO->xa_left;
+   if (spu.XAPlay < spu.XAStart)
+@@ -471,3 +481,62 @@ static void LoadStateUnknown(uint32_t cycles)
+ 
+ ////////////////////////////////////////////////////////////////////////
+ // vim:shiftwidth=1:expandtab
++
++////////////////////////////////////////////////////////////////////////
++// The XA/CDDA samples that are waiting to be played. The structs above only
++// have room for a part of them, so music skipped on each state load.
++////////////////////////////////////////////////////////////////////////
++
++static int ring_left(const uint32_t *start, const uint32_t *end,
++ const uint32_t *play, const uint32_t *feed)
++{
++ int left = feed - play;
++ return left < 0 ? left + (int)(end - start) : left;
++}
++
++static void ring_get(uint32_t *dst, int count, const uint32_t *start,
++ const uint32_t *end, const uint32_t *play)
++{
++ while (count-- > 0) {
++  if (play == end)
++   play = start;
++  *dst++ = *play++;
++ }
++}
++
++int CALLBACK SPUfreezeStreams(int save, uint32_t *buf, int max_words)
++{
++ int xa, cdda;
++
++ if (save) {
++  xa = ring_left(spu.XAStart, spu.XAEnd, spu.XAPlay, spu.XAFeed);
++  cdda = ring_left(spu.CDDAStart, spu.CDDAEnd, spu.CDDAPlay, spu.CDDAFeed);
++  if (4 + xa + cdda > max_words)
++   return 0; // rare, the old way is used then
++  buf[0] = 0x4d525453; // STRM
++  buf[1] = xa;
++  buf[2] = cdda;
++  buf[3] = spu.interpolation;                          // what kind of data is in spu.sb
++  ring_get(buf + 4, xa, spu.XAStart, spu.XAEnd, spu.XAPlay);
++  ring_get(buf + 4 + xa, cdda, spu.CDDAStart, spu.CDDAEnd, spu.CDDAPlay);
++  return 4 + xa + cdda;
++ }
++
++ if (max_words < 4 || buf[0] != 0x4d525453)
++  return 0;
++ xa = buf[1];
++ cdda = buf[2];
++ if (xa < 0 || cdda < 0 || xa >= spu.XAEnd - spu.XAStart
++     || cdda >= spu.CDDAEnd - spu.CDDAStart || 4 + xa + cdda > max_words)
++  return 0;
++ memcpy(spu.XAStart, buf + 4, xa * 4);
++ spu.XAPlay = spu.XAStart;
++ spu.XAFeed = spu.XAStart + xa;
++ memcpy(spu.CDDAStart, buf + 4 + xa, cdda * 4);
++ spu.CDDAPlay = spu.CDDAStart;
++ spu.CDDAFeed = spu.CDDAStart + cdda;
++ spu.interpolation = buf[3];
++ return 4 + xa + cdda;
++}
++
++// vim:shiftwidth=1:expandtab
+diff --git a/plugins/gpulib/gpu.c b/plugins/gpulib/gpu.c
+index f04e3a5..a9fde5e 100644
+--- a/plugins/gpulib/gpu.c
++++ b/plugins/gpulib/gpu.c
+@@ -1104,6 +1104,8 @@ long GPUfreeze(uint32_t type, GPUFreeze_t *freeze, uint16_t **vram_ptr)
+       gpu.cmd_len = 0;
+       for (i = 8; i > 1; i--)
+         GPUwriteStatus((i << 24) | freeze->ulControl[i]);
++      memcpy(gpu.regs, freeze->ulControl, sizeof(gpu.regs)); // also the ones never written
++      gpu.state.fb_dirty = gpu.state.fb_dirty_display_area = 1; // vram is different now
+       renderer_sync_ecmds(gpu.ex_regs);
+       renderer_update_caches(0, 0, 1024, 512, 0);
+       gpu_async_sync_ecmds(&gpu);

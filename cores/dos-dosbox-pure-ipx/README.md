@@ -10,7 +10,7 @@
 |---|---|
 | **Core file** | `dosbox_pure_hb_ipx_libretro.so` — aarch64 Linux, 2,627,720 bytes, stripped (in the release zip, not stored in git) |
 | **Version** | `0.9.9` (the changed spot writes a log line starting `[DOSBOX] hanbang: network requested`) |
-| **md5** | `20380390bed1c8042b5264b259d16e85` |
+| **md5** | `996c375d1705fea77631f3e37cafcc2e` |
 | **Upstream** | [schelling/dosbox-pure](https://codeberg.org/schelling/dosbox-pure) on Codeberg @ [`6108e45`](https://codeberg.org/schelling/dosbox-pure/commit/6108e45e5f1c4ba7d66f32aa109027afa67d74a9) (tag `0.9.9`, "Set version to 0.9.9", 2023-12-23). KNULLI's stock core is also 0.9.9. The old address, `github.com/schellingb/dosbox-pure`, now only shows a "moved" notice. |
 | **License** | GPL-2.0-or-later |
 | **Tested on** | Anbernic RG35XX Pro · KNULLI · RetroArch 1.22.2 (the only environment checked) |
@@ -26,9 +26,11 @@ On the handheld (RetroArch 1.22.2), opening or joining a netplay room to play He
 
 **What behaves differently:** when netplay starts while DOS is running, **DOS restarts for 1 or 2 seconds** (unsaved progress is lost). Stock did this only within 10 seconds of starting DOS. After that it spliced IPX in while the game kept running, but IPXSETUP did not run again, so cooperative play did not work (8 of 10 stock guest joins in the VM). Solo DOS games run exactly like stock.
 
+**Since 2026-12-29: closing a game no longer hangs.** RetroArch asks the core for the size of a save state, and that question pauses DOS in the middle of a frame. If the core was closed right then, it waited forever for a signal that had already come. This bug is in stock 0.9.9 too and has nothing to do with IPX.
+
 ## What we changed
 
-One place in `dosbox_pure_libretro.cpp`: `DBP_EnableNetwork()` (14 lines added, 2 removed). In 0.9.9 the netplay-start callback does one of three things:
+The IPX part is one place in `dosbox_pure_libretro.cpp`: `DBP_EnableNetwork()` (14 lines added, 2 removed). In 0.9.9 the netplay-start callback does one of three things:
 
 1. If DOS started less than 10 seconds ago, it calls `retro_reset()` **from inside** the callback, which restarts the whole core.
 2. Otherwise it freezes the DOS thread in the middle of a frame and, from the main thread, deletes and re-creates the `ipx` and `serial` sections (IVT 0x7A/0x73, IRQ11, callback, timer, BIOS COM values).
@@ -48,12 +50,12 @@ This build adds no core options. It keeps the stock `dosbox_pure_*` options. KNU
 
 **Before you start**
 
-- The prebuilt `.so` is for **aarch64 Linux** (glibc 2.34 or older). For another CPU or OS, rebuild it from the patch.
+- The prebuilt `.so` is for **aarch64 Linux**. It requires glibc 2.34 or later and a libstdc++ that provides `GLIBCXX_3.4.29` (GCC 11 or later). For an older system, another CPU or another OS, rebuild it from the patch.
 - Only **KNULLI + RetroArch 1.22.2** has been checked. If the crash comes from somewhere else, such as KNULLI's RetroArch, Wi-Fi or sound, this patch may not make it go away.
 - **Starting netplay restarts every DOS game**, so unsaved progress is lost. Solo DOS games are not affected (without netplay there are 0 restarts).
 - Only two players were tested (`-nodes 2`); three were not tried. When the guest leaves, the host's game stops (original Doom-engine behavior; quit with the hotkey).
 - A KNULLI update overwrites the symlink, which puts the stock core back, and the crashes can return. Check the link after updating.
-- Check the unzipped file: md5 as above, sha256 `ade7d774f0ac78c7b41f1818b958576b22322067dc38e6fff577ef2e67cfec86`.
+- Check the unzipped file: md5 as above, sha256 `cb055bbac08322a6fb8f84e8ab12ac11d99189b18366d7044c8eb27dfb851c50`.
 
 **Steps.** Copy the file into `/userdata/system/hanbang_cores/` (default path used by the prebuilt files) and point the stock name at it:
 
@@ -64,7 +66,7 @@ mkdir -p $HC
 # 1) Check that the current core is stock 0.9.9. If it is not (for example, a KNULLI update brought a newer version), stop and rebuild on that version instead.
 # 2) Keep a copy of the stock core, only the first time (and only when $LIB is not already a symlink)
 [ -e $HC/dosbox_pure_libretro.so.stock_0.9.9 ] || [ -L $LIB ] || cp $LIB $HC/dosbox_pure_libretro.so.stock_0.9.9
-# 3) Copy the patched file over, and check that its md5 is 20380390bed1c8042b5264b259d16e85 before continuing
+# 3) Copy the patched file over, and check that its md5 is 996c375d1705fea77631f3e37cafcc2e before continuing
 cat > $HC/dosbox_pure_hb_ipx_libretro.so.new < dosbox_pure_hb_ipx_libretro.so
 mv -f $HC/dosbox_pure_hb_ipx_libretro.so.new $HC/dosbox_pure_hb_ipx_libretro.so && sync
 mount -o remount,rw /
@@ -77,36 +79,52 @@ knulli-save-overlay
 
 ## Build from source
 
+Save the commands as a file, for example `build.sh`, and run it with `sh build.sh`. It stops at the first command that fails, so nothing is built when a patch doesn't apply.
+
 ```sh
-git clone https://codeberg.org/schelling/dosbox-pure
+set -e        # stop at the first command that fails
+
+# the patches (this repository)
+git clone --depth 1 https://github.com/Squirbie/handheld-link-cores.git
+CORE="$PWD/handheld-link-cores/cores/dos-dosbox-pure-ipx"
+
+# upstream at the base commit
+git clone https://codeberg.org/schelling/dosbox-pure.git
 cd dosbox-pure
-git checkout 6108e45e5f1c4ba7d66f32aa109027afa67d74a9        # tag 0.9.9
-PATCHES=/path/to/handheld-link-cores/cores/dos-dosbox-pure-ipx/patches
-git apply "$PATCHES"/0001-hanbang-restart-DOS-instead-of-live-IPX-modem-switch.patch     # or: patch -p1 < the same file
+git checkout 6108e45e5f1c4ba7d66f32aa109027afa67d74a9        # 0.9.9
+
+# apply the patches in order
+while read -r p; do
+  case "$p" in ''|'#'*) continue ;; esac
+  git apply "$CORE/patches/$p" || exit 1
+done < "$CORE/patches/series" || exit 1
+
 make -j2 BUILD=RELEASE MAKE_CPUFLAGS='-mcpu=cortex-a53'       # Debian 12 aarch64, gcc 12.2.0
 # -> dosbox_pure_libretro.so   (on the device it is installed as dosbox_pure_hb_ipx_libretro.so)
 ```
 
 - `-mcpu=cortex-a53` is tuned for the RG35XX line (H700). Change it for another CPU.
-- Checked during development: `NEEDED` is `libstdc++`, `libm`, `libgcc_s` and `libc`; it needs glibc 2.34 or older and GLIBCXX 3.4.29 or older; the exported functions are 25 `retro_*` plus 44 C++ template weak symbols.
+- Checked during development: `NEEDED` is `libstdc++`, `libm`, `libgcc_s` and `libc`; the newest symbol versions it asks for are `GLIBC_2.34` and `GLIBCXX_3.4.29`; the exported functions are 25 `retro_*` plus 44 C++ template weak symbols.
 
 ## Patches
 
 | Order | File | What it does |
 |---|---|---|
 | 1 | `0001-hanbang-restart-DOS-instead-of-live-IPX-modem-switch.patch` | Restarts DOS when netplay starts, so IPX and the modem are turned on from the beginning (commit `308cfebd`). |
+| 2 | `0002-do-not-hang-when-closed-right-after-a-state-size-query.patch` | Does not wait a second time for a DOS thread that is already paused when the core is closed. |
 
-- **Checked on 2026-10-29 (on a Mac).** Applying the patch to upstream `6108e45` gives a source tree that is **identical** to our `hb_ipx` branch (commit `308cfebd`). The build made during development has md5 `20380390bed1c8042b5264b259d16e85` and its source is `hb_ipx 308cfebd`.
-- **Test results (development notes).** With the patched core: 60 netplay sessions (54 in a VM plus 6 on a Mac) and 7 solo launches, with **0 crashes**. Of 22 two-instance sessions, 20 ended in cooperative play. With the exact file that goes on the devices (`20380390`): 12 VM sessions, 0 crashes, 6 cooperative. Heretic and Hexen two-player play was confirmed on two devices.
+- **Patch 2, 2026-12-29.** A small test program in the Android emulator closed the core right after asking for the state size: the old build hung in 12 of 12 tries, the new one closed in 12 of 12. On an RG35XX Pro we started and closed a game three times, and 14 DOS games gave the same picture as before. Two of them, Lemmings 2 and Jazz Jackrabbit, differ from one run to the next with either build.
+- **Checked on 2026-10-29 (on a Mac), before patch 2.** Applying patch 1 to upstream `6108e45` gives a source tree that is **identical** to our `hb_ipx` branch (commit `308cfebd`). The build made during development has md5 `20380390bed1c8042b5264b259d16e85` and its source is `hb_ipx 308cfebd`.
+- **Test results (development notes).** With patch 1: 60 netplay sessions (54 in a VM plus 6 on a Mac) and 7 solo launches, with **0 crashes**. Of 22 two-instance sessions, 20 ended in cooperative play. With the file that was on the devices until 2026-12-29 (`20380390`, patch 1 only): 12 VM sessions, 0 crashes, 6 cooperative. Heretic and Hexen two-player play was confirmed on two devices.
 - **What good cooperative play looked like.** The guest joined and cooperative play began 3 seconds later; the map showed a green arrow and a yellow arrow in the same place; and in Hexen, when one player walked forward, that player moved away on the other's screen.
 
 ## Upstream status
 
-Not planned. The crash was only seen on the handheld and its exact cause is unconfirmed (stock does not reproduce it in 34 Mac and VM sessions). The patch also changes behavior, because a running DOS is restarted when netplay starts, so it is closer to a workaround tuned to the RG35XX plus RetroArch 1.22.2 than to a fix. The NULL-read guard that was part of the original work (`control == NULL`) has already been added upstream (checked during development: 2026-02-05, `77061c2`). `upstream_pr_candidate` in [`../MANIFEST.misc.jsonl`](../MANIFEST.misc.jsonl) is marked as not worth sending.
+Not planned. The project does not take AI-assisted contributions, so patch 2 stays here as well. The crash was only seen on the handheld and its exact cause is unconfirmed (stock does not reproduce it in 34 Mac and VM sessions). The patch also changes behavior, because a running DOS is restarted when netplay starts, so it is closer to a workaround tuned to the RG35XX plus RetroArch 1.22.2 than to a fix. The NULL-read guard that was part of the original work (`control == NULL`) has already been added upstream (checked during development: 2026-02-05, `77061c2`). `upstream_pr_candidate` in [`../MANIFEST.misc.jsonl`](../MANIFEST.misc.jsonl) is marked as not worth sending.
 
 A check made during development found that the latest upstream (Codeberg `main`, `468dad0`, 2026-10-19) still has both of the other paths (the reset inside the callback and the live splice). This time Codeberg's pages could not be read automatically, so that was not re-checked.
 
 ## License
 
 - Upstream DOSBox Pure is **GPL-2.0-or-later**: its `LICENSE` is GPLv2, the file headers say "version 2 … or (at your option) any later version", and the core info says `GPLv2`. A copy of the license text is in [`LICENSES/dosbox-pure_LICENSE`](../../LICENSES/dosbox-pure_LICENSE). Changed places carry a "hanbang 2026-10-19" comment, and the original copyright headers are untouched.
-- If you distribute binaries that contain this core, you must also publish the modified source — this patch.
+- If you distribute binaries that contain this core, you must also publish the modified source — these patches.

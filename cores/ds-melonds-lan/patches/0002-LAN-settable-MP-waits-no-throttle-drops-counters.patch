@@ -1,0 +1,242 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hanbang <hanbang@localhost>
+Date: Fri, 25 Dec 2026 03:19:58 +0900
+Subject: [PATCH 02/12] LAN: settable MP waits, no throttle drops, counters
+
+SetMPTiming: the MP wait (melonDS: 25 ms), a wait that follows ENet's round trip up to a maximum, and the age at which a
+queued frame is stale (16 ms). SetKeepAll: ENet's throttle no longer drops MP frames, which are unreliable, whenever a
+round trip comes back slow. TakeMPStats: what the exchanges did. The defaults are melonDS's own; BananaDS sets them.
+---
+ src/net/LAN.cpp | 101 +++++++++++++++++++++++++++++++++++++++++++++---
+ src/net/LAN.h   |  27 +++++++++++++
+ 2 files changed, 123 insertions(+), 5 deletions(-)
+
+diff --git a/src/net/LAN.cpp b/src/net/LAN.cpp
+index 0f851df..6c80b2c 100644
+--- a/src/net/LAN.cpp
++++ b/src/net/LAN.cpp
+@@ -18,6 +18,7 @@
+ 
+ #include <stdio.h>
+ #include <string.h>
++#include <algorithm>
+ 
+ #ifdef __WIN32__
+     #include <winsock2.h>
+@@ -96,6 +97,10 @@ LAN::LAN() noexcept : Inited(false)
+     ConnectedBitmask = 0;
+ 
+     MPRecvTimeout = 25;
++    MPRecvTimeoutMax = 25;
++    MPStaleAge = 16;
++    MPKeepAll = false;
++    memset(&Stats, 0, sizeof(Stats));
+     LastHostID = -1;
+     LastHostPeer = nullptr;
+ 
+@@ -365,6 +370,7 @@ bool LAN::StartClient(const char* playername, const char* host)
+     LastHostPeer = nullptr;
+     RemotePeers[0] = peer;
+     peer->data = &Players[0];
++    KeepAll(peer);
+ 
+     Active = true;
+     IsHost = false;
+@@ -562,6 +568,7 @@ void LAN::ProcessHostEvent(ENetEvent& event)
+                 Platform::Mutex_Unlock(PlayersMutex);
+ 
+                 RemotePeers[id] = event.peer;
++                KeepAll(event.peer);
+             }
+             else
+             {
+@@ -692,6 +699,7 @@ void LAN::ProcessClientEvent(ENetEvent& event)
+ 
+             RemotePeers[playerid] = event.peer;
+             event.peer->data = &Players[playerid];
++            KeepAll(event.peer);
+         }
+         break;
+ 
+@@ -815,10 +823,11 @@ void LAN::ProcessLAN(int type)
+         MPPacketHeader* header = (MPPacketHeader*)&enetpacket->data[0];
+         u32 packettime = header->Magic;
+ 
+-        if ((packettime > time_last) || (packettime < (time_last - 16)))
++        if ((packettime > time_last) || (packettime < (time_last - MPStaleAge)))
+         {
+             RXQueue.pop();
+             enet_packet_destroy(enetpacket);
++            Stats.Stale++;
+         }
+         else
+         {
+@@ -838,7 +847,7 @@ void LAN::ProcessLAN(int type)
+         }
+     }
+ 
+-    int timeout = (type == 2) ? MPRecvTimeout : 0;
++    int timeout = (type == 2) ? CurMPTimeout() : 0;
+     time_last = (u32)Platform::GetMSCount();
+ 
+     ENetEvent event;
+@@ -1038,7 +1047,78 @@ int LAN::RecvHostPacket(int inst, u8* packet, u64* timestamp)
+             return -1;
+     }
+ 
+-    return RecvPacketGeneric(packet, true, timestamp);
++    const u32 t0 = (u32)Platform::GetMSCount();
++    int ret = RecvPacketGeneric(packet, true, timestamp);
++    Stats.ClientWaits++;
++    Stats.ClientWaitMS += (u32)Platform::GetMSCount() - t0;
++    if (ret <= 0) Stats.ClientTimeouts++;
++    return ret;
++}
++
++// MP timing (BananaDS). melonDS's MP exchange runs in lockstep: the host sends its CMD and stops until every client's
++// reply is back (RecvReplies), then sends its ack; a client stops at the end of what the host's last frame let it
++// run (RecvHostPacket) until the host's next frame arrives. Over a network every exchange costs one round trip, and
++// the emulator's frame takes its own time plus a round trip per exchange in it (Mario Kart DS racing on an RG DS
++// Plus: 12 ms a frame and 1.1 to 1.3 exchanges in it, so at a 17-20 ms round trip about 35 ms a frame, 28 fps). The
++// waits below don't change that; they decide whether a late frame ends the link.
++//  - the wait (MPRecvTimeout) only matters when a frame doesn't come: too short and a reply that comes a little late
++//    counts as missed (the game ends the link after a few); melonDS's 25 ms is less than a home Wi-Fi's slowest
++//    round trips plus a frame. MPRecvTimeoutMax > MPRecvTimeout: the round trip ENet measures + 20 ms, in between.
++//  - MPStaleAge: a received frame older than this (wall time, in the queue) is thrown away. melonDS's 16 ms throws
++//    away a host frame that came while the client was still running its frame, at under 60 fps.
++void LAN::SetMPTiming(int wait, int waitmax, int stale) noexcept
++{
++    MPRecvTimeout = std::clamp(wait, 1, 1000);
++    MPRecvTimeoutMax = std::clamp(waitmax, MPRecvTimeout, 1000);
++    MPStaleAge = std::clamp(stale, 1, 10000);
++}
++
++int LAN::CurMPTimeout()
++{
++    if (MPRecvTimeoutMax <= MPRecvTimeout) return MPRecvTimeout;
++
++    // the slowest other player's round trip as ENet measures it (+ twice its variation), and a frame's time on top
++    // (the other side may be at the end of a frame when this one's comes)
++    u32 rtt = 0;
++    for (int i = 0; i < 16; i++)
++    {
++        if (i == MyPlayer.ID || !RemotePeers[i]) continue;
++        u32 r = RemotePeers[i]->roundTripTime + 2 * RemotePeers[i]->roundTripTimeVariance;
++        if (r > rtt) rtt = r;
++    }
++    return std::clamp((int)rtt + 20, MPRecvTimeout, MPRecvTimeoutMax);
++}
++
++// (BananaDS) ENet throws away unreliable packets on their way out -- and the MP frames are unreliable (unsequenced)
++// -- while its throttle is below full, which it lowers each time a reliable packet's round trip comes in above the
++// last one + twice its variation: on a Wi-Fi whose round trip jumps between 9 and 25 ms, now and then a CMD, reply
++// or ack never leaves, and the other side waits out the whole wait for it (a missed reply). MPKeepAll: the throttle
++// never lowers (deceleration 0; ENet tells the other end too). The MP exchange has its own pace; nothing to throttle.
++void LAN::SetKeepAll(bool on) noexcept
++{
++    MPKeepAll = on;
++    for (int i = 0; i < 16; i++)
++        if (RemotePeers[i]) KeepAll(RemotePeers[i]);
++}
++
++void LAN::KeepAll(ENetPeer* peer)
++{
++    if (!MPKeepAll || !peer) return;
++    enet_peer_throttle_configure(peer, ENET_PEER_PACKET_THROTTLE_INTERVAL, ENET_PEER_PACKET_THROTTLE_ACCELERATION, 0);
++    peer->packetThrottle = ENET_PEER_PACKET_THROTTLE_SCALE;
++}
++
++LAN::MPStats LAN::TakeMPStats() noexcept
++{
++    MPStats ret = Stats;
++    memset(&Stats, 0, sizeof(Stats));
++    for (int i = 0; i < 16; i++)
++    {
++        if (i == MyPlayer.ID || !RemotePeers[i]) continue;
++        if (RemotePeers[i]->roundTripTime > ret.PingMS) ret.PingMS = RemotePeers[i]->roundTripTime;
++    }
++    ret.WaitNow = Host ? CurMPTimeout() : 0;
++    return ret;
+ }
+ 
+ u16 LAN::RecvReplies(int inst, u8* packets, u64 timestamp, u16 aidmask)
+@@ -1051,13 +1131,24 @@ u16 LAN::RecvReplies(int inst, u8* packets, u64 timestamp, u16 aidmask)
+     if ((myinstmask & ConnectedBitmask) == ConnectedBitmask)
+         return 0;
+ 
++    const u32 t0 = (u32)Platform::GetMSCount();
++    const auto counted = [&](u16 r, bool missed) -> u16
++    {
++        u32 w = (u32)Platform::GetMSCount() - t0;
++        Stats.Exchanges++;
++        Stats.WaitMS += w;
++        if (w > Stats.LongestWaitMS) Stats.LongestWaitMS = w;
++        if (missed) Stats.Missed++;
++        return r;
++    };
++
+     for (;;)
+     {
+         ProcessLAN(2);
+         if (RXQueue.empty())
+         {
+             // no more replies available
+-            return ret;
++            return counted(ret, true);
+         }
+ 
+         ENetPacket* enetpacket = RXQueue.front();
+@@ -1088,7 +1179,7 @@ u16 LAN::RecvReplies(int inst, u8* packets, u64 timestamp, u16 aidmask)
+             {
+                 // all the clients have sent their reply
+                 enet_packet_destroy(enetpacket);
+-                return ret;
++                return counted(ret, false);
+             }
+         }
+ 
+diff --git a/src/net/LAN.h b/src/net/LAN.h
+index 162c95e..78ccd89 100644
+--- a/src/net/LAN.h
++++ b/src/net/LAN.h
+@@ -107,6 +107,27 @@ public:
+     int RecvHostPacket(int inst, u8* data, u64* timestamp) override;
+     u16 RecvReplies(int inst, u8* data, u64 timestamp, u16 aidmask) override;
+ 
++    // (BananaDS) the MP exchange's waits, see "MP timing" in LAN.cpp. wait: how long the host waits for the
++    // replies and a client for the host's next frame (ms); waitmax > wait: the wait follows the measured round
++    // trip between the two; stale: the age (ms) at which a received MP frame is thrown away
++    void SetMPTiming(int wait, int waitmax, int stale) noexcept;
++    struct MPStats
++    {
++        u32 Exchanges;      // host: CMDs that waited for replies
++        u32 WaitMS;         // host: the time spent waiting for them
++        u32 LongestWaitMS;
++        u32 Missed;         // host: CMDs whose replies didn't all come in time
++        u32 ClientWaits;    // client: waits for the host's frames
++        u32 ClientWaitMS;
++        u32 ClientTimeouts;
++        u32 Stale;          // frames thrown away as too old
++        u32 PingMS;         // ENet's round trip to the slowest other player
++        int WaitNow;        // the wait in use (ms)
++    };
++    MPStats TakeMPStats() noexcept;   // since the last call
++    // (BananaDS) ENet's throttle never throws away the MP frames (see LAN.cpp)
++    void SetKeepAll(bool on) noexcept;
++
+ private:
+     bool Inited;
+     bool Active;
+@@ -131,6 +152,12 @@ private:
+     u16 ConnectedBitmask;
+ 
+     int MPRecvTimeout;
++    int MPRecvTimeoutMax;
++    int MPStaleAge;
++    MPStats Stats;
++    int CurMPTimeout();
++    bool MPKeepAll;
++    void KeepAll(ENetPeer* peer);
+     int LastHostID;
+     ENetPeer* LastHostPeer;
+     std::queue<ENetPacket*> RXQueue;

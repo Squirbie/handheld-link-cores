@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # hb_direct.py - DS link play: connects the two devices directly over Wi-Fi (no router hop) for lower latency.
+#   2026-12-29: a short Wi-Fi drop after an earlier one no longer ends the direct link at once, timers do not follow the wall
+#   clock, and a PID that now belongs to another program is not treated as our daemon.
 """같이하기 직접 연결 (10/12) — 기기: /userdata/system/claude/hb_direct.py
 
 왜: 집 공유기(일부 공유기)가 몇 초마다 0.05~0.1초씩 모든 와이파이 기기를 멈춰서, 같이하기가 느리고 끊겼다
@@ -298,7 +300,7 @@ def daemon(role):
     try:
         fw_up()
         while not stop['v']:
-            now = time.time()
+            now = time.monotonic()
             if now >= next_house:                      # 1초마다: 집 와이파이·채널·붙음·받는 주소 (바깥 명령은 여기서만)
                 next_house = now + 1.0
                 h = home()
@@ -324,7 +326,7 @@ def daemon(role):
                     radio_down()
                     linked = role == 'ap'
                     if not (ap_up(freq) if role == 'ap' else sta_up(freq)):
-                        next_house = time.time() + 5
+                        next_house = time.monotonic() + 5
                         continue
                     up_freq = freq
                     known_acl = set(open(f'{D}/accept_mac').read().split()) if role == 'ap' else set()
@@ -360,7 +362,7 @@ def daemon(role):
                     sock = None
                     time.sleep(1)
                     continue
-            now = time.time()
+            now = time.monotonic()
             if now - last_hello >= HELLO_EVERY:
                 try:
                     sock.sendto(f'HBD1 {mine} {role} {name}'.encode(), (f'{NET}.255', PORT))
@@ -377,13 +379,13 @@ def daemon(role):
                             fw_allow(peer, True)
                             route(peer, mine, True)
                             log(f'직접 연결: {p[3]} ({peer}, {src}) → 이 기기로 가는 길을 직접으로')
-                        peers[peer] = [src, time.time(), p[3]]
+                        peers[peer] = [src, time.monotonic(), p[3]]
             except socket.timeout:
                 pass
             except OSError:
                 pass
             for peer, (src, seen, nm) in list(peers.items()):
-                if time.time() - seen > PEER_GONE:
+                if time.monotonic() - seen > PEER_GONE:
                     route(peer, mine, False)
                     fw_allow(peer, False)
                     del peers[peer]
@@ -409,6 +411,8 @@ def running():
     try:
         pid = int(open(PIDF).read())
         os.kill(pid, 0)
+        if b'hb_direct.py' not in open(f'/proc/{pid}/cmdline', 'rb').read():   # (12/29) 강제로 꺼진 데몬의 번호를 다른 프로그램이 다시 씀
+            return None, None
         return pid, open(ROLEF).read().strip()
     except (OSError, ValueError):
         return None, None
@@ -568,11 +572,13 @@ def watch_retroarch(system=None, rom=None, core=None):
             scr = s; set_screen(s)
         if not off:
             want = {'host': 'ap', 'guest': 'sta'}.get(r)
-            if want and want != role:
-                role = want; gone_at = None; start(want)
+            if want:
+                gone_at = None                          # (12/29) 같은 역할로 돌아와도 지움 — 다음 끊김도 15초를 새로 셈
+                if want != role:
+                    role = want; start(want)
             elif not want and role:
-                gone_at = gone_at or time.time()
-                if time.time() - gone_at > 15:          # 넷플레이를 끝낸 뒤 15초 → 끔
+                gone_at = gone_at or time.monotonic()
+                if time.monotonic() - gone_at > 15:          # 넷플레이를 끝낸 뒤 15초 → 끔
                     role = None; gone_at = None; stop_daemon()
         time.sleep(1)
     if ownserver:
@@ -605,7 +611,7 @@ def watch_dsperate(pid, path):
             pass
         for line in lines:
             if line.startswith('lan: lanfix') and lan_at is None:
-                lan_at = time.time()
+                lan_at = time.monotonic()
             elif 'lan: hosting, nobody has joined' in line:
                 hosting = True
             elif 'lan: a guest joined' in line:
@@ -613,16 +619,16 @@ def watch_dsperate(pid, path):
                 if role != 'ap':
                     role = 'ap'; start('ap')
             elif 'lan: the last guest left' in line:
-                left_at = time.time()
+                left_at = time.monotonic()
             elif '(was hosting alone)' in line:            # hbfam3: 혼자 방장이다가 다른 방장에 손님으로 붙음
                 left_at = None
                 if role != 'sta':
                     role = 'sta'; start('sta')
             elif 'lan: the host left' in line:              # hbfam3: 방장이 나가서 혼자 방장으로 돌아감
                 left_at = None; role = None; hosting = True; stop_daemon()
-        if lan_at and not hosting and role is None and time.time() - lan_at > 6:
+        if lan_at and not hosting and role is None and time.monotonic() - lan_at > 6:
             role = 'sta'; start('sta')
-        if left_at and time.time() - left_at > 15:
+        if left_at and time.monotonic() - left_at > 15:
             left_at = None; role = None; stop_daemon()
         time.sleep(0.5)
     stop_daemon()

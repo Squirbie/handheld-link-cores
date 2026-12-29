@@ -1,0 +1,4 @@
+0001-fewer-buffered-frames-for-large-states.patch
+0002-count-the-frame-when-a-state-arrives-while-stalled.patch
+0003-send-a-fresh-state-after-the-host-loads-one.patch
+0004-join-with-the-core-that-is-running.patch

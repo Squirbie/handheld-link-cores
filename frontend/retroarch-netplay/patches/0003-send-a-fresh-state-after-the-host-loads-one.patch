@@ -1,0 +1,35 @@
+From c837f848b25ff3fd67c8582d7ab0c5e47420396d Mon Sep 17 00:00:00 2001
+From: Squirbie <246656821+Squirbie@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 14:08:04 +0900
+Subject: [PATCH 3/3] netplay: send a fresh state after the host loads a save
+ state
+
+The host used to forward the bytes of the file it had just loaded. Cores such
+as FBNeo and MAME 2003-Plus write states of a different size during netplay,
+and the client disconnects when the size is not the one it measured at the
+start. Serialize the core again, as is done when a client joins.
+---
+ network/netplay/netplay_frontend.c | 7 +++++--
+ 1 file changed, 5 insertions(+), 2 deletions(-)
+
+diff --git a/network/netplay/netplay_frontend.c b/network/netplay/netplay_frontend.c
+index 11a801d1..014c4092 100644
+--- a/network/netplay/netplay_frontend.c
++++ b/network/netplay/netplay_frontend.c
+@@ -9673,8 +9673,11 @@ bool netplay_driver_ctl(enum rarch_netplay_ctl_state state, void *data)
+ 
+       case RARCH_NETPLAY_CTL_LOAD_SAVESTATE:
+          if (netplay && netplay->modus != NETPLAY_MODUS_CORE_PACKET_INTERFACE)
+-            netplay_load_savestate(netplay,
+-               (retro_ctx_serialize_info_t*)data, true);
++            /* Send the state the core is in now rather than the file that was
++             * loaded. Some cores write a shorter or longer state during
++             * netplay than when saving to a file, and a peer drops the
++             * connection when the size is not the one it measured. */
++            netplay_load_savestate(netplay, NULL, true);
+          break;
+ 
+       case RARCH_NETPLAY_CTL_RESET:
+-- 
+2.53.0
+

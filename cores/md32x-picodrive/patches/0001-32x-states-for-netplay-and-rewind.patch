@@ -1,0 +1,953 @@
+diff --git a/cpu/sh2/compiler.c b/cpu/sh2/compiler.c
+index 442bbe15..a95f9c8a 100644
+--- a/cpu/sh2/compiler.c
++++ b/cpu/sh2/compiler.c
+@@ -55,6 +55,10 @@ DRC_DECLARE_SR;
+ #define DIV_OPTIMIZER           1
+ 
+ #define MAX_LITERAL_OFFSET      0x200	// max. MOVA, MOV @(PC) offset
++#ifndef CANONICAL_MIN_INSNS
++#define CANONICAL_MIN_INSNS     64      // see scan_block
++#define CANONICAL_SPLIT_ALIGN   128     // in bytes
++#endif
+ #define MAX_LOCAL_TARGETS       (BLOCK_INSN_LIMIT / 4)
+ #define MAX_LOCAL_BRANCHES      (BLOCK_INSN_LIMIT / 2)
+ 
+@@ -175,6 +179,19 @@ union _div { u32 imm; struct div div; };  // XXX tut-tut type punning...
+ #define OP_ISBRAIND(op) (BITMASK3(OP_BRANCH_R, OP_BRANCH_RF, OP_RTE) \
+                                 & BITMASK1(op))
+ 
++// Canonical timing (netplay, rewind, run-ahead).
++// Cycles are only checked at branch targets, and which addresses are targets
++// depends on the block the code is part of. Normally that is whichever block
++// happened to be compiled first: code can be entered in the middle of a block,
++// so the length of a timeslice depends on what has been compiled earlier. A
++// loaded state has another history than the run it was saved from, hence it
++// would drift away from it.
++// In canonical mode code is only ever entered at the start of a block compiled
++// for exactly that address. Only branches inside a block may use the targets
++// in it. Timing is then a function of the program and the machine state alone,
++// and dropping or keeping compiled code makes no difference.
++static int drc_canonical;
++
+ #ifdef DRC_SH2
+ 
+ #if (DRC_DEBUG & 4)
+@@ -348,7 +365,7 @@ struct block_desc {
+   int size;                  // ..of recompiled insns
+   int size_lit;              // ..of (insns+)literal pool
+   u8 *tcache_ptr;            // start address of block in cache
+-  u16 crc;                   // crc of insns and literals
++  u32 crc;                   // hash of insns and literals
+   u16 active;                // actively used or deactivated?
+   struct block_list *list;
+ #if (DRC_DEBUG & 2)
+@@ -929,6 +946,14 @@ static struct block_link *dr_prepare_ext_branch(struct block_entry *owner, u32 p
+ #endif
+ }
+ 
++// count of blocks at an address, bit 7 is the poll mark. The count sticks at
++// its maximum, this only costs a superfluous check when writing there.
++static inline void dr_mark_count(u8 *blk, int mark)
++{
++  if ((*blk & 0x7f) != 0x7f)
++    *blk += mark;
++}
++
+ static void dr_mark_memory(int mark, struct block_desc *block, int tcache_id, u32 nolit)
+ {
+   u8 *drc_ram_blk = NULL, *lit_ram_blk = NULL;
+@@ -956,14 +981,14 @@ static void dr_mark_memory(int mark, struct block_desc *block, int tcache_id, u3
+     addr = block->addr & ~((1 << shift) - 1);
+     end = block->addr + block->size;
+     for (idx = (addr & mask) >> shift; addr < end; addr += (1 << shift))
+-      drc_ram_blk[idx++] += mark;
++      dr_mark_count(&drc_ram_blk[idx++], mark);
+ 
+     // mark literal pool
+     if (addr < (block->addr_lit & ~((1 << shift) - 1)))
+       addr = block->addr_lit & ~((1 << shift) - 1);
+     end = block->addr_lit + block->size_lit;
+     for (idx = (addr & mask) >> shift; addr < end; addr += (1 << shift))
+-      drc_ram_blk[idx++] += mark;
++      dr_mark_count(&drc_ram_blk[idx++], mark);
+ 
+     // mark for literals disabled
+     if (nolit) {
+@@ -1077,17 +1102,47 @@ static void dr_rm_block_entry(struct block_desc *bd, int tcache_id, u32 nolit, i
+   emith_update_cache();
+ }
+ 
+-static struct block_desc *dr_find_inactive_block(int tcache_id, u16 crc,
+-  u32 addr, int size, u32 addr_lit, int size_lit)
++// This decides if code compiled earlier can be used, and must depend on the
++// order of insns. A sum isn't sufficient: Cosmic Carnage has sprite scalers
++// patching the offsets in a list of MOV.B @(disp,Rm),R0, where many different
++// patches have the same sum.
++static u32 dr_block_hash(const u16 *dr_pc_base, u32 addr, int size,
++  u32 addr_lit, int size_lit)
++{
++  u32 hash = 0x811c9dc5; // FNV-1a, by halfwords
++  u32 pc;
++
++  for (pc = addr; pc < addr + size; pc += 2)
++    hash = (hash ^ FETCH_OP(pc)) * 0x01000193;
++  for (pc = addr_lit; pc < addr_lit + size_lit; pc += 2)
++    hash = (hash ^ FETCH_OP(pc)) * 0x01000193;
++  return hash;
++}
++
++// Find code which has been disabled because it was overwritten, but is back now.
++// The extent of a block only depends on the code in it, so it can be used if
++// neither that nor the usable part of its literal pool have changed.
++static struct block_desc *dr_find_inactive_block(int tcache_id,
++  const u16 *dr_pc_base, u32 addr)
+ {
+   struct block_list **head = &inactive_blocks[tcache_id][(addr >> 1) &
+                                (INACTIVE_HASH_SIZE - 1)];
+   struct block_list *current;
++  u32 addr_lit = 0, end_lit, hash = 0;
++  int size = 0, size_lit = 0;
+ 
+   for (current = *head; current != NULL; current = current->next) {
+     struct block_desc *block = current->block;
+-    if (block->crc == crc && block->addr == addr && block->size == size &&
+-        block->addr_lit == addr_lit && block->size_lit == size_lit)
++    if (block->addr != addr)
++      continue;
++    // there may be a lot of variants of patched code, most have the same extent
++    if (block->size != size || block->addr_lit != addr_lit || block->size_lit != size_lit) {
++      size = block->size, addr_lit = block->addr_lit, size_lit = block->size_lit;
++      hash = dr_block_hash(dr_pc_base, addr, size, addr_lit, size_lit);
++    }
++    end_lit = addr_lit + size_lit;
++    if (block->crc == hash &&
++        dr_check_nolit(addr_lit, end_lit, tcache_id) == end_lit)
+     {
+       rm_from_block_lists(block);
+       return block;
+@@ -1097,7 +1152,7 @@ static struct block_desc *dr_find_inactive_block(int tcache_id, u16 crc,
+ }
+ 
+ static struct block_desc *dr_add_block(int entries, u32 addr, int size,
+-  u32 addr_lit, int size_lit, u16 crc, int is_slave, int *blk_id)
++  u32 addr_lit, int size_lit, u32 crc, int is_slave, int *blk_id)
+ {
+   struct block_entry *be;
+   struct block_desc *bd;
+@@ -2832,6 +2887,11 @@ static int emit_memhandler_read_rr(SH2 *sh2, sh2_reg_e rd, sh2_reg_e rs, s32 off
+   u32 val;
+ 
+ #if PROPAGATE_CONSTANTS
++  // if an address is known here can depend on literals having been overwritten,
++  // and polling influences timing. Hence always do it the same way
++  if (drc_canonical && (size & MF_POLLING))
++    goto use_handler;
++
+   if (emit_get_rom_data(sh2, rs, offs, size, &val)) {
+     if (rd == SHR_TMP) {
+       hr2 = rcache_get_tmp();
+@@ -2863,6 +2923,7 @@ static int emit_memhandler_read_rr(SH2 *sh2, sh2_reg_e rd, sh2_reg_e rs, s32 off
+       emit_add_r_imm(rs, 1 << (size & MF_SIZEMASK));
+     return hr2;
+   }
++use_handler:
+ #endif
+ 
+   if (gconst_get(rs, &val) && !rcache_is_cached(rs)) {
+@@ -3242,6 +3303,23 @@ static void emit_branch_linkage_code(SH2 *sh2, struct block_desc *block, int tca
+   }
+ }
+ 
++// jump to the block at pc, or to the dispatcher as long as there is none
++static void emit_ext_jump(SH2 *sh2, struct block_desc *block, u32 pc, int tcache_id)
++{
++  struct block_link *bl;
++  int tmp;
++
++  bl = dr_prepare_ext_branch(block->entryp, pc, sh2->is_slave, tcache_id);
++  if (bl) {
++    emith_flush(); // flush to inhibit insn swapping
++    bl->type = BL_LDJMP;
++  }
++  tmp = rcache_get_tmp_arg(0);
++  emith_move_r_imm(tmp, pc);
++  emith_jump_patchable(sh2_drc_dispatcher);
++  rcache_invalidate();
++}
++
+ #define DELAY_SAVE_T(sr) { \
+   int t_ = rcache_get_tmp(); \
+   emith_bic_r_imm(sr, T_save); \
+@@ -3307,7 +3385,7 @@ static void REGPARM(2) *sh2_translate(SH2 *sh2, int tcache_id)
+   int i, v;
+   u32 u, m1, m2, m2_mov, m3, m4;
+   int op;
+-  u16 crc;
++  u32 crc;
+ 
+   base_pc = sh2->pc;
+ 
+@@ -3319,8 +3397,20 @@ static void REGPARM(2) *sh2_translate(SH2 *sh2, int tcache_id)
+     exit(1);
+   }
+ 
++  // if there is already a translated but inactive block, reuse it
++  block = dr_find_inactive_block(tcache_id, dr_pc_base, base_pc);
++  if (block) {
++    dbg(2, "== %csh2 reuse block %08x-%08x,%08x-%08x -> %p", sh2->is_slave ? 's' : 'm',
++      block->addr, block->addr + block->size, block->addr_lit,
++      block->addr_lit + block->size_lit, block->entryp->tcache_ptr);
++    dr_activate_block(block, tcache_id, sh2->is_slave);
++    emith_update_cache();
++    plat_drc_jit_protect(0); // returning to generated code
++    return block->entryp[0].tcache_ptr;
++  }
++
+   // initial passes to disassemble and analyze the block
+-  crc = scan_block(base_pc, sh2->is_slave, op_flags, &end_pc, &base_literals, &end_literals);
++  scan_block(base_pc, sh2->is_slave, op_flags, &end_pc, &base_literals, &end_literals);
+ #ifdef SH2_DRC_SINGLE_STEP
+   // one instruction per block (plus a delay slot) so that a budget of one
+   // cycle retires exactly one instruction, as sh2_execute_interpreter() does
+@@ -3329,9 +3419,7 @@ static void REGPARM(2) *sh2_translate(SH2 *sh2, int tcache_id)
+   end_literals = dr_check_nolit(base_literals, end_literals, tcache_id);
+   if (base_literals == end_literals) // map empty lit section to end of code
+     base_literals = end_literals = end_pc;
+-
+-  // if there is already a translated but inactive block, reuse it
+-  block = dr_find_inactive_block(tcache_id, crc, base_pc, end_pc - base_pc,
++  crc = dr_block_hash(dr_pc_base, base_pc, end_pc - base_pc,
+     base_literals, end_literals - base_literals);
+ 
+ #if (DRC_DEBUG & (256|512))
+@@ -3341,15 +3429,6 @@ static void REGPARM(2) *sh2_translate(SH2 *sh2, int tcache_id)
+   sh2_smc_rm_blocks(base_pc, end_pc - base_pc, tcache_id, 0);
+ #endif
+ 
+-  if (block) {
+-    dbg(2, "== %csh2 reuse block %08x-%08x,%08x-%08x -> %p", sh2->is_slave ? 's' : 'm',
+-      base_pc, end_pc, base_literals, end_literals, block->entryp->tcache_ptr);
+-    dr_activate_block(block, tcache_id, sh2->is_slave);
+-    emith_update_cache();
+-    plat_drc_jit_protect(0); // returning to generated code
+-    return block->entryp[0].tcache_ptr;
+-  }
+-
+   // collect branch_targets that don't land on delay slots
+   m1 = m2 = m2_mov = m3 = m4 = v = op = 0;
+   for (pc = base_pc, i = 0; pc < end_pc; i++, pc += 2) {
+@@ -5007,7 +5086,7 @@ end_op:
+ 
+ #if CALL_STACK
+       void *rtsadd = NULL, *rtsret = NULL;
+-      if ((opd_b->dest & BITMASK1(SHR_PR)) && pc+2 < end_pc) {
++      if ((opd_b->dest & BITMASK1(SHR_PR)) && (drc_canonical || pc+2 < end_pc)) {
+         // BSR - save rts data
+         tmp = rcache_get_tmp_arg(1);
+         rtsadd = tcache_ptr;
+@@ -5150,8 +5229,11 @@ end_op:
+       }
+ 
+ #if CALL_STACK
+-      if (rtsadd)
++      if (rtsadd) {
+         emith_move_r_imm_s8_patch(rtsadd, tcache_ptr - (u8 *)rtsret);
++        if (drc_canonical)
++          emit_ext_jump(sh2, block, pc, tcache_id);
++      }
+ #endif
+ 
+       // branch not taken, correct cycle count (now, cycles < 0)
+@@ -5174,7 +5256,7 @@ end_op:
+       struct op_data *opd_b = (op_flags[i] & OF_DELAY_OP) ? opd-1 : opd;
+       void *rtsadd = NULL, *rtsret = NULL;
+ 
+-      if ((opd_b->dest & BITMASK1(SHR_PR)) && pc+2 < end_pc) {
++      if ((opd_b->dest & BITMASK1(SHR_PR)) && (drc_canonical || pc+2 < end_pc)) {
+         // JSR, BSRF - save rts data
+         tmp = rcache_get_tmp_arg(1);
+         rtsadd = tcache_ptr;
+@@ -5210,8 +5292,11 @@ end_op:
+       rcache_invalidate();
+ 
+ #if CALL_STACK
+-      if (rtsadd)
++      if (rtsadd) {
+         emith_move_r_imm_s8_patch(rtsadd, tcache_ptr - (u8 *)rtsret);
++        if (drc_canonical)
++          emit_ext_jump(sh2, block, pc, tcache_id);
++      }
+ #endif
+ 
+       drcf.pending_branch_indirect = 0;
+@@ -5228,22 +5313,15 @@ end_op:
+   else
+     opd = &ops[i-1];
+ 
+-  if (! OP_ISBRAUC(opd->op) || (opd->dest & BITMASK1(SHR_PR)))
++  if (! OP_ISBRAUC(opd->op) ||
++      ((opd->dest & BITMASK1(SHR_PR)) && !drc_canonical))
+   {
+     tmp = rcache_get_reg(SHR_SR, RC_GR_RMW, NULL);
+     FLUSH_CYCLES(tmp);
+     emith_sync_t(tmp);
+ 
+     rcache_clean();
+-    bl = dr_prepare_ext_branch(block->entryp, pc, sh2->is_slave, tcache_id);
+-    if (bl) {
+-      emith_flush(); // flush to inhibit insn swapping
+-      bl->type = BL_LDJMP;
+-    }
+-    tmp = rcache_get_tmp_arg(0);
+-    emith_move_r_imm(tmp, pc);
+-    emith_jump_patchable(sh2_drc_dispatcher);
+-    rcache_invalidate();
++    emit_ext_jump(sh2, block, pc, tcache_id);
+   } else
+     rcache_flush();
+ 
+@@ -5261,6 +5339,10 @@ end_op:
+     for (bl = block->entryp[i].o_links; bl; bl = bl->o_next)
+       memcpy(bl->jdisp, emith_code_rw(bl->blx ? bl->blx : bl->jump), emith_jump_at_size());
+ 
++  // the other targets in this block aren't available from outside
++  if (drc_canonical)
++    block->entry_count = 1;
++
+   ring_alloc(&tcache_ring[tcache_id], tcache_ptr - block_entry_ptr);
+   host_instructions_updated(block_entry_ptr, tcache_ptr, 1);
+ 
+@@ -5960,10 +6042,70 @@ void sh2_drc_flush_all(void)
+   dr_flush_tcache(0);
+   dr_flush_tcache(1);
+   dr_flush_tcache(2);
++  // the poll marks are machine state in canonical mode, not a part of the cache
++  p32x_sh2_poll_marks_flushed(drc_canonical);
++  Pico32x.emu_flags &= ~P32XF_DRC_ROM_C;
++  plat_drc_jit_protect(0); // tcache is executable again
++}
++
++// Memory has been replaced by a savestate. With canonical timing code compiled
++// before can be kept if it still matches the memory contents. This matters for
++// netplay and rewind, where states are loaded all the time.
++void sh2_drc_state_loaded(void)
++{
++  struct block_desc *bd;
++  u16 *dr_pc_base;
++  int tcache_id, i, n, removed = 0;
++
++  if (block_tables[0] == NULL)
++    return;
++  if (!drc_canonical || carthw_ssf2_active) {
++    sh2_drc_flush_all();
++    return;
++  }
++
++  plat_drc_jit_protect(1); // patches block links
+   Pico32x.emu_flags &= ~P32XF_DRC_ROM_C;
++  for (tcache_id = 0; tcache_id < TCACHE_BUFFERS; tcache_id++) {
++    i = block_ring[tcache_id].first;
++    for (n = block_ring[tcache_id].used; n > 0; n--) {
++      bd = &block_tables[tcache_id][i];
++      if (++i >= block_ring[tcache_id].size)
++        i = 0;
++      if (bd->addr == 0 || bd->entry_count == 0)
++        continue;
++      if ((bd->addr & 0xc6000000) == 0x02000000)
++        Pico32x.emu_flags |= P32XF_DRC_ROM_C;
++      if (!bd->active) // checked before reusing it
++        continue;
++      dr_pc_base = dr_get_pc_base(bd->addr, &sh2s[tcache_id ? tcache_id-1 : 0]);
++      if (dr_pc_base == (void *)-1 || bd->crc !=
++          dr_block_hash(dr_pc_base, bd->addr, bd->size, bd->addr_lit, bd->size_lit)) {
++        dr_rm_block_entry(bd, tcache_id, 0, 0);
++        removed = 1;
++      }
++    }
++  }
++
++  if (removed) {
++    // the branch and return caches outlive the blocks they point to
++    for (i = 0; i < 2; i++) {
++      memset32(sh2s[i].branch_cache, -1, sizeof(sh2s[0].branch_cache) / 4);
++      memset32(sh2s[i].rts_cache, -1, sizeof(sh2s[0].rts_cache) / 4);
++      sh2s[i].rts_cache_idx = 0;
++    }
++  }
+   plat_drc_jit_protect(0); // tcache is executable again
+ }
+ 
++void sh2_drc_set_canonical(int on)
++{
++  if (drc_canonical == !!on)
++    return;
++  drc_canonical = !!on;
++  sh2_drc_flush_all(); // drop the blocks built for the other mode
++}
++
+ // does [a, a+size) overlap [start, end)? rom also reaches the sh2 through the
+ // cache-through alias 0x20000000 higher up, and code can be built from both.
+ static int dr_range_hit(u32 a, u32 size, u32 start, u32 end)
+@@ -6196,7 +6338,7 @@ u16 scan_block(u32 base_pc, int is_slave, u8 *op_flags, u32 *end_pc_out,
+   u32 lowest_mova = 0;
+   struct op_data *opd;
+   int next_is_delay = 0;
+-  int end_block = 0;
++  int end_block = 0, split = 0;
+   int is_divop;
+   int i, i_end, i_div = -1;
+   u32 crc = 0;
+@@ -6220,11 +6362,19 @@ u16 scan_block(u32 base_pc, int is_slave, u8 *op_flags, u32 *end_pc_out,
+     opd->cycles = 1;
+     opd->imm = 0;
+ 
++#ifdef DRC_SH2
++    // With canonical timing every address where code is entered gets its own
++    // block. Cut long ones at fixed addresses so that they can share the rest,
++    // else unrolled loops with many entries would need an awful lot of space.
++    if (drc_canonical && i >= CANONICAL_MIN_INSNS &&
++        !(pc & (CANONICAL_SPLIT_ALIGN - 1)))
++      split = 1;
++#endif
+     if (next_is_delay) {
+       op_flags[i] |= OF_DELAY_OP;
+       next_is_delay = 0;
+     }
+-    else if (end_block || i >= BLOCK_INSN_LIMIT - 2)
++    else if (end_block || split || i >= BLOCK_INSN_LIMIT - 2)
+       break;
+     else if ((lowest_mova && lowest_mova <= pc) ||
+               (lowest_literal && lowest_literal <= pc))
+@@ -6269,7 +6419,7 @@ u16 scan_block(u32 base_pc, int is_slave, u8 *op_flags, u32 *end_pc_out,
+           opd->dest |= BITMASK1(SHR_PR);
+         opd->cycles = 2;
+         next_is_delay = 1;
+-        if (!(opd->dest & BITMASK1(SHR_PR)))
++        if (!(opd->dest & BITMASK1(SHR_PR)) || drc_canonical)
+           end_block = !(op_flags[i+1+next_is_delay] & OF_BTARGET);
+         else
+           op_flags[i+1+next_is_delay] |= OF_BTARGET;
+@@ -6701,7 +6851,7 @@ u16 scan_block(u32 base_pc, int is_slave, u8 *op_flags, u32 *end_pc_out,
+           opd->dest |= BITMASK1(SHR_PC);
+           opd->cycles = 2;
+           next_is_delay = 1;
+-          if (!(opd->dest & BITMASK1(SHR_PR)))
++          if (!(opd->dest & BITMASK1(SHR_PR)) || drc_canonical)
+             end_block = !(op_flags[i+1+next_is_delay] & OF_BTARGET);
+           else
+             op_flags[i+1+next_is_delay] |= OF_BTARGET;
+@@ -6891,7 +7041,9 @@ u16 scan_block(u32 base_pc, int is_slave, u8 *op_flags, u32 *end_pc_out,
+             end_block = !(op_flags[i+1+next_is_delay] & OF_BTARGET);
+         } else
+           end_block = !(op_flags[i+1+next_is_delay] & OF_BTARGET);
+-      } else
++      } else if (drc_canonical)
++        end_block = !(op_flags[i+1+next_is_delay] & OF_BTARGET);
++      else
+         op_flags[i+1+next_is_delay] |= OF_BTARGET;
+       break;
+ 
+diff --git a/cpu/sh2/compiler.h b/cpu/sh2/compiler.h
+index add9602c..cc389590 100644
+--- a/cpu/sh2/compiler.h
++++ b/cpu/sh2/compiler.h
+@@ -6,11 +6,15 @@ void sh2_drc_wcheck_da(u32 a, unsigned len, SH2 *sh2);
+ #ifdef DRC_SH2
+ void sh2_drc_mem_setup(SH2 *sh2);
+ void sh2_drc_flush_all(void);
++void sh2_drc_state_loaded(void);
+ void sh2_drc_flush_range(u32 addr, u32 size);
++void sh2_drc_set_canonical(int on);
+ #else
+ #define sh2_drc_mem_setup(x)
+ #define sh2_drc_flush_all()
++#define sh2_drc_state_loaded()
+ #define sh2_drc_flush_range(x, y)
++#define sh2_drc_set_canonical(x)
+ #define sh2_drc_frame()
+ #endif
+ 
+diff --git a/pico/32x/32x.c b/pico/32x/32x.c
+index b228e9ca..a3b250e0 100644
+--- a/pico/32x/32x.c
++++ b/pico/32x/32x.c
+@@ -731,13 +731,76 @@ void Pico32xSetClocks(int msh2_hz, int ssh2_hz)
+   }
+ }
+ 
++static struct Pico32xSync sync_loaded;
++
++int Pico32xSyncSave(void *buf)
++{
++  struct Pico32xSync *s = buf;
++  int i;
++
++  memset(s, 0, sizeof(*s));
++  s->version = 1;
++  s->event_time_next = event_time_next;
++  for (i = 0; i < 2; i++) {
++    s->pending_irl[i] = sh2s[i].pending_irl;
++    s->pending_level[i] = sh2s[i].pending_level;
++    s->cycles_timeslice[i] = sh2s[i].cycles_timeslice;
++    if (sh2s[i].run == sh2_execute_interpreter) {
++      s->icount[i] = sh2s[i].icount;
++      s->test_irq[i] = sh2s[i].test_irq;
++    }
++  }
++  sh2_peripheral_sync_save(s);
++  p32x_pwm_sync_save(s);
++  p32x_mem_sync_save(s);
++  return sizeof(*s);
++}
++
++// The data is applied in Pico32xStateLoaded. States from older builds don't
++// have it, the best possible guess is made for them.
++void Pico32xSyncLoad(const void *buf, int len)
++{
++  sync_loaded.version = 0;
++  if (buf != NULL && len == sizeof(sync_loaded))
++    memcpy(&sync_loaded, buf, sizeof(sync_loaded));
++}
++
++static void p32x_sync_state_loaded(void)
++{
++  struct Pico32xSync *s = &sync_loaded;
++  int i;
++
++  // all of this must be as it was when saving. In particular don't take irqs or
++  // run events early here, this would shift the timing of the SH2s
++  for (i = 0; i < 2; i++) {
++    sh2s[i].pending_irl = s->pending_irl[i];
++    sh2s[i].pending_level = s->pending_level[i];
++    sh2s[i].cycles_timeslice = s->cycles_timeslice[i];
++    if (sh2s[i].run == sh2_execute_interpreter) {
++      sh2s[i].icount = s->icount[i];
++      sh2s[i].test_irq = s->test_irq[i];
++    }
++  }
++  sh2_peripheral_sync_load(s);
++  p32x_pwm_sync_load(s);
++  event_time_next = s->event_time_next;
++  s->version = 0;
++}
++
+ void Pico32xStateLoaded(int is_early)
+ {
+   if (is_early) {
++    p32x_mem_sync_load(sync_loaded.version == 1 ? &sync_loaded : NULL);
+     Pico32xMemStateLoaded();
+     return;
+   }
+ 
++  if (sync_loaded.version == 1) {
++    p32x_sync_state_loaded();
++    p32x_clear_poll_state();
++    return;
++  }
++
+   if (CYCLES_GE(sh2s[0].m68krcycles_done - Pico.t.m68c_aim, 500) ||
+       CYCLES_GE(sh2s[1].m68krcycles_done - Pico.t.m68c_aim, 500))
+     sh2s[0].m68krcycles_done = sh2s[1].m68krcycles_done = Pico.t.m68c_aim;
+@@ -751,6 +814,12 @@ void Pico32xStateLoaded(int is_early)
+   p32x_clear_poll_state();
+ }
+ 
++// make SH2 timing independent of what has been executed before, see compiler.c
++void Pico32xSetCanonical(int on)
++{
++  sh2_drc_set_canonical(on);
++}
++
+ void Pico32xPrepare(void)
+ {
+   // fallback in case it was missing in saved config
+diff --git a/pico/32x/memory.c b/pico/32x/memory.c
+index 505ce788..a6310993 100644
+--- a/pico/32x/memory.c
++++ b/pico/32x/memory.c
+@@ -115,6 +115,9 @@ void p32x_m68k_poll_event(u32 a, u32 flags)
+     m68k_poll.addr1 = m68k_poll.addr2 = m68k_poll.cnt = 0;
+ }
+ 
++// copy of the poll marks in drcblk_ram, for the savestate
++static u32 sh2_poll_marks[ARRAY_SIZE(((struct Pico32xSync *)0)->poll_marks)];
++
+ void NOINLINE p32x_sh2_poll_detect(u32 a, SH2 *sh2, u32 flags, int maxcnt)
+ {
+ #ifdef DRC_SR_REG
+@@ -144,9 +147,13 @@ void NOINLINE p32x_sh2_poll_detect(u32 a, SH2 *sh2, u32 flags, int maxcnt)
+       // mark this as an address used for polling if SDRAM
+       if ((a & 0xc6000000) == 0x06000000) {
+         unsigned char *p = sh2->p_drcblk_ram;
+-        p[(a & 0x3ffff) >> SH2_DRCBLK_RAM_SHIFT] |= 0x80;
++        u32 i = (a & 0x3ffff) >> SH2_DRCBLK_RAM_SHIFT;
+         // mark next word too to enable poll fifo for 32bit access
+-        p[((a+2) & 0x3ffff) >> SH2_DRCBLK_RAM_SHIFT] |= 0x80;
++        u32 j = ((a+2) & 0x3ffff) >> SH2_DRCBLK_RAM_SHIFT;
++        p[i] |= 0x80;
++        p[j] |= 0x80;
++        sh2_poll_marks[i / 32] |= 1U << (i % 32);
++        sh2_poll_marks[j / 32] |= 1U << (j % 32);
+       }
+ #endif
+     }
+@@ -214,15 +221,8 @@ static NOINLINE void sh2s_sync_on_read(SH2 *sh2, unsigned cycles)
+ // poll fifo, stores writes to potential addresses used for polling.
+ // This is used to correctly deliver syncronisation data to the 3 cpus. The
+ // fifo stores 16 bit values, 8/32 bit accesses must be adapted accordingly.
+-#define PFIFO_SZ	4
+-#define PFIFO_CNT	8
+-struct sh2_poll_fifo {
+-  u32 cycles;
+-  u32 a;
+-  u16 d;
+-  int cpu;
+-} sh2_poll_fifo[PFIFO_CNT][PFIFO_SZ];
+-unsigned sh2_poll_rd[PFIFO_CNT], sh2_poll_wr[PFIFO_CNT]; // ringbuffer pointers
++static struct sh2_poll_fifo sh2_poll_fifo[PFIFO_CNT][PFIFO_SZ];
++static unsigned sh2_poll_rd[PFIFO_CNT], sh2_poll_wr[PFIFO_CNT]; // ringbuffer pointers
+ 
+ static NOINLINE u32 sh2_poll_read(u32 a, u32 d, unsigned int cycles, SH2* sh2)
+ {
+@@ -2554,6 +2554,62 @@ void p32x_update_rom_bank(u32 target)
+   sh2_drc_flush_range(0x02000000 + target, 0x80000);
+ }
+ 
++#ifdef DRC_SH2
++// all marks in drcblk_ram have been cleared
++void p32x_sh2_poll_marks_flushed(int keep)
++{
++  int i, j;
++
++  if (!keep) {
++    memset(sh2_poll_marks, 0, sizeof(sh2_poll_marks));
++    return;
++  }
++  for (i = 0; i < ARRAY_SIZE(sh2_poll_marks); i++)
++    if (sh2_poll_marks[i])
++      for (j = 0; j < 32; j++)
++        if (sh2_poll_marks[i] & (1U << j))
++          Pico32xMem->drcblk_ram[i*32 + j] |= 0x80;
++}
++#endif
++
++void p32x_mem_sync_save(struct Pico32xSync *s)
++{
++  memcpy(s->poll_rd, sh2_poll_rd, sizeof(s->poll_rd));
++  memcpy(s->poll_wr, sh2_poll_wr, sizeof(s->poll_wr));
++  memcpy(s->poll_fifo, sh2_poll_fifo, sizeof(s->poll_fifo));
++  memcpy(s->poll_marks, sh2_poll_marks, sizeof(s->poll_marks));
++}
++
++// NULL for a state which doesn't have this
++void p32x_mem_sync_load(const struct Pico32xSync *s)
++{
++  int i;
++
++#ifdef DRC_SH2
++  for (i = 0; i < ARRAY_SIZE(sh2_poll_marks); i++) {
++    u32 marks = s != NULL ? s->poll_marks[i] : 0;
++    u32 diff = sh2_poll_marks[i] ^ marks;
++    int j;
++    sh2_poll_marks[i] = marks;
++    for (j = 0; diff != 0; j++, diff >>= 1)
++      if (diff & 1)
++        Pico32xMem->drcblk_ram[i*32 + j] ^= 0x80;
++  }
++#endif
++
++  if (s == NULL) {
++    memset(sh2_poll_rd, 0, sizeof(sh2_poll_rd));
++    memset(sh2_poll_wr, 0, sizeof(sh2_poll_wr));
++    memset(sh2_poll_fifo, 0, sizeof(sh2_poll_fifo));
++    return;
++  }
++  for (i = 0; i < PFIFO_CNT; i++) {
++    sh2_poll_rd[i] = s->poll_rd[i] % PFIFO_SZ;
++    sh2_poll_wr[i] = s->poll_wr[i] % PFIFO_SZ;
++  }
++  memcpy(sh2_poll_fifo, s->poll_fifo, sizeof(sh2_poll_fifo));
++}
++
+ void Pico32xMemStateLoaded(void)
+ {
+   bank_switch_rom_68k(Pico32x.regs[4 / 2]);
+@@ -2561,9 +2617,7 @@ void Pico32xMemStateLoaded(void)
+   memset(Pico32xMem->pwm, 0, sizeof(Pico32xMem->pwm));
+   Pico32x.dirty_pal = 1;
+ 
+-  memset(sh2_poll_fifo, 0, sizeof(sh2_poll_fifo));
+-
+-  sh2_drc_flush_all();
++  sh2_drc_state_loaded();
+ }
+ 
+ // vim:shiftwidth=2:ts=2:expandtab
+diff --git a/pico/32x/pwm.c b/pico/32x/pwm.c
+index ff8e2c2b..8ff9048e 100644
+--- a/pico/32x/pwm.c
++++ b/pico/32x/pwm.c
+@@ -402,6 +402,11 @@ void p32x_pwm_state_loaded(void)
+ 
+   p32x_pwm_ctl_changed();
+ 
++  // not in old savestates. Don't use whatever has been played before loading
++  pwm.ptr = 0;
++  pwm.current[0] = pwm.current[1] = 0;
++  pwm.silent = 1;
++
+   // for old savestates
+   cycles_diff_sh2 = Pico.t.m68c_cnt * 3 - Pico32x.pwm_cycle_p;
+   if (cycles_diff_sh2 >= pwm.cycles || cycles_diff_sh2 < 0) {
+@@ -411,4 +416,25 @@ void p32x_pwm_state_loaded(void)
+   }
+ }
+ 
++void p32x_pwm_sync_save(struct Pico32xSync *s)
++{
++  s->pwm_ptr = pwm.ptr;
++  s->pwm_irq_reload = pwm.irq_reload;
++  s->pwm_irq_state = pwm.irq_state;
++  s->pwm_silent = pwm.silent;
++  s->pwm_current[0] = pwm.current[0];
++  s->pwm_current[1] = pwm.current[1];
++}
++
++void p32x_pwm_sync_load(const struct Pico32xSync *s)
++{
++  p32x_pwm_ctl_changed();
++  pwm.ptr = s->pwm_ptr & (PWM_BUFF_LEN - 1);
++  pwm.irq_reload = s->pwm_irq_reload;
++  pwm.irq_state = s->pwm_irq_state;
++  pwm.silent = s->pwm_silent;
++  pwm.current[0] = s->pwm_current[0];
++  pwm.current[1] = s->pwm_current[1];
++}
++
+ // vim:shiftwidth=2:ts=2:expandtab
+diff --git a/pico/32x/sh2soc.c b/pico/32x/sh2soc.c
+index 08305df3..22907827 100644
+--- a/pico/32x/sh2soc.c
++++ b/pico/32x/sh2soc.c
+@@ -302,6 +302,18 @@ void sh2_peripheral_state_loaded(void)
+   p32x_timer_set_shift(&ssh2);
+ }
+ 
++void sh2_peripheral_sync_save(struct Pico32xSync *s)
++{
++  memcpy(s->timer_last_cycle, timer_last_cycle, sizeof(s->timer_last_cycle));
++}
++
++void sh2_peripheral_sync_load(const struct Pico32xSync *s)
++{
++  memcpy(timer_last_cycle, s->timer_last_cycle, sizeof(timer_last_cycle));
++  p32x_timer_set_shift(&msh2);
++  p32x_timer_set_shift(&ssh2);
++}
++
+ // ------------------------------------------------------------------
+ // SH2 internal peripheral memhandlers
+ // we keep them in little endian format
+diff --git a/pico/pico_int.h b/pico/pico_int.h
+index 8892310f..c6312007 100644
+--- a/pico/pico_int.h
++++ b/pico/pico_int.h
+@@ -696,6 +696,37 @@ struct Pico32x
+   unsigned int reserved[4];
+ };
+ 
++// Things which influence the timing of the SH2s but aren't in the other state
++// chunks. Without them a loaded state doesn't run exactly like the original.
++#define PFIFO_SZ	4
++#define PFIFO_CNT	8
++struct Pico32xSync
++{
++  unsigned int version;
++  unsigned int event_time_next;
++  unsigned int timer_last_cycle[2];
++  int pending_irl[2];
++  int pending_level[2];
++  // also used for a stopped SH2, if taking an irq writes to a polled address
++  unsigned int cycles_timeslice[2];
++  int icount[2];                // interpreter only
++  unsigned int test_irq[2];     // ditto
++  int pwm_ptr;
++  int pwm_irq_reload;
++  int pwm_irq_state;
++  int pwm_silent;
++  short pwm_current[2];
++  unsigned int poll_rd[PFIFO_CNT], poll_wr[PFIFO_CNT];
++  struct sh2_poll_fifo {
++    u32 cycles;
++    u32 a;
++    u16 d;
++    u16 cpu;
++  } poll_fifo[PFIFO_CNT][PFIFO_SZ];
++  // SDRAM addresses used for polling, 1 bit per word
++  u32 poll_marks[(1 << (18 - SH2_DRCBLK_RAM_SHIFT)) / 32];
++};
++
+ struct Pico32xMem
+ {
+   unsigned char  sdram[0x40000];
+@@ -1110,7 +1141,10 @@ void PicoUnload32x(void);
+ void PicoFrame32x(void);
+ void Pico32xDrawSync(SH2 *sh2);
+ void Pico32xStateLoaded(int is_early);
++int Pico32xSyncSave(void *buf);
++void Pico32xSyncLoad(const void *buf, int len);
+ void Pico32xPrepare(void);
++void Pico32xSetCanonical(int on);
+ void p32x_sync_sh2s(unsigned int m68k_target);
+ void p32x_sync_other_sh2(SH2 *sh2, unsigned int m68k_target);
+ void p32x_update_irls(SH2 *active_sh2, unsigned int m68k_cycles);
+@@ -1138,6 +1172,9 @@ void p32x_update_banks(void);
+ void p32x_update_rom_bank(u32 target);
+ void p32x_m68k_poll_event(u32 a, u32 flags);
+ void p32x_clear_poll_state(void);
++void p32x_sh2_poll_marks_flushed(int keep);
++void p32x_mem_sync_save(struct Pico32xSync *s);
++void p32x_mem_sync_load(const struct Pico32xSync *s);
+ u32 REGPARM(3) p32x_sh2_poll_memory8(u32 a, u32 d, SH2 *sh2);
+ u32 REGPARM(3) p32x_sh2_poll_memory16(u32 a, u32 d, SH2 *sh2);
+ u32 REGPARM(3) p32x_sh2_poll_memory32(u32 a, u32 d, SH2 *sh2);
+@@ -1175,6 +1212,8 @@ void p32x_pwm_schedule_sh2(SH2 *sh2);
+ void p32x_pwm_sync_to_sh2(SH2 *sh2);
+ void p32x_pwm_irq_event(unsigned int m68k_now);
+ void p32x_pwm_state_loaded(void);
++void p32x_pwm_sync_save(struct Pico32xSync *s);
++void p32x_pwm_sync_load(const struct Pico32xSync *s);
+ 
+ // 32x/sh2soc.c
+ void p32x_dreq0_trigger(void);
+@@ -1184,6 +1223,8 @@ void p32x_timer_do(SH2 *sh2, unsigned int now);
+ void p32x_timer_irq(SH2 *sh2, unsigned int now);
+ void sh2_peripheral_reset(SH2 *sh2);
+ void sh2_peripheral_state_loaded(void);
++void sh2_peripheral_sync_save(struct Pico32xSync *s);
++void sh2_peripheral_sync_load(const struct Pico32xSync *s);
+ u32 REGPARM(2) sh2_peripheral_read8(u32 a, SH2 *sh2);
+ u32 REGPARM(2) sh2_peripheral_read16(u32 a, SH2 *sh2);
+ u32 REGPARM(2) sh2_peripheral_read32(u32 a, SH2 *sh2);
+@@ -1198,6 +1239,8 @@ void REGPARM(3) sh2_peripheral_write32(u32 a, u32 d, SH2 *sh2);
+ #define PicoFrame32x()
+ #define PicoUnload32x()
+ #define Pico32xStateLoaded()
++#define Pico32xSyncLoad(b,l)
++#define Pico32xSetCanonical(on)
+ #define FinalizeLine32xRGB555 NULL
+ #define p32x_pwm_update(...)
+ #define p32x_timers_recalc()
+diff --git a/pico/state.c b/pico/state.c
+index f981c428..83240308 100644
+--- a/pico/state.c
++++ b/pico/state.c
+@@ -123,9 +123,10 @@ typedef enum {
+   CHUNK_DRAM,
+   CHUNK_32XPAL,
+   CHUNK_32X_EVT,
++  CHUNK_32X_SYNC,  // 40
+   //rename
+   CHUNK_32X_FIRST = CHUNK_MSH2,
+-  CHUNK_32X_LAST = CHUNK_32X_EVT,
++  CHUNK_32X_LAST = CHUNK_32X_SYNC,
+   // add new stuff here
+   CHUNK_CD_EVT = 50,
+   CHUNK_CD_GFX,
+@@ -189,6 +190,7 @@ static const char * const chunk_names[CHUNK_DEFAULT_COUNT] = {
+   "DRAM",
+   "32X palette",
+   "32X events",
++  "32X sync",  // 40
+ };
+ 
+ static int write_chunk(unsigned char name, int len, void *data, void *file)
+@@ -245,6 +247,13 @@ static int state_save(void *file)
+     // the patches can cause incompatible saves with no-idle
+     SekFinishIdleDet();
+ 
++    // sprites are parsed anew after loading. Parsed data carried over from the
++    // last frame isn't always the same, so do this here too, or the next frame
++    // may look different to what is drawn after loading this state. This has
++    // only been seen with 32X, so spare the others the time
++    if (PicoIn.AHW & PAHW_32X)
++      Pico.est.rendstatus |= PDRAW_DIRTY_SPRITES;
++
+     memset(buff, 0, sizeof(buff));
+     SekPackCpu(buff, 0);
+     // a 68k stopped by poll detection is resumed on load, so store it in that
+@@ -371,6 +380,8 @@ static int state_save(void *file)
+       // dirty_pal is only a renderer hint, don't let it cause state mismatches
+       struct Pico32x p32x = Pico32x;
+       p32x.dirty_pal = 0;
++      // same for this, it only depends on what the drc has compiled
++      p32x.emu_flags &= ~P32XF_DRC_ROM_C;
+       if (poll_stopped)
+         p32x.emu_flags &= ~(P32XF_68KCPOLL|P32XF_68KVPOLL);
+       CHECKED_WRITE(CHUNK_32XSYS, sizeof(p32x), &p32x);
+@@ -385,6 +396,9 @@ static int state_save(void *file)
+     memset(buff, 0, 0x40);
+     memcpy(buff, p32x_event_times, sizeof(p32x_event_times));
+     CHECKED_WRITE(CHUNK_32X_EVT, 0x40, buff);
++
++    len = Pico32xSyncSave(buf2);
++    CHECKED_WRITE(CHUNK_32X_SYNC, len, buf2);
+   }
+ #endif
+ 
+@@ -479,6 +493,7 @@ static int state_load(void *file)
+ 
+   memset(pcd_event_times, 0, sizeof(pcd_event_times));
+   memset(p32x_event_times, 0, sizeof(p32x_event_times));
++  Pico32xSyncLoad(NULL, 0);
+ 
+   while (!areaEof(file))
+   {
+@@ -622,6 +637,11 @@ static int state_load(void *file)
+         CHECKED_READ2(0x40, buf);
+         memcpy(p32x_event_times, buf, sizeof(p32x_event_times));
+         break;
++
++      case CHUNK_32X_SYNC:
++        CHECKED_READ_LIM(buf);
++        Pico32xSyncLoad(buf, len);
++        break;
+ #endif
+       default:
+         if (!len && !chunk)
+diff --git a/platform/libretro/libretro.c b/platform/libretro/libretro.c
+index c90c60b5..52cb446b 100644
+--- a/platform/libretro/libretro.c
++++ b/platform/libretro/libretro.c
+@@ -913,6 +913,12 @@ bool retro_serialize(void *data, size_t size)
+    int ret;
+ 
+    state.save_buf = data;
++
++   /* whoever saves states may load them again to repeat some frames (netplay,
++    * rewind, run-ahead), so from now on the timing mustn't depend on anything
++    * which isn't in the state */
++   Pico32xSetCanonical(1);
++
+    state.size = size;
+    state.pos = 0;
+ 
+@@ -927,6 +933,9 @@ bool retro_unserialize(const void *data, size_t size)
+    int ret;
+ 
+    state.load_buf = data;
++
++   Pico32xSetCanonical(1);
++
+    state.size = size;
+    state.pos = 0;
+ 
+@@ -1791,6 +1800,7 @@ bool retro_load_game(const struct retro_game_info *info)
+ 
+    make_system_path(carthw_path, sizeof(carthw_path), "carthw", ".cfg");
+ 
++   Pico32xSetCanonical(0);
+    media_type = PicoLoadMedia(content_path, content_data, content_size,
+          carthw_path, find_bios, find_msu, NULL);
+ 

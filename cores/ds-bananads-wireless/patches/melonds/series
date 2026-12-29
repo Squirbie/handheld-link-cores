@@ -1,0 +1,2 @@
+# Apply on melonDS-emu/melonDS 906e9ebb27da8c6a715cd7abab4abfe8a8d29427, after BananaDS's own melonDS patches and ../../ds-melonds-lan (git apply)
+0001-net-slirp-choose-the-ds-address.patch

@@ -1,0 +1,112 @@
+Subject: [PATCH 12/15] BananaDS: the same-home WFC bridge's packets marked as
+ voice too
+
+wifi.local_tos for the UDP 7065 bridge: TOS 0xB8 and, on Linux, SO_PRIORITY 6 (after IP_TOS, which resets it). The
+broadcast hello goes out unmarked.
+---
+ bananads/docs/SETTINGS.md |  2 +-
+ bananads/src/emu.cpp      |  3 +++
+ bananads/src/homewfc.cpp  | 33 +++++++++++++++++++++++++++++++++
+ bananads/src/homewfc.h    |  3 +++
+ 4 files changed, 40 insertions(+), 1 deletion(-)
+
+diff --git a/bananads/docs/SETTINGS.md b/bananads/docs/SETTINGS.md
+index 99aa148..e852972 100644
+--- a/bananads/docs/SETTINGS.md
++++ b/bananads/docs/SETTINGS.md
+@@ -141,7 +141,7 @@ key can also come from the environment as `BANANADS_<KEY>` (dots become undersco
+ | `wifi.local_latency_us` | `100` | while linked: the cores held out of idle states slower than this to leave (PM QoS, as `power.cpu_latency_us`; the A55s' deepest takes 220 us, and each exchange wakes both handhelds). `0`: off |
+ | `wifi.local_tos` | `on` | the local wireless's packets to the other handheld (UDP 7064: the DS's wireless frames, the session's commands) marked as voice, DSCP EF (IPv4 TOS 0xB8, and priority 6): the Wi-Fi sends them in its voice queue (802.11 AC_VO), ahead of other traffic and with shorter waits for the air, and a router that honours the mark (WMM) does the same on the way to the other handheld. Small packets, tens to a couple of hundred a second; the discovery broadcast (UDP 7063) is not marked. The log says `LAN: the session's socket (UDP …) marked as voice: TOS 0xB8 (read back 0xB8)` at each session. `off`: not marked |
+ | `wifi.home_wfc` | `off` | `on` on two handhelds behind one router: they can meet over Nintendo WFC (a Pokémon Wi-Fi Club, Mario Kart's races with friends), where the games' WFC library connects straight to the other DS's own address when both have the same public one. Each DS gets an address of its own (10.64.0.32-231 from its MAC, not melonDS's 10.64.0.16), the handhelds greet each other on the network (UDP 7065, a broadcast every 2 s while the DS is on the access point), and frames to the other handheld's DS go to it as they are (`src/homewfc.h`). Everything else as with `off` |
+-| `wifi.home_wfc_port` | `7065` | `wifi.home_wfc`: the UDP port the handhelds greet each other and pass the DSes' packets on |
++| `wifi.home_wfc_port` | `7065` | `wifi.home_wfc`: the UDP port the handhelds greet each other and pass the DSes' packets on. The packets to the other handheld go marked as voice (DSCP EF) when `wifi.local_tos` is on (its default), as the local wireless's do; the broadcast hellos never |
+ | `wifi.home_wfc_peers` | none | `wifi.home_wfc`: addresses (`a.b.c.d` or `a.b.c.d:port`, comma-separated) greeted directly as well as by the broadcast, for a network that drops broadcasts |
+ | `mic.source` | `device` | `device` (ALSA or SDL capture) or `none` (only the menu's Blow) |
+ | `mic.device` | `default` | the ALSA capture device |
+diff --git a/bananads/src/emu.cpp b/bananads/src/emu.cpp
+index 8e16133..20d8705 100644
+--- a/bananads/src/emu.cpp
++++ b/bananads/src/emu.cpp
+@@ -179,6 +179,9 @@ void Emu::setup_wifi() {
+         const long port = cfg_.num("wifi.home_wfc_port", HomeWfc::kPort);
+         o.port = port > 0 && port < 65536 ? (uint16_t)port : HomeWfc::kPort;
+         o.peers = HomeWfc::parse_peers(cfg_.str("wifi.home_wfc_peers", ""), o.port);
++        // wifi.local_tos (on): the packets to the other handheld marked as voice (DSCP EF), as the local wireless's are;
++        // not the broadcast hellos (homewfc.cpp, mark)
++        o.tos = cfg_.flag("wifi.local_tos", true) ? 0xB8 : 0;
+         auto slirp = std::make_unique<Net_Slirp>(to_ds, o.ds_ip);
+         auto dnsd = std::make_unique<WfcDns>(std::move(slirp), up, to_ds);
+         net_->SetDriver(std::make_unique<HomeWfc>(std::move(dnsd), to_ds, std::move(o)));
+diff --git a/bananads/src/homewfc.cpp b/bananads/src/homewfc.cpp
+index afc769a..b50669c 100644
+--- a/bananads/src/homewfc.cpp
++++ b/bananads/src/homewfc.cpp
+@@ -140,6 +140,36 @@ HomeWfc::HomeWfc(std::unique_ptr<melonDS::NetDriver> inner, melonDS::Platform::S
+     }
+     Log(LogLevel::Info, "[wifi] same-home WFC: on: the DS is %s; other handhelds greeted on UDP %u%s\n",
+         ip_str(o_.ds_ip).c_str(), o_.port, o_.peers.empty() ? "" : " (and the wifi.home_wfc_peers)");
++    if (sock_ >= 0 && o_.tos) {
++        const int err = mark(o_.tos) ? 0 : errno;
++        int back = -1;
++        socklen_t bl = sizeof back;
++        if (getsockopt(sock_, IPPROTO_IP, IP_TOS, &back, &bl) != 0) back = -1;
++        char prio[40] = "";
++#ifdef SO_PRIORITY
++        int p = -1;
++        socklen_t pl = sizeof p;
++        if (getsockopt(sock_, SOL_SOCKET, SO_PRIORITY, &p, &pl) != 0) p = -1;
++        snprintf(prio, sizeof prio, ", priority %d", p);
++#endif
++        Log(!err && back == o_.tos ? LogLevel::Info : LogLevel::Warn,
++            "[wifi] same-home WFC: the packets to the other handheld %s as voice: TOS 0x%02X (read back 0x%02X%s)%s%s%s; "
++            "the broadcast hellos not\n", !err && back == o_.tos ? "marked" : "NOT fully marked", o_.tos, back & 0xFF,
++            prio, err ? " (" : "", err ? strerror(err) : "", err ? ")" : "");
++    }
++}
++
++// wifi.local_tos (Options::tos): the packets to another handheld -- the DS's own (a WFC battle's) and the hellos to it
++// -- marked as voice like the local wireless's (melonDS LAN.cpp, "the voice mark": DSCP EF, Wi-Fi's AC_VO); the hello
++// broadcast every 2 s is not (send_hello takes the mark off for it and puts it back). Linux: SO_PRIORITY after IP_TOS,
++// which sets the socket's priority from the TOS by itself (4 for 0xB8).
++bool HomeWfc::mark(int tos) {
++    bool ok = setsockopt(sock_, IPPROTO_IP, IP_TOS, &tos, sizeof tos) == 0;
++#ifdef SO_PRIORITY
++    int prio = tos ? 6 : 0;
++    ok = setsockopt(sock_, SOL_SOCKET, SO_PRIORITY, &prio, sizeof prio) == 0 && ok;
++#endif
++    return ok;
+ }
+ 
+ HomeWfc::~HomeWfc() {
+@@ -183,7 +213,10 @@ void HomeWfc::send_hello(uint8_t kind, uint32_t addr, uint16_t port) {
+     to.sin_family = AF_INET;
+     to.sin_port = htons(port);
+     to.sin_addr.s_addr = htonl(addr);
++    const bool bcast = o_.tos && addr == 0xFFFFFFFF;  // (wifi.local_tos: a broadcast isn't marked)
++    if (bcast) mark(0);
+     sendto(sock_, m, sizeof m, 0, (const sockaddr*)&to, sizeof to);  // (no network yet: the next one)
++    if (bcast) mark(o_.tos);
+ }
+ 
+ void HomeWfc::greet(uint8_t kind) {
+diff --git a/bananads/src/homewfc.h b/bananads/src/homewfc.h
+index 4e6eeeb..b72522b 100644
+--- a/bananads/src/homewfc.h
++++ b/bananads/src/homewfc.h
+@@ -48,6 +48,8 @@ public:
+         uint16_t port = kPort;                           // the UDP port this handheld listens on
+         bool broadcast = true;                           // hello to 255.255.255.255:port
+         std::vector<std::pair<uint32_t, uint16_t>> peers;  // also greeted directly (host order address, port)
++        int tos = 0;                                     // wifi.local_tos: IPv4 TOS of the packets to a handheld
++                                                         // (0xB8 voice; 0 not marked); never the broadcast hellos
+         std::function<uint64_t()> clock;                 // milliseconds (tests); steady_clock when empty
+     };
+ 
+@@ -102,6 +104,7 @@ private:
+     bool clash_logged_ = false;
+ 
+     uint64_t now() const;
++    bool mark(int tos);                                  // the socket's IPv4 TOS (and Linux priority): o_.tos or 0
+     void send_hello(uint8_t kind, uint32_t addr, uint16_t port);
+     void greet(uint8_t kind);                            // broadcast and the configured peers
+     void ask(uint64_t t);                                // the DS wants an address no one has greeted from yet

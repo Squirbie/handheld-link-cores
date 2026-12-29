@@ -1,0 +1,108 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hanbang <hanbang@localhost>
+Date: Fri, 25 Dec 2026 03:41:13 +0900
+Subject: [PATCH 12/12] LAN: a frame from a player that never said its wireless
+ is on counts as on
+
+A host of an older build of this port (before SendRadioOn) doesn't tell a player that joins after its wireless came on,
+so this DS took it for gone at its second CMD and the room never showed up. While the two handhelds run different
+builds, one of its MP frames says the same thing. Only until the player has said something itself: after "off" a late
+frame doesn't turn it on again, and a player that left has no bit.
+---
+ src/net/LAN.cpp | 14 ++++++++++++++
+ src/net/LAN.h   |  1 +
+ 2 files changed, 15 insertions(+)
+
+diff --git a/src/net/LAN.cpp b/src/net/LAN.cpp
+index f91d99b..c4cc329 100644
+--- a/src/net/LAN.cpp
++++ b/src/net/LAN.cpp
+@@ -276,6 +276,7 @@ bool LAN::StartHost(const char* playername, int numplayers)
+     LastHostPeer = nullptr;
+     ConnectedBitmask = 0;  // (BananaDS) nobody's wireless is on yet, this one's old number's neither (LAN::Begin says)
+     RadioOffMask = 0;
++    RadioSaid = 0;
+ 
+     Active = true;
+     IsHost = true;
+@@ -392,6 +393,7 @@ bool LAN::StartClient(const char* playername, const char* host)
+     LastHostPeer = nullptr;
+     ConnectedBitmask = 0;  // (BananaDS) as in StartHost: the host says when its wireless is on (SendRadioOn)
+     RadioOffMask = 0;
++    RadioSaid = 0;
+     RemotePeers[0] = peer;
+     peer->data = &Players[0];
+     KeepAll(peer);
+@@ -616,6 +618,7 @@ void LAN::ProcessHostEvent(ENetEvent& event)
+             event.peer->data = nullptr;
+ 
+             ConnectedBitmask &= ~(1 << id);
++            RadioSaid &= ~(1 << id);
+             RemotePeers[id] = nullptr;
+             HorizonForget(id);  // (BananaDS)
+             RadioOffMask &= ~(1 << id);
+@@ -685,6 +688,7 @@ void LAN::ProcessHostEvent(ENetEvent& event)
+                     if (!player) break;
+ 
+                     ConnectedBitmask |= (1 << SlotOf(player));
++                    RadioSaid |= (1 << SlotOf(player));
+                     RadioOffMask &= ~(1 << SlotOf(player));  // (BananaDS) its wireless is on: frames go to it again
+                 }
+                 break;
+@@ -696,6 +700,7 @@ void LAN::ProcessHostEvent(ENetEvent& event)
+                     if (!player) break;
+ 
+                     ConnectedBitmask &= ~(1 << SlotOf(player));
++                    RadioSaid |= (1 << SlotOf(player));
+                     RadioOffMask |= (1 << SlotOf(player));   // (BananaDS) its wireless is off: nothing goes to it
+                 }
+                 break;
+@@ -757,6 +762,7 @@ void LAN::ProcessClientEvent(ENetEvent& event)
+             event.peer->data = nullptr;
+ 
+             ConnectedBitmask &= ~(1 << id);
++            RadioSaid &= ~(1 << id);
+             RemotePeers[id] = nullptr;
+             HorizonForget(id);  // (BananaDS)
+             RadioOffMask &= ~(1 << id);
+@@ -823,6 +829,7 @@ void LAN::ProcessClientEvent(ENetEvent& event)
+                     if (!player) break;
+ 
+                     ConnectedBitmask |= (1 << SlotOf(player));
++                    RadioSaid |= (1 << SlotOf(player));
+                     RadioOffMask &= ~(1 << SlotOf(player));  // (BananaDS) its wireless is on: frames go to it again
+                 }
+                 break;
+@@ -834,6 +841,7 @@ void LAN::ProcessClientEvent(ENetEvent& event)
+                     if (!player) break;
+ 
+                     ConnectedBitmask &= ~(1 << SlotOf(player));
++                    RadioSaid |= (1 << SlotOf(player));
+                     RadioOffMask |= (1 << SlotOf(player));   // (BananaDS) its wireless is off: nothing goes to it
+                 }
+                 break;
+@@ -987,6 +995,12 @@ void LAN::ProcessLAN(int type, int waitms)
+                 // what a promise from it is checked against. A frame stamped before the promise in force: that
+                 // promise is void (a frame late on the way, or the player's clock went back: its console reset)
+                 const u32 sender = header->SenderID;
++                // (BananaDS) a frame from a player that has never said whether its wireless is on (a host of another
++                // build that this one joined late, see SendRadioOn): it is on. Once it has said, only its word counts
++                // (a frame can still come in after "off")
++                if (!(RadioSaid & (1 << sender)) &&
++                    (Players[sender].Status == Player_Client || Players[sender].Status == Player_Host))
++                    ConnectedBitmask |= (1 << sender);
+                 if (sender < 16 && (header->Type & 0xFFFF) != 2)
+                 {
+                     RecvN[sender]++;
+diff --git a/src/net/LAN.h b/src/net/LAN.h
+index b27ba9d..9d656b2 100644
+--- a/src/net/LAN.h
++++ b/src/net/LAN.h
+@@ -198,6 +198,7 @@ private:
+     std::queue<ENetPacket*> RXQueue;
+ 
+     u16 RadioOffMask;       // (BananaDS) players whose DS wireless is off (Cmd_PlayerDisconnect): no MP frames to them
++    u16 RadioSaid = 0;      // (BananaDS) the players that said whether their wireless is on (LAN::Begin, End, SendRadioOn)
+     bool QueueFix;          // (BananaDS) SetQueueFix
+     bool MPReliable;        // (BananaDS) SetResend
+     static const int kResendSliceMS = 4;

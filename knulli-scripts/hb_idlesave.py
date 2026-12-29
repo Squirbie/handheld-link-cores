@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # hb_idlesave.py - Saves a state and sleeps after a long idle time in game; saves and powers off just before the battery runs out.
+#   2026-12-29: your own state slots are copied aside with a list and put back even when the save fails or is interrupted
+#   (at once, or at the next save or boot). Only one save runs at a time, and a full card keeps the previous state.
 # (2026-10-13) 게임 중 오래 안 누르면 저장하고 잠자기 — KNULLI 절전을 켜면 같이 일함.
 # 기기: /userdata/system/claude/hb_idlesave.py · 서비스: /userdata/system/services/hb_idlesave
 # 왜: 게임을 켠 채 두면 밤새 배터리가 닳아 꺼짐(2번 기기 10/10). D9 에 KNULLI 절전(5분 어둡게·15분 잠자기)을 켜도,
@@ -23,6 +25,8 @@
 #         사용자 상태 저장이 있던 칸이면 미리 떠 둔 사본으로 되돌리고, 새 저장은 1번 칸(MENU+위 한 번) — 그것도 사용자 것이면 9번(PSP 5번째) 칸.
 #         (게임 속 저장 .eep·vmu·nvmem 같은 건 손 안 댐)
 #     그 밖(포트 게임 등)은 저장 없이 KNULLI 에 맡김.
+#         (12/29) 사본은 /userdata/system/hb_idlesave/keep 에 목록(list.json)과 함께 두고, 다 되돌린 뒤에만 지움 — 저장이 안 되거나 중간에 끊겨도(신호 · 전원)
+#         바로, 또는 다음 저장 · 다음 부팅 때 되돌림(put_back). 저장은 한 번에 하나만(/tmp/hb_idlesave.lock — 다른 스크립트가 do_save 를 따로 불러도 안 겹치게).
 #   - 잠자기 저장은 게임마다 하나만 남김(새로 만들면 그 게임의 지난 잠자기 저장을 지움 — 그 뒤 손대지 않은 것만).
 #   - 충전 중 멈춤(/var/run/battery-saver/*.pause)이 있으면 KNULLI 처럼 쉼.
 #   - (10/14) 배터리 바닥 직전: 하던 중(입력이 있어 잠자기가 안 옴) 배터리가 다 되면 전원이 그냥 끊김(2번 기기 10/10 04:48 DS 하던 중 3.25V)
@@ -51,6 +55,9 @@
 # 시험: HB_IDLESAVE_TEST=초 python3 hb_idlesave.py → KNULLI 설정과 상관없이 게임 중 그 초 동안 입력이 없으면 저장만 하고(잠자기 안 부름) 끝냄.
 #       HB_LOWBATT_TEST=1 + HB_BATT_PCT·HB_BATT_SYS(가짜 파일) → 배터리 바닥 길을 끝까지 가되 끄기만 안 부르고 끝냄(CRIT_EVERY 는 HB_LOWBATT_EVERY 초로).
 # 끄기: knulli.conf system.services 에서 hb_idlesave 를 빼고 재부팅.
+import contextlib
+import errno
+import fcntl
 import fnmatch
 import glob
 import ipaddress
@@ -81,6 +88,9 @@ EXT_AFTER_IDLE = True  # KNULLI extended 시계는 idle 단계 뒤부터 셈 —
 DEADZONE = 0.25
 TEST = float(os.environ.get('HB_IDLESAVE_TEST', '0') or 0)
 MAX_COPY = 300 << 20   # 덮는 에뮬레이터는 이 게임 상태 저장을 미리 떠 두는데, 이보다 크면 건너뜀
+KEEP_WIN = 20          # 지난번에 끊겨 남은 사본: 저장 키를 누른 뒤 이 초 안에 바뀐 칸만 되돌림(그 뒤는 사용자가 새로 저장한 것)
+FULL = 1 << 20         # 저장하고 난 카드의 빈 자리가 이보다 적으면 저장이 잘렸을 수 있음 → 안 된 것으로 봄
+LOCK = os.environ.get('HB_IDLESAVE_LOCK', '/tmp/hb_idlesave.lock')
 IMG = ('.png', '.jpg', '.jpeg')   # 상태 저장에 붙는 그림
 BATT_PCT = os.environ.get('HB_BATT_PCT', '/tmp/battery.percent')
 BATT_SYS = os.environ.get('HB_BATT_SYS', '/sys/class/power_supply')
@@ -454,12 +464,12 @@ def snap(d, pat):
 
 
 def wait_new(d, pat, before, secs=12, settle=1.5):
-    """d 안에서 새로 생기거나 바뀐 파일(쓰기가 끝나 크기가 멈춘 것) 하나. 없으면 None."""
-    end = time.time() + secs
-    while time.time() < end:
+    """d 안에서 새로 생기거나 바뀐 파일(쓰기가 끝나 크기가 멈춘 것) 하나. 없으면 None. 그림(IMG)은 안 셈 — 본체 없이 그림만 생길 수 있음."""
+    end = time.monotonic() + secs            # 깨어난 뒤 시계가 맞춰지며 몇 분 뛰어도 그대로(time.time 이면 바로 끝나 버림)
+    while time.monotonic() < end:
         time.sleep(0.5)
         now = snap(d, pat)
-        hit = [p for p, v in now.items() if before.get(p) != v and not p.endswith('.tmp')]
+        hit = [p for p, v in now.items() if before.get(p) != v and not p.endswith(('.tmp',) + IMG)]
         if hit:
             p = max(hit, key=lambda x: now[x][0])
             time.sleep(settle)
@@ -477,20 +487,34 @@ def load_made():
         return {}
 
 
-def save_made(m):
-    os.makedirs(HOME, exist_ok=True)
-    tmp = MADE + '.tmp'
+def put_json(path, m):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + '.tmp'
     with open(tmp, 'w') as f:
         json.dump(m, f, ensure_ascii=False, indent=1)
         f.flush()
         os.fsync(f.fileno())
-    os.replace(tmp, MADE)
+    os.replace(tmp, path)
+
+
+def save_made(m):
+    put_json(MADE, m)
 
 
 def remember(game_path, files):
-    """이번 잠자기 저장을 적고, 같은 게임의 지난 잠자기 저장(그 뒤 손대지 않은 것)은 지움."""
+    """이번 잠자기 저장을 적고, 같은 게임의 지난 잠자기 저장(그 뒤 손대지 않은 것)은 지움.
+    새 목록부터 적음 — 못 적으면(카드 꽉 참 등) 여기서 끝나고 지난 저장은 그대로 남음."""
     m = load_made()
     old = m.get(game_path, [])
+    rec = []
+    for p in files:
+        try:
+            st = os.stat(p)
+            rec.append(dict(p=p, m=st.st_mtime_ns, s=st.st_size))
+        except OSError:
+            pass
+    m[game_path] = rec
+    save_made(m)
     for o in old:
         p, mt, sz = o['p'], o['m'], o['s']
         if p in files:
@@ -501,15 +525,28 @@ def remember(game_path, files):
                 os.remove(p)
         except OSError:
             pass
-    rec = []
-    for p in files:
-        try:
-            st = os.stat(p)
-            rec.append(dict(p=p, m=st.st_mtime_ns, s=st.st_size))
-        except OSError:
-            pass
-    m[game_path] = rec
-    save_made(m)
+
+
+def card_full(d):
+    """저장하고 나니 카드가 꽉 참 → 방금 쓴 상태 저장이 잘렸을 수 있음"""
+    try:
+        v = os.statvfs(d)
+        return v.f_bavail * v.f_frsize < FULL
+    except OSError:
+        return False
+
+
+@contextlib.contextmanager
+def save_lock():
+    """저장은 한 번에 하나만 — 이 서비스와, 다른 스크립트가 따로 부르는 do_save 가 겹치면 서로의 사본을 지움."""
+    try:
+        f = open(LOCK, 'w')
+    except OSError:
+        yield
+        return
+    with f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        yield
 
 
 # ── 에뮬레이터별 저장 ──
@@ -524,9 +561,13 @@ def save_ra(game):
     p = wait_new(d, pat, before)
     if not p:
         return None
-    if p.endswith('.png'):
-        p = p[:-4]
     files = [p] + ([p + '.png'] if os.path.exists(p + '.png') else [])
+    if card_full(d):
+        log('카드가 꽉 차 상태 저장이 잘렸을 수 있음 — 버리고 지난 저장을 둠')
+        for q in files:
+            if q not in before:
+                os.remove(q)             # 방금 새로 생긴 칸만(게임 속 저장이 쓸 자리도 돌려줌)
+        return None
     return files
 
 
@@ -566,25 +607,81 @@ def tap_pad(codes):
             time.sleep(0.05)
 
 
+def put_back(skip=(), left=False):
+    """keep 의 사본으로, 덮이거나 없어진 상태 저장을 되돌림(skip = 새 잠자기 저장으로 남길 것). 같은 카드 안 이름 바꾸기라 빈 자리가 없어도 됨.
+    다 되면 keep 을 지우고 True. 하나라도 못 되돌리면 사본 · 목록을 그대로 두고 False → 다음 저장 · 다음 부팅 때 다시.
+    left = 지난번에 끊겨 남은 것: 그 저장이 덮은 칸(KEEP_WIN 초 안)이나 없어진 칸만 되돌림."""
+    keep = os.path.join(HOME, 'keep')
+    if not os.path.isdir(keep):
+        return True
+    try:
+        with open(os.path.join(keep, 'list.json')) as f:
+            k = json.load(f)
+        at = k['t']
+        rows = [(o['p'], os.path.join(keep, o['c']), (o['m'], o['s'])) for o in k['files']]
+    except (FileNotFoundError, ValueError, KeyError, TypeError):
+        at, rows = 0, []                 # 목록을 적기 전에 끊김 = 저장 키를 아직 안 누름 → 사본만 치움
+    except OSError as ex:
+        log(f'지난 사본 목록을 못 읽음: {ex}')
+        return False
+    ok = True
+    for p, c, old in rows:
+        now = stat_of(p)
+        if p in skip or now == old or not os.path.exists(c):
+            continue
+        if left and now and not at - 2 <= now[0] / 1e9 <= at + KEEP_WIN:
+            continue
+        try:
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            try:
+                os.replace(c, p)
+            except OSError as ex:
+                if ex.errno != errno.EXDEV:
+                    raise
+                shutil.copy2(c, p + '.hbtmp')    # 저장 폴더만 다른 곳(망 공유 등)에 둔 기기 — 옆에 다 쓴 뒤 바꿔치기
+                os.replace(p + '.hbtmp', p)
+            if left:
+                log(f'지난번에 못 되돌린 상태 저장을 되돌림: {os.path.basename(p)}')
+        except OSError as ex:
+            log(f'상태 저장을 못 되돌림(사본은 둠): {ex}')
+            ok = False
+    if ok:
+        try:
+            os.remove(os.path.join(keep, 'list.json'))   # 목록부터 — 지우다 끊겨도 다시 되돌리지 않게
+        except OSError:
+            pass
+        shutil.rmtree(keep, ignore_errors=True)
+    return ok
+
+
 def slot_save(d, pat, press, alt_names, prefix):
     """지금 칸에 저장하는 에뮬레이터: 이 게임 파일(이름이 prefix 로 시작)만 떠 두고 → 저장 →
     빈 칸이었거나 지난 잠자기 저장 자리면 그대로(MENU+X 로 바로 불러옴), 사용자 저장 자리면 그건 되돌리고 새 저장은 alt_names(p) 중 빈(또는 지난 잠자기) 칸으로.
     덮이거나 새로 생긴 상태 저장(pat)·그 그림·되돌리기 파일은 저장 전 그대로 되돌림. 게임 속 저장(.eep·vmu·nvmem 등)은 손 안 댐."""
+    if not put_back(left=True):
+        return None                      # 지난번 사본을 아직 못 되돌림 → 그 사본을 지키려고 새로 덮지 않음
     before = snap(d, '*')
-    mine = sorted(q for q in before if os.path.basename(q).startswith(prefix))
+
+    def is_state(q):
+        n = os.path.basename(q)
+        return fnmatch.fnmatchcase(n, pat) or os.path.splitext(n)[1].lower() in IMG
+    mine = sorted(q for q in before if os.path.basename(q).startswith(prefix) and is_state(q))
     size = sum(before[q][1] for q in mine)
     if size > MAX_COPY:
         log(f'이 게임 상태 저장이 커서({size >> 20}MB) 사본 없이 덮을 수 없음 — 건너뜀')
         return None
     keep = os.path.join(HOME, 'keep')
-    shutil.rmtree(keep, ignore_errors=True)
-    os.makedirs(keep)
-    copies = {}
-    for i, q in enumerate(mine):
-        c = os.path.join(keep, str(i))
-        shutil.copy2(q, c)
-        copies[q] = c
+    res = None
     try:
+        os.makedirs(keep, exist_ok=True)
+        rows = []
+        for i, q in enumerate(mine):
+            c = os.path.join(keep, str(i))
+            shutil.copy2(q, c)
+            if os.path.getsize(c) != before[q][1]:
+                raise OSError('사본이 모자람')
+            rows.append(dict(p=q, c=str(i), m=before[q][0], s=before[q][1]))
+        put_json(os.path.join(keep, 'list.json'), dict(t=time.time(), files=rows))   # 사본이 다 있어야 저장 키를 누름
         press()
         p = wait_new(d, pat, before)
         if not p:
@@ -600,8 +697,9 @@ def slot_save(d, pat, press, alt_names, prefix):
         changed = [q for q in changed if related(q)]   # flycast 는 저장하며 dc_nvmem.bin 도 씀 → 그대로 둠
         stem_p = os.path.splitext(p)[0]
         comp = [q for q in changed if q != p and os.path.splitext(q)[0] == stem_p]   # 같은 이름 그림(.jpg·.png)만 — .undo.* 는 아님
-        res = None
-        if p not in before or ours_unchanged(p, before.get(p)):
+        if card_full(d):
+            log('카드가 꽉 차 상태 저장이 잘렸을 수 있음 — 버림')
+        elif p not in before or ours_unchanged(p, before.get(p)):
             res = [p] + comp                 # 빈 칸·지난 잠자기 저장 자리 → 지금 칸 그대로
         else:
             for target in alt_names(p):      # 사용자 저장이 있던 칸 → 그건 되돌리고 새 저장은 다음 칸으로
@@ -617,15 +715,11 @@ def slot_save(d, pat, press, alt_names, prefix):
                         res.append(nq)
                 break
         for q in changed:
-            if res and q in res:
-                continue
-            if q in copies:
-                shutil.copy2(copies[q], q)   # 덮인 사용자 파일 되돌림
-            elif os.path.exists(q):
+            if q not in before and q not in (res or ()) and os.path.exists(q):
                 os.remove(q)                 # 저장하며 새로 생긴 군것(되돌리기 파일 등)
         return res
     finally:
-        shutil.rmtree(keep, ignore_errors=True)
+        put_back(skip=res or ())             # 덮인 사용자 파일 되돌림 — 저장이 안 됐거나 도중에 끝나도(SIGTERM · 오류) 꼭 거침
 
 
 def stat_of(p):
@@ -778,16 +872,25 @@ def do_save(game, emu):
     if emu not in SAVERS:
         log(f'저장 방법 없음({emu or "?"}) — KNULLI 에 맡김: {name}')
         return False
-    try:
-        files = SAVERS[emu](game)
-    except Exception as ex:
-        log(f'저장 실패 {emu} {type(ex).__name__}: {name}')
-        return False
-    if not files:
-        log(f'저장 파일이 안 생김 {emu}: {name}')
-        return False
-    remember(game['path'], files)
-    log(f'저장함 {emu}: {name} → {os.path.basename(files[0])}')
+    try:                                      # 다른 스크립트가 timeout 으로 부르다 끝낼 때도 finally(put_back)를 거치게
+        if signal.getsignal(signal.SIGTERM) == signal.SIG_DFL:
+            signal.signal(signal.SIGTERM, lambda *a: sys.exit(1))
+    except ValueError:
+        pass
+    with save_lock():
+        try:
+            files = SAVERS[emu](game)
+        except Exception as ex:
+            log(f'저장 실패 {emu} {type(ex).__name__}: {name}')
+            return False
+        if not files:
+            log(f'저장 파일이 안 생김 {emu}: {name}')
+            return False
+        log(f'저장함 {emu}: {name} → {os.path.basename(files[0])}')
+        try:
+            remember(game['path'], files)
+        except Exception as ex:               # 저장은 됐음 — 목록만 못 적음(지난 저장도 남음). 서비스는 계속 돌아야 함
+            log(f'잠자기 저장 목록을 못 적음 {type(ex).__name__}: {name}')
     return True
 
 
@@ -865,6 +968,8 @@ def main():
     except ValueError:
         pass                                  # 맥 시험(스레드 안)
     try:
+        with save_lock():
+            put_back(left=True)               # 지난번에 전원이 끊겨 못 되돌린 상태 저장(게임을 켜기 전에)
         while True:
             now = time.monotonic()
             if now >= next_scan:

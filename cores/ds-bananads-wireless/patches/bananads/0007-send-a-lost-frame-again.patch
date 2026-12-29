@@ -1,0 +1,36 @@
+Subject: [PATCH 07/15] BananaDS: wifi.local_resend, a lost wireless frame sent
+ again
+
+The setting for the melonDS patch "MP frames sent reliable": one lost frame no longer costs the whole 400 ms wait and a
+missed reply.
+---
+ bananads/docs/SETTINGS.md | 1 +
+ bananads/src/emu.cpp      | 3 +++
+ 2 files changed, 4 insertions(+)
+
+diff --git a/bananads/docs/SETTINGS.md b/bananads/docs/SETTINGS.md
+index 6b8c0a5..b8967a0 100644
+--- a/bananads/docs/SETTINGS.md
++++ b/bananads/docs/SETTINGS.md
+@@ -135,6 +135,7 @@ key can also come from the environment as `BANANADS_<KEY>` (dots become undersco
+ | `wifi.local_stats` | `on` | a log line every 10 s while the wireless exchanges frames: fps, the exchanges and their waits, the round trip |
+ | `wifi.local_horizon` | `off` | the DS's MP host promises its clients how far it has got ("nothing more from me before this time"), so a client runs on meanwhile instead of standing at the end of what the host's last frame let it run (from DSperate's hanbang patches). The game sees the same frames at the same times. Both handhelds have it on (they tell each other); with another build nothing changes |
+ | `wifi.local_queue_fix` | `on` | the local wireless's queue and sends (from DSperate's hanbang patches): every wireless frame the network library has taken in one go (one a call left a backlog: a Download Play guest's link timed out), one wait for a CMD's replies (a late reply to an earlier one no longer starts it over), each frame once to each handheld and none to one whose DS wireless is off. `off`: melonDS's own |
++| `wifi.local_resend` | `off` | the DS's wireless frames sent reliable: a lost one is sent again after about a round trip and a little (tens of ms, the network library's own timing), not waited out for `wifi.local_timeout_ms` and counted as a failed reply (Mario Kart DS ends the link after a few). The other handheld needs nothing for it. Costs a small acknowledgement packet now and then |
+ | `wifi.local_horizon_us` | `512` | `wifi.local_horizon`: a promise at most this often, of the DS's clock (us) |
+ | `wifi.local_cpu` | `top` | while this handheld's DS wireless and another's are both on (linked): `top` the CPU at its top clock (`cpugov.max_khz`) and those frames not counted against any clock (they wait on the network: a strike would cost the game played alone). `auto`: the governor as always |
+ | `wifi.local_latency_us` | `100` | while linked: the cores held out of idle states slower than this to leave (PM QoS, as `power.cpu_latency_us`; the A55s' deepest takes 220 us, and each exchange wakes both handhelds). `0`: off |
+diff --git a/bananads/src/emu.cpp b/bananads/src/emu.cpp
+index 5fab144..1b6df1b 100644
+--- a/bananads/src/emu.cpp
++++ b/bananads/src/emu.cpp
+@@ -198,6 +198,9 @@ void Emu::setup_local() {
+     // wifi.local_queue_fix (on): every MP frame ENet has taken in one go, one wait for a CMD's replies, each frame once
+     // to each player and none to one whose wireless is off (melonDS LAN.cpp; DSperate hanbang's 'lanfix'/'hbguest2')
+     lan.SetQueueFix(cfg_.flag("wifi.local_queue_fix", true));
++    // wifi.local_resend: the DS's wireless frames sent reliable, so ENet resends a lost one after about a round trip
++    // instead of the whole wait passing and the host counting the other handheld as failed (melonDS LAN.cpp)
++    lan.SetResend(cfg_.flag("wifi.local_resend", false));
+     local_stats_on_ = cfg_.flag("wifi.local_stats", true);
+     std::string nick = cfg_.str("firmware.nickname", "BananaDS");
+     bool ok = false;

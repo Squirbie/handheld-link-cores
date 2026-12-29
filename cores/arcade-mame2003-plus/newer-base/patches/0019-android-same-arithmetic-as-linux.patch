@@ -1,0 +1,22 @@
+Android: the same arithmetic as the Linux build
+
+jni/Android.mk built with -ffast-math, the Makefile with -ffp-contract=off. MAME keeps the time of
+its CPUs in doubles, so the two builds gave a CPU a cycle more or less now and then: a sound came a
+moment later, a sprite moved a frame earlier. With the Makefile's flags the pictures and the sound of
+the Android and the Linux build are the same (tried with airwolf, bodyslam, splash, blkdrgon, vf and
+gamshara). For netplay both sides still need the same file: a state carries a fingerprint of the build,
+and the one-shot timers of another build are not loaded.
+
+diff --git a/jni/Android.mk b/jni/Android.mk
+index 3099ed9..d4b29e2 100644
+--- a/jni/Android.mk
++++ b/jni/Android.mk
+@@ -8,7 +8,7 @@ HAVE_THREADS := 1
+ 
+ include $(ROOT_DIR)/Makefile.common
+ 
+-COREFLAGS := $(DEFS) $(COREDEFINES) $(CPUDEFS) $(SOUNDDEFS) $(ASMDEFS) $(DBGDEFS) -ffast-math -funroll-loops -DANDROID -DHAVE_ZLIB $(INCFLAGS)
++COREFLAGS := $(DEFS) $(COREDEFINES) $(CPUDEFS) $(SOUNDDEFS) $(ASMDEFS) $(DBGDEFS) -ffp-contract=off -DANDROID -DHAVE_ZLIB $(INCFLAGS)
+ 
+ GIT_VERSION := " $(shell git rev-parse --short HEAD || echo unknown)"
+ ifneq ($(GIT_VERSION)," unknown")

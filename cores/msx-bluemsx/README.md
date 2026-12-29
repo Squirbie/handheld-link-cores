@@ -140,7 +140,7 @@ If you set one of these for a single game, also add a line for the whole system 
 
 **Before you start**
 
-- The prebuilt `.so` is for **aarch64 Linux**: it only uses glibc 2.33 or older symbols and needs `libstdc++`, `libm` and `libc`. For another CPU or OS, rebuild it from the patches.
+- The prebuilt `.so` is for **aarch64 Linux**: it requires glibc 2.33 or later (`libc` and `libm`) and a libstdc++ that provides `GLIBCXX_3.4.21`. For another CPU or OS, rebuild it from the patches.
 - Only **KNULLI + RetroArch 1.22.2** has been checked.
 - Before installing, compare the cores, RetroArch, BIOS, ROM database and `blueMSX.cfg` of the two devices, read-only. We compared 108 items and found 2 differences (a ROM missing on one device, and the CMOS file), then went ahead.
 - Check the unzipped file: md5 as above, sha256 `adc4cb04157e646009d7a8eb895364a0c39398ac2d1b2526f3ffbe8aac6b6525`.
@@ -165,12 +165,26 @@ knulli-save-overlay                             # keeps the symlink after a rebo
 
 ## Build from source
 
+Save the commands as a file, for example `build.sh`, and run it with `sh build.sh`. It stops at the first command that fails, so nothing is built when a patch doesn't apply.
+
 ```sh
-git clone https://github.com/libretro/blueMSX-libretro
+set -e        # stop at the first command that fails
+
+# the patches (this repository)
+git clone --depth 1 https://github.com/Squirbie/handheld-link-cores.git
+CORE="$PWD/handheld-link-cores/cores/msx-bluemsx"
+
+# upstream at the base commit
+git clone https://github.com/libretro/blueMSX-libretro.git
 cd blueMSX-libretro
 git checkout 572c91856a5288b7433c619af651e31f00f3ce7e
-PATCHES=/path/to/handheld-link-cores/cores/msx-bluemsx/patches
-for p in "$PATCHES"/*.patch; do patch -p1 < "$p" || break; done
+
+# apply the patches in order
+while read -r p; do
+  case "$p" in ''|'#'*) continue ;; esac
+  git apply "$CORE/patches/$p" || exit 1
+done < "$CORE/patches/series" || exit 1
+
 make -f Makefile.libretro platform=unix GIT_VERSION=" 572c918" -j2     # Debian 12 aarch64, gcc 12.2.0
 # -> bluemsx_libretro.so
 ```
@@ -212,4 +226,4 @@ Two things must change before sending: the "tray always open" change in patch 01
 ## License
 
 - The upstream blueMSX source tree has **different licenses per file** (upstream `license.txt`; a copy is in [`LICENSES/blueMSX-libretro_license.txt`](../../LICENSES/blueMSX-libretro_license.txt)): files by the blueMSX team carry BSD-style terms, `Fmopl`, `Ymdeltat` and the `OpenMsx*` / `R800Dasm` files that came from openMSX are GPL, `TinyXML` and `Unzip` are ZLIB, `V9938` is freeware, and the `Scale2x` family is BSD.
-- The patches follow the **original terms of each file they change**. The combined binary contains GPL files, so it is treated as subject to the GPL's source-disclosure terms, and these patches plus the base-commit information are published as the source.
+- The patches follow the **original terms of each file they change**. The combined binary contains GPL files, so we distribute it as a whole under the **GPL**. The headers that name a version say "version 2 … or (at your option) any later version"; the full text is in [`COPYING.GPL-2.0.txt`](COPYING.GPL-2.0.txt). The source is the upstream commit above plus these patches.

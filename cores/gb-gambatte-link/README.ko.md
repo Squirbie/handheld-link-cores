@@ -103,9 +103,13 @@ RG35XX Pro에 우리가 한 방식이에요. 환경이 다르면 자리와 이�
 
 기록된 방식 그대로예요. 빌드 기계는 Debian 12(aarch64, gcc 12.2, glibc 2.36)였고, 결과 .so는 glibc 심볼 판을 GLIBC_2.33까지만 써요(기기의 2.40보다 낮아 그대로 돌아요).
 
+아래 명령을 파일(예: `build.sh`)로 저장해 `sh build.sh` 로 돌리세요. 한 줄이라도 실패하면 거기서 멈춰서, 패치가 안 얹혔는데 빌드로 넘어가는 일이 없어요.
+
 ```sh
+set -e        # 한 줄이라도 실패하면 거기서 멈춰요
+
 # 패치(이 저장소)
-git clone https://github.com/Squirbie/handheld-link-cores.git
+git clone --depth 1 https://github.com/Squirbie/handheld-link-cores.git
 CORE="$PWD/handheld-link-cores/cores/gb-gambatte-link"
 
 # 기준 커밋의 원본
@@ -114,7 +118,10 @@ cd gambatte-libretro
 git checkout 4041d5a6c474d2d01b4cb1e81324b06b51d0147b
 
 # (가) 개별 패치를 차례대로
-for p in $(grep -v '^#' "$CORE/patches/series"); do git apply "$CORE/patches/$p"; done
+while read -r p; do
+  case "$p" in ''|'#'*) continue ;; esac
+  git apply "$CORE/patches/$p" || exit 1
+done < "$CORE/patches/series" || exit 1
 # (나) 또는 한 덩어리(둘 다 하지 마세요)
 # git apply "$CORE/patches/all-in-one/gambatte-link-v5irh4-vs-4041d5a.patch"
 

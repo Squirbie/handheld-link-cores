@@ -74,7 +74,7 @@ Put the **same `.so`** on both devices (if the version strings differ, RetroArch
 
 **Before you start**
 
-- The prebuilt `.so` is for **aarch64 Linux**: it only uses glibc 2.34 or older symbols and needs just `libc.so.6`. For another CPU or OS, rebuild it from the patches. `dual/build_dual.sh` has a Mac mode, and a Mac arm64 test build worked (for testing only; it was not installed on a device).
+- The prebuilt `.so` is for **aarch64 Linux**: it requires glibc 2.34 or later and no other library. For another CPU or OS, rebuild it from the patches. `dual/build_dual.sh` has a Mac mode, and a Mac arm64 test build worked (for testing only; it was not installed on a device).
 - Only **KNULLI + RetroArch 1.22.2** has been checked.
 - Per-player saves, pair games and the screen file switch on only when the KNULLI hook writes files into `/tmp`. Without those files the core runs the plain way: the host's 1P `.srm` plus `.p2.sav`. Guest detection reads `--connect` from the launch command and the RetroArch log line that reports joining as player 2, so it relies on the shape of KNULLI's launcher.
 - Check the unzipped file: md5 as above, sha256 `8d0af05a909dc722e5920255c76d96bab62dd1e05f68f4ebf34c794346cc07ca`.
@@ -106,17 +106,28 @@ Put the **same `.so`** on both devices (if the version strings differ, RetroArch
 
 ## Build from source
 
-```sh
-git clone https://github.com/libretro/beetle-wswan-libretro
-cd beetle-wswan-libretro
-git checkout 4b01295838ea89e3f1355bbe4cb5cf98aa6108cd
-PATCHES=/path/to/handheld-link-cores/cores/wswan-mednafen-dual/patches
-for p in "$PATCHES"/*.patch; do patch -p1 < "$p" || break; done
-```
-
 The build below is the one used for the prebuilt file (Debian 12, aarch64, gcc 12.2.0). Compile the inner core once the normal way to get its **symbol list**, then use that list to compile two prefixed copies (`wsA_` and `wsB_`) and link them together.
 
+Save the commands as a file, for example `build.sh`, and run it with `sh build.sh`. It stops at the first command that fails, so nothing is built when a patch doesn't apply.
+
 ```sh
+set -e        # stop at the first command that fails
+
+# the patches (this repository)
+git clone --depth 1 https://github.com/Squirbie/handheld-link-cores.git
+CORE="$PWD/handheld-link-cores/cores/wswan-mednafen-dual"
+
+# upstream at the base commit
+git clone https://github.com/libretro/beetle-wswan-libretro.git
+cd beetle-wswan-libretro
+git checkout 4b01295838ea89e3f1355bbe4cb5cf98aa6108cd
+
+# apply the patches in order
+while read -r p; do
+  case "$p" in ''|'#'*) continue ;; esac
+  git apply "$CORE/patches/$p" || exit 1
+done < "$CORE/patches/series" || exit 1
+
 B=$PWD/b; mkdir -p $B
 # The version text the core reports. It must be the same on both devices and, together with "1.9-os4", at most 31 characters (checked at build time)
 printf '#define GIT_VERSION " f01a6988+ownsave+rot+pr"\n' > $B/ver.h
@@ -139,7 +150,7 @@ strip --strip-unneeded $B/mednafen_wswan_dual_libretro.so
 
 ## Patches
 
-Apply the files in `patches/` **in file-name order**, one at a time.
+Apply the files in the order of [`patches/series`](patches/series) (the same as file-name order), one at a time.
 
 | Order | File | What it does |
 |---|---|---|
