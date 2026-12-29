@@ -8,10 +8,10 @@
 
 | | |
 |---|---|
-| 코어 파일 | `pcsx_rearmed_libretro.so` (리눅스 aarch64, 1,636,768 바이트) |
-| 판 | 코어가 알리는 판 `r24l-9aefd42-hb1` (코어 이름 `PCSX-ReARMed`) |
-| md5 | `2a27dec526a066f09ae30b2a89fac48e` |
-| sha256 | `965f2dfb2128b293c774f8c3a5da2a1634fe11a00693781787b5dd92df4a816f` |
+| 코어 파일 | `pcsx_rearmed_libretro.so` (리눅스 aarch64, 1,637,032 바이트) |
+| 판 | 코어가 알리는 판 `r24l-9aefd42-hb4` (코어 이름 `PCSX-ReARMed`) |
+| md5 | `eae7fd794794ab6ead79e8b4a88257cc` |
+| sha256 | `790734e578268c01520c2c71528ea605a422f4f20fe9ca0a296c91476b8fe98d` |
 | 원본 | [libretro/pcsx_rearmed](https://github.com/libretro/pcsx_rearmed) @ [`9aefd42`](https://github.com/libretro/pcsx_rearmed/commit/9aefd427e47e1cdf94578e1913054bc14a44bab6) (2024-02-14). KNULLI 에 든 순정 코어와 같은 커밋이에요 |
 | 라이선스 | GPL-2.0 |
 | 시험한 기기 | Anbernic RG35XX Pro · KNULLI |
@@ -20,18 +20,22 @@
 
 - **뭐가 문제였나.** 레트로아크 넷플레이는 상대가 누를 버튼을 어림해서 먼저 돌리고, 틀리면 몇 장을 되감아 다시 돌려요. 다시 돌린 장면은 상대 기기의 장면과 똑같아야 해요. 그런데 걸리는 것이 두 가지 있었어요. 동적 재컴파일러는 어느 부분을 먼저 옮겼는지에 따라 같은 코드의 시간을 조금 다르게 세는데, 되감고 나면 그 순서가 바뀌어요. 그리고 상태 저장에서 소리와 타이머에 관한 값이 몇 개 빠져 있었어요.
 - **얼마나 자주.** 둘 이상이 하는 게임 열두 개를 골라, 넷플레이 손님처럼 다른 코어가 하고 있는 게임의 상태를 받아 이어 하게 하고 6장마다 8장씩 되감았어요. 순정 코어로는 600장 안에 **12개 가운데 3개가 서로 달라졌어요**. 철권 3, 파이널 판타지 9, 테일즈 오브 데스티니예요. 철권 3은 600장 가운데 140장이 달랐어요.
-- **고친 뒤에는 12개 모두 0장이에요.** 화면도 소리도 같아요. 그 가운데 여섯 개는 멀티탭을 꽂은 채로 두 지점에서 900장씩 더 돌렸고 결과는 같았어요.
+- **고친 뒤에는 12개 모두 0장이에요.** 네 지점에서 900장씩 돌렸고, 화면도 소리도 같아요.
+- **실제 기기 두 대로도 확인했어요.** RG35XX Pro 두 대를 와이파이로 이어 철권 3, 폭주형제 렛츠 & 고, 뿌요뿌요 박스, 파이널 판타지 9를 돌리면서 장마다 메모리와 하드웨어 레지스터와 CPU 레지스터를 견줬어요. 모두 8,074장이고 그동안 수백 번 되감았는데 다른 장이 하나도 없었어요.
+- **2026-12-29에 올린 첫 파일(hb1)을 받으셨다면 이 파일로 바꿔 주세요.** 첫 파일은 넷플레이 중인지를 레트로아크에 엉뚱한 때에 물었어요. 그때는 늘 "아니요"라는 답이 와요. 저희 시험 프로그램은 늘 "예"라고 답해서 알아채지 못했는데, 실제 기기에서는 재컴파일러 쪽 고침이 한 번도 켜지지 않았어요. 이제는 레트로아크가 제대로 답하는 때, 곧 상태를 저장하거나 불러올 때 물어요.
+- **지난 그림이 잠깐 보이던 것도 고쳤어요.** 레트로아크는 다시 돌리는 장면을 화면에 내보내지 않아요. 1초에 그림을 30번만 바꾸는 게임에서는 새 그림이 그 안 보이는 장면에 들어갈 때가 있는데, 코어가 그다음 장을 "앞 그림과 같음"이라고만 알려서 화면에 지난 그림이 남았어요. 3장마다 4장씩 되감으며 돌리면 파이널 판타지 9에서 900장 가운데 43장이 서로 달랐고, 지금은 0장이에요.
 - **상태를 불러와도 음악이 건너뛰지 않아요.** 재생을 기다리던 CD 음악과 XA 음악을 이제 상태에 모두 담아요. 전에는 일부만 들어갈 자리가 있었어요.
 - **혼자 할 때.** 재컴파일러는 전과 똑같이 움직여요. 바뀐 방식은 넷플레이 때만 켜져요. 저희 목록에 있는 플레이스테이션 게임 50개를 기기에서 순정 코어와 이 코어로 3,600장씩 돌려 보니, 모든 장의 화면이 같고 속도도 같았어요.
 
 ## 무엇을 바꿨나
 
-`9aefd42` 위에 패치 두 장을 걸어요.
+`9aefd42` 위에 패치 세 장을 걸어요.
 
 | 순서 | 파일 | 하는 일 |
 |---|---|---|
-| 1 | [`0001-one-entry-per-block-in-netplay.patch`](patches/0001-one-entry-per-block-in-netplay.patch) | 넷플레이 중에는 옮긴 블록에 맨 앞으로만 들어가게 해요. 그래서 세는 시간이 앞서 무엇을 옮겼는지에 따라 달라지지 않아요. |
-| 2 | [`0002-complete-states.patch`](patches/0002-complete-states.patch) | 상태 저장에서 빠진 값을 채워요. |
+| 1 | [`0001-one-entry-per-block-in-netplay.patch`](patches/0001-one-entry-per-block-in-netplay.patch) | 넷플레이 중에는 옮긴 블록에 맨 앞으로만 들어가게 해요. 그래서 세는 시간이 앞서 무엇을 옮겼는지에 따라 달라지지 않아요. 프레임스킵도 넷플레이 중에는 꺼요. 건너뛴 장은 비디오 메모리에 그려지지 않는데, 그 메모리도 상태에 들어가거든요. |
+| 2 | [`0002-complete-states.patch`](patches/0002-complete-states.patch) | 상태 저장에서 빠진 값을 채워요. CD 음악과 XA 음악, 소리 채널의 남은 값, 타이머, 그래픽 칩의 레지스터, CD 버퍼의 크기예요. 예전 상태도 그대로 불러와요. |
+| 3 | [`0003-picture-after-replays.patch`](patches/0003-picture-after-replays.patch) | 넷플레이 중에는 앞 장과 같더라도 그림을 늘 넘겨줘요. |
 
 두 번째 패치가 하는 일은 이래요.
 
@@ -53,7 +57,7 @@
 ```sh
 HB=/userdata/system/hanbang_cores/pcsx_rearmed_libretro.so
 mkdir -p /userdata/system/hanbang_cores
-cat > $HB.new < pcsx_rearmed_libretro.so       # 먼저 md5 가 2a27dec5… 인지 확인
+cat > $HB.new < pcsx_rearmed_libretro.so       # 먼저 md5 가 eae7fd79… 인지 확인
 chmod 755 $HB.new && mv -f $HB.new $HB && sync
 mount -o remount,rw /
 ln -sfn $HB /usr/lib/libretro/pcsx_rearmed_libretro.so
@@ -76,7 +80,8 @@ git checkout 9aefd427e47e1cdf94578e1913054bc14a44bab6
 git submodule update --init
 patch -p1 --binary < /path/to/patches/0001-one-entry-per-block-in-netplay.patch
 patch -p1 --binary < /path/to/patches/0002-complete-states.patch
-make -f Makefile.libretro platform=unix CC="cc -mcpu=cortex-a53" GIT_VERSION="-9aefd42-hb1"      # Debian 12 aarch64, gcc 12
+patch -p1 --binary < /path/to/patches/0003-picture-after-replays.patch
+make -f Makefile.libretro platform=unix CC="cc -mcpu=cortex-a53" GIT_VERSION="-9aefd42-hb4"      # Debian 12 aarch64, gcc 12
 ```
 
 ## 알려진 한계
@@ -91,4 +96,4 @@ make -f Makefile.libretro platform=unix CC="cc -mcpu=cortex-a53" GIT_VERSION="-9
 
 ## 라이선스
 
-PCSX ReARMed 는 GNU GPL 2판이고([`LICENSES/pcsx_rearmed_COPYING`](../../LICENSES/pcsx_rearmed_COPYING)), 이 패치도 같아요. 위 원본 커밋에 패치 두 장을 더한 것이 이 파일의 소스 전체예요.
+PCSX ReARMed 는 GNU GPL 2판이고([`LICENSES/pcsx_rearmed_COPYING`](../../LICENSES/pcsx_rearmed_COPYING)), 이 패치도 같아요. 위 원본 커밋에 패치 세 장을 더한 것이 이 파일의 소스 전체예요.

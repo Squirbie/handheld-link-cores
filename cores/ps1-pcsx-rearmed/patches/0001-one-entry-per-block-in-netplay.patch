@@ -1,17 +1,82 @@
 diff --git a/frontend/libretro.c b/frontend/libretro.c
-index 0a98e83e..a5a0e752 100644
+index 0a98e83e..fe42cfb9 100644
 --- a/frontend/libretro.c
 +++ b/frontend/libretro.c
-@@ -3082,6 +3082,13 @@ void retro_run(void)
+@@ -1098,9 +1098,32 @@ static void save_close(void *file)
+    free(fp);
+ }
+ 
++static bool in_netplay;
++static int netplay_idle; // frames since the last netplay state
++
++static void set_netplay(bool enable)
++{
++   netplay_idle = 0;
++   if (in_netplay == enable)
++      return;
++   in_netplay = enable;
++   pl_rearmed_cbs.frameskip = (frameskip_type != FRAMESKIP_NONE && !in_netplay) ? -1 : 0;
++   plugin_call_rearmed_cbs();
++}
++
++// The frontend answers this only while it saves or loads a state, which netplay does in
++// every frame. In retro_run() the answer is always "normal".
++static void check_netplay(void)
++{
++   int context = RETRO_SAVESTATE_CONTEXT_NORMAL;
++   environ_cb(RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT, &context);
++   set_netplay(context == RETRO_SAVESTATE_CONTEXT_ROLLBACK_NETPLAY);
++}
++
+ bool retro_serialize(void *data, size_t size)
+ {
+    int ret;
++   check_netplay();
+    CdromFrontendId = disk_current_index;
+    ret = SaveState(data);
+    return ret == 0 ? true : false;
+@@ -1111,6 +1134,7 @@ static bool disk_set_image_index(unsigned int index);
+ bool retro_unserialize(const void *data, size_t size)
+ {
+    int ret;
++   check_netplay();
+    CdromFrontendId = -1;
+    ret = LoadState(data);
+    if (ret)
+@@ -1941,7 +1965,7 @@ static void update_variables(bool in_flight)
+          frameskip_type = FRAMESKIP_FIXED_INTERVAL;
+    }
+ 
+-   if (frameskip_type != 0)
++   if (frameskip_type != 0 && !in_netplay)
+       pl_rearmed_cbs.frameskip = -1;
+    
+    var.value = NULL;
+@@ -3034,12 +3058,17 @@ void retro_run(void)
+    set_vout_fb();
+    print_internal_fps();
+ 
++   // netplay is over when its states stop coming
++   if (in_netplay && ++netplay_idle > 120)
++      set_netplay(false);
++
+    /* Check whether current frame should
+     * be skipped */
+    pl_rearmed_cbs.fskip_force = 0;
+    pl_rearmed_cbs.fskip_dirty = 0;
+ 
+-   if (frameskip_type != FRAMESKIP_NONE)
++   // (a skipped frame is not drawn into the vram, which is a part of the state)
++   if (frameskip_type != FRAMESKIP_NONE && !in_netplay)
+    {
+       bool skip_frame = false;
+ 
+@@ -3082,6 +3111,9 @@ void retro_run(void)
     if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &updated) && updated)
        update_variables(true);
  
 +   if (psxCpu == &psxRec)
-+   {
-+      int context = RETRO_SAVESTATE_CONTEXT_NORMAL;
-+      environ_cb(RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT, &context);
-+      new_dynarec_set_single_entry(context == RETRO_SAVESTATE_CONTEXT_ROLLBACK_NETPLAY);
-+   }
++      new_dynarec_set_single_entry(in_netplay);
 +
     stop = 0;
     psxCpu->Execute();

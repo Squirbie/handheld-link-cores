@@ -270,7 +270,19 @@ We ran 1,135 multi-player games this way, once from the tenth second on and once
 
 Longer runs of up to 2,700 pictures turned up a few more. `sfposeid` finds its collisions while it draws, and it compared the last row and column of a sprite with what an earlier frame had left there. `hydra` keeps its sprites in a buffer that is not redrawn every frame and was not in the state. In the games with a rotary joystick that use the 68000 boards of Alpha Denshi and SNK (`timesold`, `searchar`), every load stopped a player who was still turning. The speech of `berzerk` and `frenzy` is complete in the state now as well.
 
-We joined 617 games at five moments between 900 and 3,100 frames and compared the next 400 pictures and their sound each time. What is left are a few pictures in a handful of games (`passsht`, `f1gp2`, `cltchitr`), the last picture that stays for a moment when `bullet` or `mvp` switches the screen off, the blinking color of the gear letter in racing games, and a small difference in the sound of the one frame after a wrong guess (usually below 2% of full volume).
+Joining while a game is still starting, or while its screen is switched off, showed another group:
+
+- Sega System 16B, System 18, X Board and Y Board games kept the last picture on the screen while the game had the display switched off, and after a rewind the two sides could keep different ones (`passsht`, `cltchitr`, `goldnaxe`, `bullet`, `mvp`). The screen is black then, as on the hardware. `f1gp2` had the same problem.
+- `gforce2` showed pieces of an earlier frame in the top rows.
+- System 24 games write to the first two tracks of their floppy while they start. Those tracks are in the state now, so a player can join `hotrod`, `crkdown` and `roughrac` at that point too.
+- `grndtour` left the bottom rows of the picture undrawn.
+- In the System Multi 32 games every player can look at their own half of the screen (`0014`). When the others left the session, the last player kept looking at the right half while the buttons moved the car on the left. The core shows the left half then.
+- How long the buttons for the service menu had been held was not in the netplay state, so a rewind at that moment could open the menu on one side only.
+- In `knckhead` a coin inserted 8 to 14 seconds after power-on left the game on a black screen for good, also when playing alone. It starts a sound before the sound data has arrived and then waits for it to end. Coins are ignored until the game is ready.
+
+Games with a colored overlay on the monitor (`bzone`, `invaders` and others) also draw faster now. The overlay used to be mixed in pixel by pixel in every frame.
+
+In the last run we joined 653 multi-player games 1,100 frames after power-on and compared the next 900 pictures. **They were the same in all 653.** About a hundred games still have a small difference in the sound of the frame that follows a wrong guess, usually below 2% of full volume.
 
 On Taito F3 the size of the netplay state no longer changes when a game turns sprite trails on, because RetroArch cannot send a state that has grown. In the System Multi 32 games the state is the same again for two players who look at different screens.
 

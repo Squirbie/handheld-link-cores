@@ -1,0 +1,15 @@
+diff --git a/frontend/libretro.c b/frontend/libretro.c
+index fe42cfb9..78f4fe06 100644
+--- a/frontend/libretro.c
++++ b/frontend/libretro.c
+@@ -3124,7 +3124,9 @@ void retro_run(void)
+          frameskip_counter = 0;
+    }
+ 
+-   video_cb((vout_fb_dirty || !vout_can_dupe) ? vout_buf_ptr : NULL,
++   // the frontend doesn't show the frames replayed by netplay, so the last one
++   // it has may be older than ours
++   video_cb((vout_fb_dirty || !vout_can_dupe || in_netplay) ? vout_buf_ptr : NULL,
+        vout_width, vout_height, vout_pitch * 2);
+    vout_fb_dirty = 0;
+ }

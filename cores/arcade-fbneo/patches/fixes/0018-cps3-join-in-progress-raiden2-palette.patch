@@ -473,7 +473,7 @@ index 5a88e39..788d305 100644
  
  #define ACB_FULLSCAN	(ACB_NVRAM | ACB_MEMCARD | ACB_MEMORY_RAM | ACB_DRIVER_DATA)
 diff --git a/src/burner/libretro/retro_memory.cpp b/src/burner/libretro/retro_memory.cpp
-index 93b511a..a9e9c58 100644
+index 93b511a..7c738f5 100644
 --- a/src/burner/libretro/retro_memory.cpp
 +++ b/src/burner/libretro/retro_memory.cpp
 @@ -240,7 +240,10 @@ static int StateWriteAcb(BurnArea *pba)
@@ -498,7 +498,30 @@ index 93b511a..a9e9c58 100644
  	pStateBuffer += pba->nLen;
  
  	return 0;
-@@ -336,19 +340,34 @@ static void TweakScanFlags(INT32 &nAction)
+@@ -286,9 +290,12 @@ static INT32 LibretroAreaScan(INT32 nAction)
+ 
+ 	BurnAreaScan(nAction, 0);
+ 
+-	// We want to serialize this for single-instance runahead, otherwise the counter increases faster
+-	if (nAction & ACB_RUNAHEAD)
++	// We want to serialize this for single-instance runahead, otherwise the counter increases faster,
++	// and for netplay, where the frames before the combo may be replayed after it
++	if (nAction & (ACB_RUNAHEAD | ACB_NET_OPT)) {
+ 		SCAN_VAR(nDiagInputHoldCounter);
++		SCAN_VAR(bDiagComboActivated);
++	}
+ 
+ 	// Frames may be run again with other inputs in these contexts, so how long a coin has been held must follow the state
+ 	if (nAction & (ACB_RUNAHEAD | ACB_2RUNAHEAD | ACB_NET_OPT))
+@@ -317,6 +324,7 @@ static void TweakScanFlags(INT32 &nAction)
+ 			case RETRO_SAVESTATE_CONTEXT_ROLLBACK_NETPLAY:
+ 				EnableHiscores = false;
+ 				kNetGame = 1;
++				nNetIdleFrames = 0;
+ 				nAction |= ACB_NET_OPT;
+ 				break;
+ 		}
+@@ -336,19 +344,34 @@ static void TweakScanFlags(INT32 &nAction)
  	}
  }
  
@@ -535,7 +558,7 @@ index 93b511a..a9e9c58 100644
  	{
  		nStateLen[nSavestateContext] = 0;
  		BurnAcb = StateLenAcb;
-@@ -364,9 +383,12 @@ static bool FindStateLayout(INT32 &nAction, size_t size)
+@@ -364,9 +387,12 @@ static bool FindStateLayout(INT32 &nAction, size_t size)
  
  	nStateLen[nSavestateContext] = 0;
  
@@ -550,7 +573,7 @@ index 93b511a..a9e9c58 100644
  
  	HandleMessage(RETRO_LOG_WARN, "[FBNeo] The size of this savestate doesn't match, it wasn't loaded\n");
  	return false;
-@@ -388,6 +410,7 @@ size_t retro_serialize_size()
+@@ -388,6 +414,7 @@ size_t retro_serialize_size()
  	nStateLen[nSavestateContext] = 0;
  	BurnAcb = StateLenAcb;
  	LibretroAreaScan(nAction);

@@ -13,6 +13,135 @@ index be14c2a..2598eef 100644
  
  #ifdef __LIBRETRO__
  	// standalone method to handle hiscores with runahead
+diff --git a/src/burn/burn_artwork.cpp b/src/burn/burn_artwork.cpp
+index d55b4aa..02b49b1 100644
+--- a/src/burn/burn_artwork.cpp
++++ b/src/burn/burn_artwork.cpp
+@@ -1779,6 +1779,53 @@ static inline UINT32 sat_add24(UINT32 a, UINT32 b)
+ 	return (sum | ((carry >> 7) * 0xff)) & 0xffffff;
+ }
+ 
++#if defined(__ARM_NEON) || defined(__aarch64__)
++#include <arm_neon.h>
++#define ART_NEON 1
++#endif
++
++// d = A + M * p for a run of pixels, (p * m + 127) / 255 per channel, saturated
++static void fold_run(UINT32 *d, const UINT32 *p, const UINT32 *lm, const UINT32 *la, INT32 n)
++{
++	INT32 x = 0;
++#ifdef ART_NEON
++	const uint16x8_t c127 = vdupq_n_u16(127), c1 = vdupq_n_u16(1);
++	for (; x + 8 <= n; x += 8) {
++		uint8x8x4_t P = vld4_u8((const uint8_t*)(p + x)), M = vld4_u8((const uint8_t*)(lm + x)), A = vld4_u8((const uint8_t*)(la + x)), R;
++		for (INT32 c = 0; c < 3; c++) {
++			uint16x8_t v = vaddq_u16(vmull_u8(P.val[c], M.val[c]), c127);		// v / 255 == (v + 1 + (v >> 8)) >> 8
++			R.val[c] = vqadd_u8(vshrn_n_u16(vsraq_n_u16(vaddq_u16(v, c1), v, 8), 8), A.val[c]);
++		}
++		R.val[3] = vdup_n_u8(0);
++		vst4_u8((uint8_t*)(d + x), R);
++	}
++#endif
++	for (; x < n; x++) {
++		UINT32 m = lm[x] & 0xffffff, ad = la[x] & 0xffffff, s = p[x];
++		if (m == 0xffffff) { d[x] = ad ? sat_add24(s, ad) : (s & 0xffffff); continue; }	// nothing on top here, or only added light
++		if (m == 0) { d[x] = ad; continue; }											// opaque artwork
++		UINT32 r = (((s >> 16) & 0xff) * ((m >> 16) & 0xff) + 127) / 255 + ((ad >> 16) & 0xff);
++		UINT32 g = (((s >>  8) & 0xff) * ((m >>  8) & 0xff) + 127) / 255 + ((ad >>  8) & 0xff);
++		UINT32 b = (((s >>  0) & 0xff) * ((m >>  0) & 0xff) + 127) / 255 + ((ad >>  0) & 0xff);
++		if (r > 255) r = 255;
++		if (g > 255) g = 255;
++		if (b > 255) b = 255;
++		d[x] = (r << 16) | (g << 8) | b;
++	}
++}
++
++// d = p + s, saturated, for a run of pixels
++static void add_run(UINT32 *d, const UINT32 *p, const UINT32 *s, INT32 n)
++{
++	INT32 x = 0;
++#ifdef ART_NEON
++	const uint32x4_t mask = vdupq_n_u32(0xffffff);
++	for (; x + 4 <= n; x += 4)
++		vst1q_u32(d + x, vandq_u32(vreinterpretq_u32_u8(vqaddq_u8(vreinterpretq_u8_u32(vld1q_u32(p + x)), vreinterpretq_u8_u32(vld1q_u32(s + x)))), mask));
++#endif
++	for (; x < n; x++) d[x] = sat_add24(p[x], s[x] & 0xffffff);
++}
++
+ // base: if not NULL, the pixels under the screen come from here instead of dst
+ // (lets compose_area skip copying the background in first)
+ static void apply_screen(std::vector<UINT32> &dst, const litem &it, const UINT32 *base = NULL)
+@@ -1808,6 +1855,8 @@ static void apply_screen(std::vector<UINT32> &dst, const litem &it, const UINT32
+ 	const UINT32 *src32 = (const UINT32*)native_buf;
+ 	const UINT16 *src16 = (const UINT16*)native_buf;
+ 	INT32 prev_row = -1;
++	INT32 run = 1;		// 1:1 columns
++	for (INT32 x = x0 + 1; x < x1 && run; x++) if (col[x] != col[x - 1] + 1) run = 0;
+ 
+ 	for (INT32 y = y0; y < y1; y++) {
+ 		INT32 row = game_index_v((INT32)(((INT64)y * game_h * 2 + game_h) / (h * 2)));
+@@ -1825,7 +1874,8 @@ static void apply_screen(std::vector<UINT32> &dst, const litem &it, const UINT32
+ 				}
+ 				prev_row = row;
+ 			} else {
+-				for (INT32 x = x0; x < x1; x++) d[x] = sat_add24(bsrc[x], srow[col[x]] & 0xffffff);
++				if (run) add_run(d + x0, bsrc + x0, srow + col[x0], x1 - x0);
++				else for (INT32 x = x0; x < x1; x++) d[x] = sat_add24(bsrc[x], srow[col[x]] & 0xffffff);
+ 			}
+ 			continue;
+ 		}
+@@ -2445,7 +2495,13 @@ void BurnArtworkInit()
+ 
+ 	// no artwork file: the driver's built-in overlay, if it registered one. here rather than in
+ 	// art_load_game(), so BurnArtworkProbe() (before the driver's Init) never finds a stale one
++#ifdef __LIBRETRO__
++	// a frontend without video_views would leave all the compositing to the core: the driver
++	// draws the same colors itself for a fraction of the time when artwork isn't active
++	if (art_load_game()) return;
++#else
+ 	if (art_load_game() && builtin_build()) return;
++#endif
+ 
+ 	if (probed.size()) {
+ 		for (UINT32 k = 0; k < view_list.size(); k++) {
+@@ -3327,35 +3383,12 @@ static void compose_area(INT32 x0, INT32 y0, INT32 x1, INT32 y1)
+ 			const INT32 *r = &fold_runs[fold_row[y - fs.py0]];
+ 			for (INT32 q = 0; q < r[0]; q++) {
+ 				INT32 a0 = r[1 + q * 2] > x0 ? r[1 + q * 2] : x0, a1 = r[2 + q * 2] < x1 ? r[2 + q * 2] : x1;
+-				for (INT32 x = a0; x < a1; x++) {
+-					UINT32 m = lm[x] & 0xffffff, ad = la[x] & 0xffffff;
+-					if (m == 0) { d[x] = ad; continue; }
+-					UINT32 p = d[x];
+-					UINT32 rr = (((p >> 16) & 0xff) * ((m >> 16) & 0xff) + 127) / 255 + ((ad >> 16) & 0xff);
+-					UINT32 g = (((p >>  8) & 0xff) * ((m >>  8) & 0xff) + 127) / 255 + ((ad >>  8) & 0xff);
+-					UINT32 b = (((p >>  0) & 0xff) * ((m >>  0) & 0xff) + 127) / 255 + ((ad >>  0) & 0xff);
+-					if (rr > 255) rr = 255;
+-					if (g > 255) g = 255;
+-					if (b > 255) b = 255;
+-					d[x] = (rr << 16) | (g << 8) | b;
+-				}
++				if (a1 > a0) fold_run(d + a0, d + a0, lm + a0, la + a0, a1 - a0);
+ 			}
+ 			continue;
+ 		}
+ 
+-		for (INT32 x = x0; x < x1; x++) {
+-			UINT32 m = lm[x] & 0xffffff, ad = la[x] & 0xffffff;
+-			if (m == 0xffffff) { if (ad) d[x] = sat_add24(d[x], ad); continue; }	// nothing on top here, or only added light
+-			if (m == 0) { d[x] = ad; continue; }									// opaque artwork
+-			UINT32 p = d[x];
+-			UINT32 r = (((p >> 16) & 0xff) * ((m >> 16) & 0xff) + 127) / 255 + ((ad >> 16) & 0xff);
+-			UINT32 g = (((p >>  8) & 0xff) * ((m >>  8) & 0xff) + 127) / 255 + ((ad >>  8) & 0xff);
+-			UINT32 b = (((p >>  0) & 0xff) * ((m >>  0) & 0xff) + 127) / 255 + ((ad >>  0) & 0xff);
+-			if (r > 255) r = 255;
+-			if (g > 255) g = 255;
+-			if (b > 255) b = 255;
+-			d[x] = (r << 16) | (g << 8) | b;
+-		}
++		fold_run(d + x0, d + x0, lm + x0, la + x0, x1 - x0);
+ 	}
+ }
+ 
 diff --git a/src/burn/burn_bitmap.cpp b/src/burn/burn_bitmap.cpp
 index 982ecc2..0f7efc5 100644
 --- a/src/burn/burn_bitmap.cpp
@@ -920,6 +1049,26 @@ index baa4f6e..ac350ba 100644
  static void galagaRenderChars(void)
  {
  	GenericTilemapSetScrollX(0, 0);
+diff --git a/src/burn/drv/pre90s/d_iqblock.cpp b/src/burn/drv/pre90s/d_iqblock.cpp
+index 47bbd31..1fc5254 100644
+--- a/src/burn/drv/pre90s/d_iqblock.cpp
++++ b/src/burn/drv/pre90s/d_iqblock.cpp
+@@ -438,7 +438,14 @@ static INT32 DrvDraw()
+ 		}
+ 
+ 		if ((nBurnLayer & 1) == 0) BurnTransferClear();
+-		if ((nBurnLayer & 1) == 1) GenericTilemapDraw(1, pTransDraw, 0);
++		if ((nBurnLayer & 1) == 1) {
++			GenericTilemapDraw(1, pTransDraw, 0);
++
++			// 240 lines are visible of 256: a 32 line tile cut by the top edge comes back at the bottom
++			GenericTilemapSetOffsets(1, 0, 256);
++			GenericTilemapDraw(1, pTransDraw, 0);
++			GenericTilemapSetOffsets(1, 0, 0);
++		}
+ 		if ((nBurnLayer & 2) == 2) GenericTilemapDraw(0, pTransDraw, 0);
+ 	}
+ 	else
 diff --git a/src/burn/drv/pre90s/d_ladybug.cpp b/src/burn/drv/pre90s/d_ladybug.cpp
 index 372f44e..aefbedc 100644
 --- a/src/burn/drv/pre90s/d_ladybug.cpp
@@ -1186,6 +1335,24 @@ index 365b51f..dd85699 100644
  		MSM6295Scan(nAction, pnMin);
  	}
  
+diff --git a/src/burn/drv/pst90s/d_f1gp.cpp b/src/burn/drv/pst90s/d_f1gp.cpp
+index 47538f4..a36d997 100644
+--- a/src/burn/drv/pst90s/d_f1gp.cpp
++++ b/src/burn/drv/pst90s/d_f1gp.cpp
+@@ -1110,7 +1110,12 @@ static INT32 F1gp2Draw()
+ 	recalculate_palette();
+ 	predraw_background();
+ 
+-	if (!(*gfxctrl & 4)) {
++	if (*gfxctrl & 4) { // the display is switched off
++		BurnClearScreen();
++		return 0;
++	}
++
++	{
+ 		switch (*gfxctrl & 3)
+ 		{
+ 			case 0:
 diff --git a/src/burn/drv/pst90s/d_kaneko16.cpp b/src/burn/drv/pst90s/d_kaneko16.cpp
 index e019b36..5af44e8 100644
 --- a/src/burn/drv/pst90s/d_kaneko16.cpp
@@ -1201,6 +1368,32 @@ index e019b36..5af44e8 100644
  	}
  
  	if (pnMin != NULL) {
+diff --git a/src/burn/drv/pst90s/d_namcona1.cpp b/src/burn/drv/pst90s/d_namcona1.cpp
+index b5500a3..f06a7d2 100644
+--- a/src/burn/drv/pst90s/d_namcona1.cpp
++++ b/src/burn/drv/pst90s/d_namcona1.cpp
+@@ -1203,6 +1203,8 @@ static INT32 DrvDraw() // called by redraw only!
+ 	return 0;
+ }
+ 
++static INT32 knckhead_keycus_read(INT32 offset);
++
+ static INT32 DrvFrame()
+ {
+ 	if (DrvReset) {
+@@ -1222,6 +1224,12 @@ static INT32 DrvFrame()
+ 			DrvInputs[3] ^= (DrvJoy4[i] & 1) << i;
+ 			DrvInputs[4] ^= (DrvJoy5[i] & 1) << i;
+ 		}
++
++		// The game waits for all sounds to end before the title screen. A coin inserted before
++		// the sound data is there starts one that never does. (Its raster irq is off until then)
++		if (keycus_callback == knckhead_keycus_read && (BURN_ENDIAN_SWAP_INT16(DrvVRegs[0x1a/2]) & 4)) {
++			DrvInputs[4] |= 0x3c;
++		}
+ 	}
+ 
+ 	INT32 nInterleave = 256;
 diff --git a/src/burn/drv/pst90s/d_namcos2.cpp b/src/burn/drv/pst90s/d_namcos2.cpp
 index 21cdf9d..4dc3dff 100644
 --- a/src/burn/drv/pst90s/d_namcos2.cpp
@@ -1242,10 +1435,23 @@ index debdbc8..15f6de9 100644
  		}
  
 diff --git a/src/burn/drv/sega/d_segas32.cpp b/src/burn/drv/sega/d_segas32.cpp
-index aac9e5f..e64552c 100644
+index aac9e5f..b4f0a7c 100644
 --- a/src/burn/drv/sega/d_segas32.cpp
 +++ b/src/burn/drv/sega/d_segas32.cpp
-@@ -3694,40 +3694,20 @@ static UINT8 update_tilemaps(clip_struct cliprect)
+@@ -2072,7 +2072,12 @@ static INT32 multi_shown_screens()
+ {
+ 	switch (DrvDips[1] & 6) {
+ 		case 2: return 1;
++#ifdef __LIBRETRO__
++		// when the others have left, our buttons are those of the left side
++		case 4: return (kNetGame && nNetIdleFrames > 120) ? 1 : 2;
++#else
+ 		case 4: return 2;
++#endif
+ 	}
+ 
+ 	return (DrvDips[1] & 1) ? 1 : 3;
+@@ -3694,40 +3699,20 @@ static UINT8 update_tilemaps(clip_struct cliprect)
  	return (enablet << 0) | (enable0 << 1) | (enable1 << 2) | (enable2 << 3) | (enable3 << 4) | (enableb << 5);
  }
  
@@ -1292,7 +1498,7 @@ index aac9e5f..e64552c 100644
  
  	memcpy(sprite_control_latched, sprite_control, sizeof(sprite_control_latched));
  }
-@@ -3841,8 +3821,8 @@ static INT32 draw_one_sprite(UINT16 const *data, INT32 xoffs, INT32 yoffs, const
+@@ -3841,8 +3826,8 @@ static INT32 draw_one_sprite(UINT16 const *data, INT32 xoffs, INT32 yoffs, const
  	if (srcw == 0 || srch == 0 || dstw == 0 || dsth == 0)
  		goto bail;
  
@@ -1303,7 +1509,7 @@ index aac9e5f..e64552c 100644
  		goto bail;
  
  	// sprite group modes 0-3 take the top group bit from palette bit 15, the other modes use pixel bit 15 for shadows
-@@ -5124,6 +5104,16 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+@@ -5124,6 +5109,16 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
  		BurnRandomScan(nAction);
  	}
  
@@ -1320,7 +1526,7 @@ index aac9e5f..e64552c 100644
  	if (nAction & ACB_WRITE) {
  		ZetOpen(0);
  		ZetMapMemory(DrvZ80ROM + sound_bank * 0x2000, 0xa000, 0xbfff, MAP_ROM);
-@@ -5136,10 +5126,15 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+@@ -5136,10 +5131,15 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
  			}
  		}
  
@@ -1340,8 +1546,24 @@ index aac9e5f..e64552c 100644
  
  		if (is_multi32) {
  			pcm_bankswitch(pcm_bankdata);
+diff --git a/src/burn/drv/sega/d_sys24.cpp b/src/burn/drv/sega/d_sys24.cpp
+index 21113c4..c82b8bd 100644
+--- a/src/burn/drv/sega/d_sys24.cpp
++++ b/src/burn/drv/sega/d_sys24.cpp
+@@ -2750,6 +2750,11 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		SCAN_VAR(gground_hack);
+ 	}
+ 
++	if ((nAction & ACB_DRIVER_DATA) && track_size && !(nAction & (ACB_OLD_LAYOUT | ACB_OLD_LAYOUT_2))) { // not in the states of older versions
++		// the games keep their settings and scores on the first two tracks and write them while booting
++		ScanVar(DrvFloppyData, track_size * 2, "Floppy tracks 0 and 1");
++	}
++
+ 	if (nAction & ACB_WRITE) {
+ 		sega_315_5292_recalc();
+ 
 diff --git a/src/burn/drv/sega/sys16_gfx.cpp b/src/burn/drv/sega/sys16_gfx.cpp
-index 975df32..8b9e7b4 100644
+index 975df32..8f3f400 100644
 --- a/src/burn/drv/sega/sys16_gfx.cpp
 +++ b/src/burn/drv/sega/sys16_gfx.cpp
 @@ -788,19 +788,19 @@ static void System16BCreateTileMaps()
@@ -1430,6 +1652,128 @@ index 975df32..8b9e7b4 100644
  		System16BAltCreateFgAltTileMaps();
  		System16RecalcFgAltTileMap = 0;
  	}
+@@ -2579,9 +2579,8 @@ static void YBoardRenderSpriteLayer()
+ 	/* reset the visited list */
+ 	memset(visited, 0, sizeof(visited));
+ 
+-	for (INT32 y = 0; y <= 511; y++)
+-		if (!(BURN_ENDIAN_SWAP_INT16(rotatebase[y & ~1]) & 0xc000))
+-			memset(pTempDraw + (y * 512), 0xff, 512 * sizeof(UINT16));
++	// also the lines that are not drawn this time: the rotation can read a few of them
++	memset(pTempDraw, 0xff, 512 * 512 * sizeof(UINT16));
+ 
+ 	for (data = (UINT16*)System16SpriteRam2; !(BURN_ENDIAN_SWAP_INT16(data[0]) & 0x8000) && !visited[next]; data = (UINT16*)System16SpriteRam2 + next * 8)
+ 	{
+@@ -4895,6 +4894,15 @@ inline static void System16AUpdateTileValues()
+ 	}
+ }
+ 
++// the display is switched off: a black picture, not the one from before
++static INT32 DrawBlank()
++{
++	BurnTransferClear(System16PaletteEntries * 3 + 0x41); // black (system 18 has the vdp colours at + 0 to 0x3f)
++	BurnTransferCopy(System16Palette);
++
++	return 0;
++}
++
+ INT32 System16ARender()
+ {
+ 	// clear sprite mixer buffer
+@@ -4966,10 +4974,7 @@ INT32 System16ARender()
+ 
+ INT32 System16BootlegRender()
+ {
+-	if (!System16VideoEnable) {
+-		BurnTransferClear();
+-		return 0;
+-	}
++	if (!System16VideoEnable) return DrawBlank();
+ 
+ 	System16CalcPalette();
+ 	BootlegRenderTileLayer(1, 0, 0);
+@@ -5201,9 +5206,7 @@ INT32 System18Render()
+ 	// tiles_generic priority mixer: mix-all
+ 	GenericTilesPRIMASK = 0xff;
+ 
+-	if (!System16VideoEnable) {
+-		return 0;
+-	}
++	if (!System16VideoEnable) return DrawBlank();
+ 
+ 	INT32 VDPLayer = (System18VdpMixing >> 1) & 3;
+ 	INT32 VDPPri = (System18VdpMixing & 1) ? (1 << VDPLayer) : 0;
+@@ -5292,9 +5295,7 @@ INT32 System16BRender()
+ 	GenericTilesPRIMASK = 0xff;
+ 
+ 	if (!System16IgnoreVideoEnable) {
+-		if (!System16VideoEnable) {
+-			return 0;
+-		}
++		if (!System16VideoEnable) return DrawBlank();
+ 	}
+ 	System16BUpdateTileValues();
+ 
+@@ -5362,10 +5363,7 @@ INT32 System16BRender()
+ 
+ INT32 HangonRender()
+ {
+-	if (!System16VideoEnable) {
+-		BurnTransferClear();
+-		return 0;
+-	}
++	if (!System16VideoEnable) return DrawBlank();
+ 	
+ 	System16CalcPalette();
+ 	
+@@ -5392,10 +5390,7 @@ INT32 HangonRender()
+ 
+ INT32 HangonAltRender()
+ {
+-	if (!System16VideoEnable) {
+-		BurnTransferClear();
+-		return 0;
+-	}
++	if (!System16VideoEnable) return DrawBlank();
+ 	
+ 	System16CalcPalette();
+ 	
+@@ -7894,10 +7889,7 @@ static void OutrunScaledExit()
+ 
+ INT32 OutrunRender()
+ {
+-	if (!System16VideoEnable) {
+-		BurnTransferClear();
+-		return 0;
+-	}
++	if (!System16VideoEnable) return DrawBlank();
+ 
+ 	if (System16ResScale > 1) {
+ 		OutrunRenderScaled();
+@@ -7961,10 +7953,7 @@ INT32 ShangonRender()
+ 
+ INT32 XBoardRender()
+ {
+-	if (!System16VideoEnable) {
+-		BurnTransferClear();
+-		return 0;
+-	}
++	if (!System16VideoEnable) return DrawBlank();
+ 
+ 	if (System16ResScale > 1) {
+ 		XBoardRenderScaled();
+@@ -7997,10 +7986,7 @@ INT32 XBoardRender()
+ 
+ INT32 YBoardRender()
+ {
+-	if (!System16VideoEnable) {
+-		BurnTransferClear();
+-		return 0;
+-	}
++	if (!System16VideoEnable) return DrawBlank();
+ 	
+ 	System16CalcPalette();
+ 	if (System16ResScale > 1) {
 diff --git a/src/burn/drv/sega/sys16_run.cpp b/src/burn/drv/sega/sys16_run.cpp
 index dc8da60..e3edb1c 100644
 --- a/src/burn/drv/sega/sys16_run.cpp
@@ -2245,10 +2589,27 @@ index 894d5df..8cc6573 100644
  }
  
 diff --git a/src/burner/libretro/libretro.cpp b/src/burner/libretro/libretro.cpp
-index 364840c..9512e92 100644
+index 364840c..de1a837 100644
 --- a/src/burner/libretro/libretro.cpp
 +++ b/src/burner/libretro/libretro.cpp
-@@ -2249,7 +2249,7 @@ static bool retro_load_game_common()
+@@ -63,6 +63,7 @@ static retro_audio_sample_batch_t audio_batch_cb;
+ static unsigned libretro_msg_interface_version = 0;
+ 
+ int kNetGame = 0;
++int nNetIdleFrames = 0;	// since the last netplay state
+ INT32 nReplayStatus = 0;
+ unsigned nGameType = 0;
+ static INT32 nGameWidth = 640;
+@@ -1512,6 +1513,8 @@ void retro_run()
+ 	bool bPresentAudio = true;
+ 	bool bShowVideo    = true;	// false in run-ahead's hidden runs, even when they have to draw
+ 
++	if (kNetGame && nNetIdleFrames < 1000) nNetIdleFrames++;
++
+ 	if (gui_show && nGameWidth > 0 && nGameHeight > 0)
+ 	{
+ 		gui_draw();
+@@ -2249,7 +2252,7 @@ static bool retro_load_game_common()
  	bBurnDrvInitCalled = false;
  	// If save directory is defined use it, ...
  	if (environ_cb(RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY, &dir) && dir) {
@@ -2257,7 +2618,7 @@ index 364840c..9512e92 100644
  		HandleMessage(RETRO_LOG_INFO, "Setting save dir to %s\n", g_save_dir);
  	} else {
  		// ... otherwise use rom directory
-@@ -2259,7 +2259,7 @@ static bool retro_load_game_common()
+@@ -2259,7 +2262,7 @@ static bool retro_load_game_common()
  
  	// If system directory is defined use it, ...
  	if (environ_cb(RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY, &dir) && dir) {
@@ -2266,7 +2627,7 @@ index 364840c..9512e92 100644
  		HandleMessage(RETRO_LOG_INFO, "Setting system dir to %s\n", g_system_dir);
  	} else {
  		// ... otherwise use rom directory
-@@ -2721,7 +2721,7 @@ static int retro_dat_romset_path(const struct retro_game_info* info)
+@@ -2721,7 +2724,7 @@ static int retro_dat_romset_path(const struct retro_game_info* info)
  			{
  				if (environ_cb(RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY, &dir) && dir)
  				{
@@ -2275,6 +2636,43 @@ index 364840c..9512e92 100644
  					memset(szRomdataName, 0, MAX_PATH);
  					snprintf(szRomdataName, MAX_PATH - 1, "%s%cfbneo%cromdata%c%s.dat", szSysDir, PATH_DEFAULT_SLASH_C(), PATH_DEFAULT_SLASH_C(), PATH_DEFAULT_SLASH_C(), szRomset);
  
+diff --git a/src/burner/libretro/retro_common.h b/src/burner/libretro/retro_common.h
+index 8e0f480..5b178ac 100644
+--- a/src/burner/libretro/retro_common.h
++++ b/src/burner/libretro/retro_common.h
+@@ -269,6 +269,7 @@ extern TCHAR szAppPathDefPath[MAX_PATH];
+ extern TCHAR szAppIpsesPath[MAX_PATH];
+ extern TCHAR szAppRomdatasPath[MAX_PATH];
+ extern UINT32 nDiagInputHoldCounter;
++extern bool bDiagComboActivated;
+ #define MAX_COIN_INPUTS 8
+ extern UINT8 nCoinHoldCounter[MAX_COIN_INPUTS];
+ extern int bDrvOkay;
+diff --git a/src/burner/libretro/retro_input.cpp b/src/burner/libretro/retro_input.cpp
+index efcc9c1..c536474 100644
+--- a/src/burner/libretro/retro_input.cpp
++++ b/src/burner/libretro/retro_input.cpp
+@@ -39,7 +39,7 @@ static bool bDigitalMappingDone[MAX_PLAYERS][16];
+ static bool bButtonMapped = false;
+ static bool bOneDiagInputPressed = false;
+ static bool bAllDiagInputPressed = true;
+-static bool bDiagComboActivated = false;
++bool bDiagComboActivated = false;
+ static bool bVolumeIsFireButton = false;
+ static bool bInputInitialized = false;
+ static bool bControllersNeedRefresh = true;
+diff --git a/src/burner/libretro/tchar.h b/src/burner/libretro/tchar.h
+index 26cdbb4..ee670f0 100644
+--- a/src/burner/libretro/tchar.h
++++ b/src/burner/libretro/tchar.h
+@@ -30,6 +30,7 @@
+ #include "streams/file_stream_transforms.h"
+ 
+ extern int kNetGame;
++extern int nNetIdleFrames;
+ extern int bRunPause;
+ 
+ #ifdef USE_CYCLONE
 diff --git a/src/cpu/z80_intf.cpp b/src/cpu/z80_intf.cpp
 index 38ae625..d193fbe 100644
 --- a/src/cpu/z80_intf.cpp

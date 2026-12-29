@@ -1,8 +1,19 @@
 diff --git a/libpcsxcore/cdrom.c b/libpcsxcore/cdrom.c
-index 872cc0c8..0c03d7d3 100644
+index 872cc0c8..1367cd99 100644
 --- a/libpcsxcore/cdrom.c
 +++ b/libpcsxcore/cdrom.c
-@@ -1788,7 +1788,7 @@ int cdrFreeze(void *f, int Mode) {
+@@ -1768,7 +1768,9 @@ int cdrFreeze(void *f, int Mode) {
+ 		getCdInfo();
+ 
+ 		cdr.FifoOffset = tmp < DATA_SIZE ? tmp : DATA_SIZE;
+-		cdr.FifoSize = (cdr.Mode & MODE_SIZE_2340) ? 2340 : 2048 + 12;
++		// the mode may have changed since the fifo was filled, so keep a valid size
++		if (cdr.FifoSize != 2340 && cdr.FifoSize != 2048 + 12)
++			cdr.FifoSize = (cdr.Mode & MODE_SIZE_2340) ? 2340 : 2048 + 12;
+ 		if (cdr.SubqForwardSectors > SUBQ_FORWARD_SECTORS)
+ 			cdr.SubqForwardSectors = SUBQ_FORWARD_SECTORS;
+ 
+@@ -1788,7 +1790,7 @@ int cdrFreeze(void *f, int Mode) {
  				CDR_play(cdr.SetSectorPlay);
  		}
  		if (!cdr.Muted)
@@ -150,10 +161,43 @@ index 2dccdaea..a23c0ca6 100644
  void LoadMcd(int mcd, char *str);
  void LoadMcds(char *mcd1, char *mcd2);
 diff --git a/plugins/dfsound/freeze.c b/plugins/dfsound/freeze.c
-index bddf0ada..cc1ae6fa 100644
+index bddf0ada..814a6041 100644
 --- a/plugins/dfsound/freeze.c
 +++ b/plugins/dfsound/freeze.c
-@@ -448,3 +448,62 @@ static void LoadStateUnknown(SPUFreeze_t * pF, uint32_t cycles)
+@@ -186,6 +186,8 @@ static void save_channel(SPUCHAN_orig *d, const SPUCHAN *s, int ch)
+  d->ADSRX.ReleaseRate = s->ADSRX.ReleaseRate;
+  d->ADSRX.EnvelopeVol = s->ADSRX.EnvelopeVol;
+  d->ADSRX.lVolume = d->bOn; // hmh
++ d->ADSRX.lDummy2 = s->bStarting | (s->bIgnoreLoop << 1)
++  | (!!(spu.dwChannelDead & (1<<ch)) << 2); // 0 in old savestates
+ }
+ 
+ static void load_channel(SPUCHAN *d, const SPUCHAN_orig *s, int ch)
+@@ -222,6 +224,11 @@ static void load_channel(SPUCHAN *d, const SPUCHAN_orig *s, int ch)
+  d->ADSRX.EnvelopeVol = s->ADSRX.EnvelopeVol;
+  if (s->bOn) spu.dwChannelsAudible |= 1<<ch;
+  else d->ADSRX.EnvelopeVol = 0;
++ if (!(s->ADSRX.lDummy2 & ~7)) {
++  d->bStarting = s->ADSRX.lDummy2 & 1;
++  d->bIgnoreLoop = (s->ADSRX.lDummy2 >> 1) & 1;
++  if (s->ADSRX.lDummy2 & 4) spu.dwChannelDead |= 1<<ch;
++ }
+ }
+ 
+ // force load from regArea to variables
+@@ -339,7 +346,10 @@ long CALLBACK SPUfreeze(unsigned int ulFreezeMode, SPUFreeze_t * pF,
+  spu.XAPlay = spu.XAFeed = spu.XAStart;
+  spu.CDDAPlay = spu.CDDAFeed = spu.CDDAStart;
+  if (pFO && pFO->xa_left && pF->xaS.nsamples) {        // start xa again
+-  FeedXA(&pF->xaS);
++  static xa_decode_t xa;
++  xa = pF->xaS;
++  spu.xapGlobal = &xa;                                 // for the next save
++  FeedXA(&xa);
+   spu.XAPlay = spu.XAFeed - pFO->xa_left;
+   if (spu.XAPlay < spu.XAStart)
+    spu.XAPlay = spu.XAStart;
+@@ -448,3 +458,62 @@ static void LoadStateUnknown(SPUFreeze_t * pF, uint32_t cycles)
  
  ////////////////////////////////////////////////////////////////////////
  // vim:shiftwidth=1:expandtab
@@ -216,3 +260,17 @@ index bddf0ada..cc1ae6fa 100644
 +}
 +
 +// vim:shiftwidth=1:expandtab
+diff --git a/plugins/gpulib/gpu.c b/plugins/gpulib/gpu.c
+index c0603e08..244d767e 100644
+--- a/plugins/gpulib/gpu.c
++++ b/plugins/gpulib/gpu.c
+@@ -887,6 +887,9 @@ long GPUfreeze(uint32_t type, struct GPUFreeze *freeze)
+         gpu.regs[i] ^= 1; // avoid reg change detection
+         GPUwriteStatus((i << 24) | (gpu.regs[i] ^ 1));
+       }
++      // the writes above leave the command number in regs that were still 0
++      memcpy(gpu.regs, freeze->ulControl, sizeof(gpu.regs));
++      gpu.state.fb_dirty = 1;
+       renderer_sync_ecmds(gpu.ex_regs);
+       renderer_update_caches(0, 0, 1024, 512, 0);
+       break;

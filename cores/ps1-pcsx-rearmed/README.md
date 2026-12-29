@@ -8,10 +8,10 @@
 
 | | |
 |---|---|
-| Core file | `pcsx_rearmed_libretro.so` (linux aarch64, 1,636,768 bytes) |
-| Version | `r24l-9aefd42-hb1` as reported by the core (core name `PCSX-ReARMed`) |
-| md5 | `2a27dec526a066f09ae30b2a89fac48e` |
-| sha256 | `965f2dfb2128b293c774f8c3a5da2a1634fe11a00693781787b5dd92df4a816f` |
+| Core file | `pcsx_rearmed_libretro.so` (linux aarch64, 1,637,032 bytes) |
+| Version | `r24l-9aefd42-hb4` as reported by the core (core name `PCSX-ReARMed`) |
+| md5 | `eae7fd794794ab6ead79e8b4a88257cc` |
+| sha256 | `790734e578268c01520c2c71528ea605a422f4f20fe9ca0a296c91476b8fe98d` |
 | Upstream | [libretro/pcsx_rearmed](https://github.com/libretro/pcsx_rearmed) @ [`9aefd42`](https://github.com/libretro/pcsx_rearmed/commit/9aefd427e47e1cdf94578e1913054bc14a44bab6) (2024-02-14), the commit of KNULLI's stock core |
 | License | GPL-2.0 |
 | Tested on | Anbernic RG35XX Pro · KNULLI |
@@ -20,18 +20,22 @@
 
 - **What was wrong.** RetroArch netplay guesses the other player's buttons, and when the guess was wrong it goes back a few frames and plays them again. The replayed frames have to come out exactly as they do on the other device. Two things got in the way. The dynamic recompiler counts a few cycles more or less for the same code depending on which piece was compiled first, and after going back the order changes. And a save state left out some values, mostly about sound and timers.
 - **How often.** We took twelve games for two or more players, let a second copy of the core join a running game from its state, the way a netplay guest does, and went back eight frames every six. With the stock core **3 of the 12 drifted apart** within 600 frames: Tekken 3, Final Fantasy IX and Tales of Destiny. In Tekken 3 it was 140 of 600 frames.
-- **After the fix: 0 of 12**, for the picture and for the sound. Six of them were also run with a multitap, for 900 frames from two different points, with the same result.
+- **After the fix: 0 of 12**, for the picture and for the sound, from four different points and for 900 frames each.
+- **Checked on two real devices.** We played Tekken 3, Let's & Go!!, Puyo Puyo Box and Final Fantasy IX between two RG35XX Pro over Wi-Fi and compared the RAM, the hardware registers and the CPU registers of every frame, 8,074 frames in all. None differed, with hundreds of replays in between.
+- **If you have the file from 2026-12-29 (hb1), please update.** It asked RetroArch whether netplay was running at a moment when the answer is always no. Our test program always said yes, so we didn't notice, but on a real device the change to the recompiler never switched on. The core now asks while a state is being saved or loaded, which is when RetroArch answers.
+- **An older picture could flash by.** RetroArch does not show the frames it replays. When a game draws 30 new pictures a second, a new picture can fall into one of those hidden frames, and the core then said "same as before" for the next one, so the screen kept showing the older picture. Going back four frames every three, Final Fantasy IX showed a different picture on the two sides in 43 of 900 frames. Now it is 0.
 - **Music no longer skips when a state is loaded.** A state now holds all the CD and XA music that was waiting to be played. Before, there was only room for a part of it.
 - **Playing alone.** The recompiler works as before; the change is only switched on during netplay. We ran all 50 PlayStation games on our list for 3,600 frames on the device, once with the stock core and once with this one. The picture was the same in every frame, and so was the speed.
 
 ## What we changed
 
-Two patches on top of `9aefd42`:
+Three patches on top of `9aefd42`:
 
 | Order | File | What it does |
 |---|---|---|
-| 1 | [`0001-one-entry-per-block-in-netplay.patch`](patches/0001-one-entry-per-block-in-netplay.patch) | During netplay a compiled block can only be entered at its start, so the cycles it counts no longer depend on what was compiled before. |
-| 2 | [`0002-complete-states.patch`](patches/0002-complete-states.patch) | Completes the save states. |
+| 1 | [`0001-one-entry-per-block-in-netplay.patch`](patches/0001-one-entry-per-block-in-netplay.patch) | During netplay a compiled block can only be entered at its start, so the cycles it counts no longer depend on what was compiled before. Frameskip is off during netplay, because a skipped frame isn't drawn into the video memory, and that is part of the state. |
+| 2 | [`0002-complete-states.patch`](patches/0002-complete-states.patch) | Completes the save states: CD and XA music, what was left out of the sound channels, timers, the GPU registers and the size of the CD buffer. Older states still load. |
+| 3 | [`0003-picture-after-replays.patch`](patches/0003-picture-after-replays.patch) | Always hands over the picture during netplay, even when it is the same as the one before. |
 
 What the second patch does:
 
@@ -53,7 +57,7 @@ Download `ps1-pcsx-rearmed-linux-aarch64.zip` from [Releases](https://github.com
 ```sh
 HB=/userdata/system/hanbang_cores/pcsx_rearmed_libretro.so
 mkdir -p /userdata/system/hanbang_cores
-cat > $HB.new < pcsx_rearmed_libretro.so       # check that its md5 is 2a27dec5… first
+cat > $HB.new < pcsx_rearmed_libretro.so       # check that its md5 is eae7fd79… first
 chmod 755 $HB.new && mv -f $HB.new $HB && sync
 mount -o remount,rw /
 ln -sfn $HB /usr/lib/libretro/pcsx_rearmed_libretro.so
@@ -76,7 +80,8 @@ git checkout 9aefd427e47e1cdf94578e1913054bc14a44bab6
 git submodule update --init
 patch -p1 --binary < /path/to/patches/0001-one-entry-per-block-in-netplay.patch
 patch -p1 --binary < /path/to/patches/0002-complete-states.patch
-make -f Makefile.libretro platform=unix CC="cc -mcpu=cortex-a53" GIT_VERSION="-9aefd42-hb1"      # Debian 12 aarch64, gcc 12
+patch -p1 --binary < /path/to/patches/0003-picture-after-replays.patch
+make -f Makefile.libretro platform=unix CC="cc -mcpu=cortex-a53" GIT_VERSION="-9aefd42-hb4"      # Debian 12 aarch64, gcc 12
 ```
 
 ## Known limits
@@ -91,4 +96,4 @@ Not sent yet. Upstream's current code (`e18c574`, 2026-12-13) still moves health
 
 ## License
 
-PCSX ReARMed is under the GNU GPL version 2 ([`LICENSES/pcsx_rearmed_COPYING`](../../LICENSES/pcsx_rearmed_COPYING)), and so are these patches. The upstream commit above plus the two patches is the complete source of this file.
+PCSX ReARMed is under the GNU GPL version 2 ([`LICENSES/pcsx_rearmed_COPYING`](../../LICENSES/pcsx_rearmed_COPYING)), and so are these patches. The upstream commit above plus the three patches is the complete source of this file.
