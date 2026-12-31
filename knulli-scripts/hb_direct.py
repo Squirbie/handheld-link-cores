@@ -1,7 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # hb_direct.py - DS link play: connects the two devices directly over Wi-Fi (no router hop) for lower latency.
-#   2026-12-29: a short Wi-Fi drop after an earlier one no longer ends the direct link at once, timers do not follow the wall
-#   clock, and a PID that now belongs to another program is not treated as our daemon.
 """같이하기 직접 연결 (10/12) — 기기: /userdata/system/claude/hb_direct.py
 
 왜: 집 공유기(일부 공유기)가 몇 초마다 0.05~0.1초씩 모든 와이파이 기기를 멈춰서, 같이하기가 느리고 끊겼다
@@ -15,8 +13,8 @@
     손님은 'sta'. 이 파일은 그 말을 받아서 무선을 켜고, 0.5초마다 wlan1 로 '나 여기(집 주소)' 인사를 주고받아
     인사가 들리는 짝 기기만 길을 돌린다. 1.5초 동안 인사가 끊기면 길을 바로 원래대로(공유기) 되돌린다.
 이웃이 못 들어오게: 이 칩은 방장 모드에서 WPA2 정보가 깨져서 암호 없이 쓰는 대신
-    ① 이름 숨김(ignore_broadcast_ssid) ② 방장은 짝 기기 무선 주소만 받음(macaddr_acl, 같은 와이파이에 보이는 짝 기기 칩 주소에서
-    wlan1 주소를 만들어 더함) ③ 손님은 짝 기기 칩 주소의 방장에만 붙음(bssid_whitelist) ④ wlan1 로 들어오는 것은
+    ① 이름 숨김(ignore_broadcast_ssid) ② 방장은 같은 집 와이파이에 있는 기기의 무선 주소만 받음(macaddr_acl, 집 와이파이 이웃 표의 주소에서
+    wlan1 주소를 만들어 더함) ③ 손님도 같은 집 와이파이에 있는 기기의 방장에만 붙음(bssid_whitelist) ④ wlan1 로 들어오는 것은
     인사와 인사한 짝 기기 것만 받고 나머지는 버림(iptables HBD 사슬 — ssh 등 다 막힘).
 명령:
   python3 hb_direct.py ap | sta   이 역할로 켬(이미 그 역할로 돌고 있으면 그대로, 다른 역할이면 바꿈)
@@ -28,6 +26,7 @@
     또는 /userdata/system/claude/hb_direct.off 파일이 있으면 아무것도 안 함(늘 집 와이파이로). 다음 같이하기부터 적용.
 기록: /tmp/hb_direct/daemon.log (램)
 """
+import ipaddress
 import os
 import re
 import signal
@@ -39,14 +38,20 @@ import time
 D = '/tmp/hb_direct'
 OFF = '/userdata/system/claude/hb_direct.off'
 KCONF = '/userdata/system/knulli.conf'   # 메뉴 켜기/끄기(global.hb_direct) 한 줄만 읽음 — 와이파이 줄이 있어 아무것도 출력 안 함
-MACS = '/userdata/system/claude/hb_direct_macs.txt'   # 짝 기기 wlan1 주소(한 줄에 하나, # 설명) — 없으면 보이는 짝 기기 칩에서 만든 것만
+if not os.path.exists(KCONF) and os.path.exists('/userdata/system/batocera.conf'):
+    KCONF = '/userdata/system/batocera.conf'
+MACS = '/userdata/system/claude/hb_direct_macs.txt'   # 짝 기기 wlan1 주소(한 줄에 하나, # 설명) — 없어도 집 와이파이에서 보이는 기기는 저절로 넣음
 PIDF = f'{D}/daemon.pid'
 ROLEF = f'{D}/role'
 LOG = f'{D}/daemon.log'
 SSID = 'hbd'
 PORT = 7065
 NET = '10.77.0'
-FAMILY_OUI = ('68:8f:c9',)          # 짝 기기 무선 칩(8821cs) 주소 앞부분. wlan1 은 첫 바이트에 0x02 를 더한 6a:8f:c9:…
+PORT_ONE = 7067
+BEACON = 7066                       # (12/30) 집 와이파이로 1초마다 '내 wlan1 주소'를 알림 — 무선 칩 번호 앞자리가 다른 기기끼리도 서로 받아 주게
+SEEN = {}                           # 알려 온 wlan1 주소 → 들은 때
+ASK = {}                            # (12/30) 와이파이가 하나뿐인 짝(RG DS Plus 등)이 '네 공유기로 옮겨 갈게' 하고 알려 온 것: 집 주소 → [무선 주소, 들은 때]
+ASK_LIVE = 8                        # 이만큼 조용하면 그 짝은 없는 것으로 봄(옮겨 온 뒤에는 wlan1 인사가 이어 감)
 HELLO_EVERY = 0.5
 PEER_GONE = 1.5
 
@@ -80,7 +85,12 @@ def log(msg):
 
 
 def sh(cmd, check=False):
-    r = subprocess.run(cmd, shell=isinstance(cmd, str), capture_output=True, text=True)
+    try:
+        r = subprocess.run(cmd, shell=isinstance(cmd, str), capture_output=True, text=True, errors='replace', timeout=6)
+    except subprocess.TimeoutExpired:
+        r = subprocess.CompletedProcess(cmd, 124, '', '시간 초과')
+    except OSError as exc:
+        r = subprocess.CompletedProcess(cmd, 127, '', str(exc))
     if check and r.returncode:
         log(f'실패: {cmd} → {r.stderr.strip()[:200]}')
     return r
@@ -95,6 +105,8 @@ def wlan_mac(dev):
 
 def la(mac):
     """칩 주소(wlan0) → wlan1 주소: 첫 바이트에 '내가 정한 주소' 비트(0x02)"""
+    if not re.fullmatch(r'([0-9a-f]{2}:){5}[0-9a-f]{2}', mac):
+        return ''
     b = mac.split(':')
     return ':'.join([f'{int(b[0], 16) | 2:02x}'] + b[1:])
 
@@ -110,28 +122,90 @@ def home():
 
 
 def same_net(ip, base, plen):
-    def n(x):
-        p = [int(v) for v in x.split('.')]
-        return (p[0] << 24) | (p[1] << 16) | (p[2] << 8) | p[3]
-    mask = (0xffffffff << (32 - plen)) & 0xffffffff
-    return (n(ip) & mask) == (n(base) & mask)
+    try:
+        net = ipaddress.IPv4Network((base, plen), strict=False)
+        addr = ipaddress.IPv4Address(ip)
+        return addr in net and addr not in (net.network_address, net.broadcast_address) and not addr.is_multicast
+    except ValueError:
+        return False
 
 
 def family_wlan1_macs():
-    """짝 기기 wlan1 주소: 적어 둔 것 + 집 와이파이에서 보이는 짝 기기 칩(68:8f:c9:…)에서 만든 것"""
+    """짝이 될 수 있는 wlan1 주소: 적어 둔 것 + 짝이 집 와이파이로 알려 온 것 + 집 와이파이 이웃 표의 주소에서 만든 것.
+    (12/30) 전에는 우리 기기 칩 번호(68:8f:c9)로 시작하는 것만 넣어서, 칩 번호가 다른 H700 기기는 늘 공유기를 거쳐 느렸음"""
     out = set()
     try:
-        for line in open(MACS):
+        for line in open(MACS, encoding='utf-8', errors='replace'):
             line = line.split('#')[0].strip().lower()
             if re.fullmatch(r'([0-9a-f]{2}:){5}[0-9a-f]{2}', line):
                 out.add(line)
     except OSError:
         pass
     for m in re.finditer(r'lladdr (([0-9a-f]{2}:){5}[0-9a-f]{2})', sh('ip neigh show dev wlan0').stdout):
-        if m.group(1).startswith(FAMILY_OUI):
-            out.add(la(m.group(1)))
-    out.discard(la(wlan_mac('wlan0')))
+        out.add(la(m.group(1)))
+    out |= set(SEEN) | {v[0] for v in ASK.values()}
+    out -= {la(wlan_mac('wlan0')), wlan_mac('wlan1'), ''}
     return out
+
+
+def beacon_socket():
+    """집 와이파이(wlan0) 쪽 알림 소켓. 못 열면 None(이웃 표만으로 함)"""
+    try:
+        k = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        k.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        k.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        k.setsockopt(socket.SOL_SOCKET, 25, b'wlan0\0')     # SO_BINDTODEVICE
+        k.bind(('', BEACON))
+        k.setblocking(False)
+        return k
+    except OSError as e:
+        log(f'알림 소켓 실패: {e}')
+        return None
+
+
+def beacon(k, mine, plen, offer=0):
+    """내 wlan1 주소를 알리고, 온 것을 모음. offer = 켜 둔 방장의 주파수 — 옮겨 오겠다는 짝에게 자리를 알려 줌"""
+    now = time.monotonic()
+    for mac, timestamp in list(SEEN.items()):
+        if now - timestamp > 30:
+            del SEEN[mac]
+    if not k:
+        return
+    a, b, c, d = (int(x) for x in mine.split('.'))
+    mask = (0xffffffff << (32 - plen)) & 0xffffffff
+    bc = ((a << 24 | b << 16 | c << 8 | d) & mask) | (~mask & 0xffffffff)
+    try:
+        k.sendto(f'HBD0 {mine} {wlan_mac("wlan1")}'.encode(), ('.'.join(str(bc >> i & 255) for i in (24, 16, 8, 0)), BEACON))
+    except OSError:
+        pass
+    for _ in range(32):
+        try:
+            data, (src, _p) = k.recvfrom(128)
+        except OSError:
+            break
+        p = data.decode(errors='replace').lower().split()
+        if len(p) == 3 and p[0] == 'hbd0' and p[1] == src and src != mine and same_net(src, mine, plen) and re.fullmatch(r'([0-9a-f]{2}:){5}[0-9a-f]{2}', p[2]) and (p[2] in SEEN or len(SEEN) < 32):
+            if p[2] not in SEEN:
+                log(f'짝 무선 주소 들음: {src} {p[2]}')
+            SEEN[p[2]] = time.monotonic()
+        elif len(p) == 3 and p[0] == 'hbd2' and p[1] == src and src != mine and same_net(src, mine, plen) and re.fullmatch(r'([0-9a-f]{2}:){5}[0-9a-f]{2}', p[2]) and (src in ASK or len(ASK) < 8):
+            if src not in ASK:
+                log(f'와이파이가 하나뿐인 짝: {src} {p[2]} → 이 기기가 방장을 맡음')
+            ASK[src] = [p[2], time.monotonic()]
+    if offer:
+        offer_one(k, mine, offer, None)
+
+
+def offer_one(k, mine, offer, allowed):
+    if k and offer:
+        for ip, (m, t) in ASK.items():
+            if allowed is not None and m not in allowed:
+                continue
+            if time.monotonic() - t < ASK_LIVE:
+                try:
+                    k.sendto(f'HBD3 {mine} {wlan_mac("wlan1")} {offer}'.encode(), (ip, BEACON))
+                except OSError:
+                    pass
 
 
 def chan(freq):
@@ -191,14 +265,10 @@ def procs(name, needle):
 def radio_down():
     for pf in ('hostapd.pid', 'wpa.pid'):
         try:
-            os.kill(int(open(f'{D}/{pf}').read()), signal.SIGTERM)
-        except (OSError, ValueError):
-            pass
-        try:
             os.remove(f'{D}/{pf}')
         except OSError:
             pass
-    # pid 파일이 없어진 경우만: 실행 파일 이름과 우리 설정 파일 인자로 정확히 찾음(pkill -f 는 다른 셸 명령 줄까지 맞아서 안 씀)
+    # 오래된 pid로 집 와이파이 도우미를 잘못 끄지 않도록 실행 파일 이름과 우리 설정 파일 인자로 정확히 찾음(pkill -f 는 다른 셸 명령 줄까지 맞아서 안 씀)
     for p in procs('hostapd', f'{D}/hostapd.conf') + procs('wpa_supplicant', f'{D}/wpa.conf'):
         try:
             os.kill(p, signal.SIGTERM)
@@ -233,29 +303,49 @@ def ap_up(freq):
 
 def ap_acl_refresh(known):
     for m in family_wlan1_macs() - known:
-        sh(f'hostapd_cli -p {D}/hapd_ctrl accept_acl ADD_MAC {m}')
+        result = sh(f'hostapd_cli -p {D}/hapd_ctrl accept_acl ADD_MAC {m}')
+        if result.returncode or 'OK' not in result.stdout.split():
+            continue   # 실제로 허용될 때까지 다음 주기에 다시 시도
         known.add(m)
         log(f'방장 받는 주소 더함 {m}')
 
 
 def my_sta_ip():
-    b = int(wlan_mac('wlan0').split(':')[-1], 16)
+    mac = wlan_mac('wlan0')
+    if not la(mac):
+        return None
+    b = int(mac.split(':')[-1], 16)
     return f'{NET}.{2 + b % 250}'
 
 
-def sta_up(freq):
+def sta_conf(freq, macs):
+    """붙어도 되는 방장 = 같은 집 와이파이에서 본 기기들뿐. 아직 하나도 못 봤으면 아무 데도 안 붙게 내 주소를 적어 둠"""
     conf = (f'ctrl_interface={D}/wpa_ctrl\n'
             'network={\n'
             f'\tssid="{SSID}"\n\tscan_ssid=1\n\tkey_mgmt=NONE\n\tscan_freq={freq}\n\tfreq_list={freq}\n'
-            '\tbssid_whitelist=' + ' '.join(f'{la(o + ":00:00:00")}/ff:ff:ff:00:00:00' for o in FAMILY_OUI) + '\n}\n')
+            '\tbssid_whitelist=' + ' '.join(sorted(macs) or [la(wlan_mac('wlan0'))]) + '\n}\n')
     open(f'{D}/wpa.conf', 'w').write(conf)
+
+
+def sta_up(freq, macs):
+    sta_conf(freq, macs)
     sh('ip link set wlan1 up', check=True)
     r = sh(f'wpa_supplicant -B -D nl80211 -i wlan1 -c {D}/wpa.conf -P {D}/wpa.pid -f {D}/wpa.log')
     if r.returncode:
         log('손님 켜기 실패: ' + r.stderr[:300])
         return False
-    log(f'손님 켬: 짝 방장 찾는 중 ({freq}MHz)')
+    log(f'손님 켬: 방장 찾는 중 ({freq}MHz), 붙어도 되는 주소 {len(macs)}개')
     return True
+
+
+def sta_refresh(freq, known):
+    """아직 못 붙었는데 새로 보인 기기가 있으면 목록을 새로 넣고 다시 찾게 함"""
+    new = family_wlan1_macs() - known
+    if new:
+        known |= new
+        sta_conf(freq, known)
+        sh(f'wpa_cli -p {D}/wpa_ctrl -i wlan1 reconfigure')
+        log(f'붙어도 되는 주소 더함 {len(new)}개')
 
 
 def sta_linked():
@@ -266,7 +356,7 @@ def sta_linked():
 # ── 길 ──
 def route(peer, mine, on):
     if on:
-        sh(f'ip route replace {peer}/32 dev wlan1 src {mine}', check=True)
+        return sh(f'ip route replace {peer}/32 dev wlan1 src {mine}', check=True).returncode == 0
     else:
         sh(f'ip route del {peer}/32 dev wlan1')
 
@@ -291,13 +381,16 @@ def daemon(role):
     up_freq = None
     known_acl = set()
     sock = None
+    bsock = None
     last_hello = 0.0
-    myip10 = f'{NET}.1' if role == 'ap' else my_sta_ip()
+    act = role            # 무선에서 맡은 일. 와이파이가 하나뿐인 짝이 있으면 게임의 손님이어도 방장(ap)을 맡음
+    myip10 = None
     name = socket.gethostname()
     next_house = 0.0
     linked = role == 'ap'
     mine = plen = None
     try:
+        bsock = beacon_socket()
         fw_up()
         while not stop['v']:
             now = time.monotonic()
@@ -309,14 +402,28 @@ def daemon(role):
                         log('집 와이파이 없음 → 쉼')
                         for p in list(peers):
                             route(p, '', False); fw_allow(p, False)
-                        peers.clear(); radio_down(); up_freq = None; linked = role == 'ap'
+                        peers.clear(); radio_down(); up_freq = None; linked = act == 'ap'
                         if sock:
                             sock.close(); sock = None
                     time.sleep(1)
                     continue
+                if (mine, plen) != h[:2]:
+                    # DHCP can change the source address without changing the channel.
+                    for peer in list(peers):
+                        route(peer, mine, False)
+                        fw_allow(peer, False)
+                    peers.clear()
+                    ASK.clear()
+                    SEEN.clear()
                 mine, plen, freq = h
-                if up_freq != freq:                    # 처음, 또는 공유기가 채널을 바꿈 → 같은 채널로 다시
-                    if up_freq:
+                beacon(bsock, mine, plen)
+                for ip in [i for i, v in ASK.items() if now - v[1] > ASK_LIVE and i not in peers]:
+                    del ASK[ip]
+                want = 'ap' if role == 'ap' or (ASK and not (act == 'sta' and linked)) else role
+                if up_freq != freq or want != act:     # 처음, 또는 공유기가 채널을 바꿈 → 같은 채널로 다시 · 맡은 일이 바뀜
+                    if up_freq == freq:
+                        log(f'맡은 일 바뀜 {act} → {want}')
+                    elif up_freq:
                         log(f'채널 바뀜 {up_freq} → {freq}MHz → 다시 켬')
                     for p in list(peers):
                         route(p, mine, False); fw_allow(p, False)
@@ -324,13 +431,21 @@ def daemon(role):
                     if sock:
                         sock.close(); sock = None
                     radio_down()
-                    linked = role == 'ap'
-                    if not (ap_up(freq) if role == 'ap' else sta_up(freq)):
+                    act = want
+                    myip10 = f'{NET}.1' if act == 'ap' else my_sta_ip()
+                    up_freq = None
+                    linked = act == 'ap'
+                    if not myip10:
+                        next_house = time.monotonic() + 5
+                        continue
+                    known_acl = family_wlan1_macs()
+                    if not (ap_up(freq) if act == 'ap' else sta_up(freq, known_acl)):
                         next_house = time.monotonic() + 5
                         continue
                     up_freq = freq
-                    known_acl = set(open(f'{D}/accept_mac').read().split()) if role == 'ap' else set()
-                if role == 'sta':
+                    if act == 'ap':
+                        known_acl = set(open(f'{D}/accept_mac').read().split())
+                if act == 'sta':
                     b = sta_linked()
                     if not b:
                         if linked or peers:
@@ -339,6 +454,7 @@ def daemon(role):
                             route(p, mine, False); fw_allow(p, False)
                         peers.clear()
                         linked = False
+                        sta_refresh(freq, known_acl)
                     else:
                         if not linked:
                             sh(f'ip addr replace {myip10}/24 dev wlan1', check=True)
@@ -346,6 +462,7 @@ def daemon(role):
                         linked = True
                 else:
                     ap_acl_refresh(known_acl)
+                    offer_one(bsock, mine, up_freq, known_acl)
             if not up_freq or not linked:
                 time.sleep(0.2)
                 continue
@@ -366,6 +483,8 @@ def daemon(role):
             if now - last_hello >= HELLO_EVERY:
                 try:
                     sock.sendto(f'HBD1 {mine} {role} {name}'.encode(), (f'{NET}.255', PORT))
+                    if ASK:                            # 와이파이가 하나뿐인 짝은 에뮬이 PORT 를 이미 쓰고 있어 다른 번호로 들음
+                        sock.sendto(f'HBD1 {mine} {role} {name}'.encode(), (f'{NET}.255', PORT_ONE))
                 except OSError:
                     pass
                 last_hello = now
@@ -375,9 +494,18 @@ def daemon(role):
                 if len(p) >= 4 and p[0] == 'HBD1' and src != myip10 and src.startswith(NET + '.'):
                     peer = p[1]
                     if re.fullmatch(r'\d+\.\d+\.\d+\.\d+', peer) and peer != mine and same_net(peer, mine, plen):
+                        if p[2] == 'one':
+                            req = ASK.get(peer)
+                            if not req or src != f'{NET}.{2 + int(req[0][-2:], 16) % 250}':
+                                continue
+                            req[1] = time.monotonic()
+                        elif p[2] not in ('ap', 'sta'):
+                            continue
                         if peer not in peers:
                             fw_allow(peer, True)
-                            route(peer, mine, True)
+                            if not route(peer, mine, True):
+                                fw_allow(peer, False)
+                                continue
                             log(f'직접 연결: {p[3]} ({peer}, {src}) → 이 기기로 가는 길을 직접으로')
                         peers[peer] = [src, time.monotonic(), p[3]]
             except socket.timeout:
@@ -385,7 +513,7 @@ def daemon(role):
             except OSError:
                 pass
             for peer, (src, seen, nm) in list(peers.items()):
-                if time.monotonic() - seen > PEER_GONE:
+                if time.monotonic() - seen > (3.0 if peer in ASK else PEER_GONE):
                     route(peer, mine, False)
                     fw_allow(peer, False)
                     del peers[peer]
@@ -394,8 +522,9 @@ def daemon(role):
         log(f'오류: {e!r}')
     finally:
         try:
-            if sock:
-                sock.close()
+            for k in (sock, bsock):
+                if k:
+                    k.close()
         except OSError:
             pass
         clean_all()
@@ -410,8 +539,11 @@ def daemon(role):
 def running():
     try:
         pid = int(open(PIDF).read())
+        if pid <= 1:
+            return None, None
         os.kill(pid, 0)
-        if b'hb_direct.py' not in open(f'/proc/{pid}/cmdline', 'rb').read():   # (12/29) 강제로 꺼진 데몬의 번호를 다른 프로그램이 다시 씀
+        args = open(f'/proc/{pid}/cmdline', 'rb').read().split(b'\0')
+        if b'_daemon' not in args or not any(os.path.basename(a) == b'hb_direct.py' for a in args):   # (12/29) 강제로 꺼진 데몬의 번호를 다른 프로그램이 다시 씀
             return None, None
         return pid, open(ROLEF).read().strip()
     except (OSError, ValueError):
@@ -425,12 +557,26 @@ def wlan1_up():
         return False
 
 
+def clear_stale_role():
+    # SIGKILL cannot run daemon's finally. A stale role blocks Wi-Fi recovery.
+    if running()[0] is None:
+        for name in (ROLEF, PIDF):
+            try:
+                os.unlink(name)
+            except FileNotFoundError:
+                pass
+
+
 def stop_daemon():
     pid, _ = running()
     if not pid and not os.path.exists(f'{D}/fw_on') and not wlan1_up():
+        clear_stale_role()
         return
     if pid:
-        os.kill(pid, signal.SIGTERM)
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
         for _ in range(40):
             time.sleep(0.1)
             try:
@@ -438,8 +584,13 @@ def stop_daemon():
             except OSError:
                 break
         else:
-            os.kill(pid, signal.SIGKILL)
+            if running()[0] == pid:
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
     clean_all()
+    clear_stale_role()
 
 
 def start(role):

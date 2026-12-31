@@ -1,0 +1,80 @@
+Mega System 32 games keep 1 MB in a state instead of 3 MB
+
+Netplay writes a state every frame and reads one back whenever the other side's buttons came late. 0023 added work
+buffers of the video code to the states of these games (tetrisp, bbbxing, desertwr, p47acesa, gratia, gametngk):
+the list of tiles and sprites of the frame, their priorities and the pens. They are all made anew from the video RAM
+before they are read, so they need not be kept.
+
+- src/vidhrdw/ms32_vidhrdw.c no longer registers them.
+- src/state.c: memory that a driver has registered already, whole, is not taken in a second time by
+  state_extra_data(). The video RAM of these games was in the state twice.
+- The version string is hb19. The states of these six games do not open in hb17, nor the other way round. The
+  states of all other games are the same as in hb17, only the fingerprint of the build in them changes.
+
+3,010,951 -> 999,263 bytes. On an RK3568 a save goes from 3.67 to 3.03 ms and a load from 5.52 to 4.36 ms (tetrisp).
+
+diff --git a/src/mame2003/mame2003.c b/src/mame2003/mame2003.c
+index dad897c..6b17bff 100644
+--- a/src/mame2003/mame2003.c
++++ b/src/mame2003/mame2003.c
+@@ -178,9 +178,9 @@ void retro_get_system_info(struct retro_system_info *info)
+ #define GIT_VERSION ""
+ #endif
+ #ifdef __ANDROID__	/* another build: a state brings only a part of the timers across (see timer.c) */
+-  info->library_version = GIT_VERSION "-hb17 Android";
++  info->library_version = GIT_VERSION "-hb19 Android";
+ #else
+-  info->library_version = GIT_VERSION "-hb17";
++  info->library_version = GIT_VERSION "-hb19";
+ #endif
+   info->valid_extensions = "zip";
+   info->need_fullpath = true;
+diff --git a/src/state.c b/src/state.c
+index b440198..9e98c5b 100644
+--- a/src/state.c
++++ b/src/state.c
+@@ -971,8 +971,20 @@ static void extra_postload(void)
+ 		memset(extra_dirty[i].data, extra_dirty[i].value, extra_dirty[i].size);
+ }
+ 
++/* the driver has registered all of this memory itself */
++static int extra_registered(const UINT8 *p, size_t size)
++{
++	UINT32 n;
++	const ss_entry *e = extra_find_block(p, &n, 0);
++
++	return e && p + size <= (const UINT8 *)e->data + ss_size[e->type] * e->size;
++}
++
+ void state_extra_data(const char *module, const char *name, void *data, size_t size)
+ {
++	/* once is enough: every state of a netplay session copies it all again */
++	if (extra_added && extra_registered(data, size))
++		return;
+ 	state_save_register_UINT8(extra_module(module), 0, name, data, size);
+ }
+ 
+diff --git a/src/vidhrdw/ms32_vidhrdw.c b/src/vidhrdw/ms32_vidhrdw.c
+index f11371b..9e50f1a 100644
+--- a/src/vidhrdw/ms32_vidhrdw.c
++++ b/src/vidhrdw/ms32_vidhrdw.c
+@@ -1084,17 +1084,9 @@ void state_extra_vidhrdw_ms32_vidhrdw(void)
+ 	STATE_EXTRA(bgram_mem);
+ 	STATE_EXTRA(road_vram_mem);
+ 	STATE_EXTRA(road_lineram_mem);
+-	STATE_EXTRA_RAM(buf_tiles, MS32_BUF_W * MS32_BUF_H * sizeof(UINT16));
+-	STATE_EXTRA_RAM(buf_tilepri, MS32_BUF_W * MS32_BUF_H);
+-	STATE_EXTRA_RAM(buf_spr, MS32_BUF_W * MS32_BUF_H * sizeof(UINT16));
+-	STATE_EXTRA_RAM(buf_sprpri, MS32_BUF_W * MS32_BUF_H);
+-	STATE_EXTRA(spr_row_used);
+-	STATE_EXTRA(pens);
++	/* the work buffers are cleared and drawn again in every VIDEO_UPDATE, and the pens come from
++	   the palette RAM: they made the state 3.5 times as large */
+ 	STATE_DIRTY(ms32_palette_dirty);
+ 	STATE_EXTRA(ms32_is_f1superb);
+-	STATE_EXTRA_RAM(buf_layer_tx, MS32_BUF_W * MS32_BUF_H * sizeof(UINT16));
+-	STATE_EXTRA_RAM(buf_layer_bg, MS32_BUF_W * MS32_BUF_H * sizeof(UINT16));
+-	STATE_EXTRA_RAM(buf_layer_road, MS32_BUF_W * MS32_BUF_H * sizeof(UINT16));
+-	STATE_EXTRA_RAM(buf_layer_roz, MS32_BUF_W * MS32_BUF_H * sizeof(UINT16));
+ }
+ /* --- end of generated save state block --- */

@@ -1,0 +1,115 @@
+Restore the audio history and early boot state of five arcade families
+
+Use the existing rollback layout for ordinary libretro saves in these drivers.
+This includes the sound chip carry, watchdog, input counters and EEPROM where
+applicable, without enabling netplay or changing the live high-score setting.
+Append AY filter and YMZ interpolation history only for the boards using them.
+FindStateLayout still probes the previous normal and netplay sizes. An older
+save has no record of the missing samples, so start those tails at silence.
+
+--- a/src/burn/snd/ay8910.c
++++ b/src/burn/snd/ay8910.c
+@@ -999,6 +999,18 @@
+ 	return 0;
+ }
+ 
++void AY8910ScanFilter(INT32 nAction)
++{
++	if (nAction & ACB_OLD_LAYOUT) {
++		if (nAction & ACB_WRITE) ay_lastin_r = ay_lastout_r = ay_lastin_l = ay_lastout_l = 0;
++		return;
++	}
++	SCAN_VAR(ay_lastin_r);
++	SCAN_VAR(ay_lastout_r);
++	SCAN_VAR(ay_lastin_l);
++	SCAN_VAR(ay_lastout_l);
++}
++
+ void AY8910Scan(INT32 nAction, INT32* pnMin)
+ {
+ 	struct BurnArea ba;
+--- a/src/burn/snd/ymz280b.cpp
++++ b/src/burn/snd/ymz280b.cpp
+@@ -100,6 +100,29 @@
+ 	rate /= nYMZ280BSampleRate * 3;
+ 
+ 	YMZ280BChannelInfo[nChannel].nSampleSize = (UINT32)rate;
++}
++
++// The cubic mixer uses the last four samples at the saved cursor.
++// A new note starts at index 1, so index 0 must survive retriggering too.
++void YMZ280BScanHistory(INT32 nAction)
++{
++	for (INT32 j = 0; j < 8; ++j) {
++		INT32 &pos = YMZ280BChannelInfo[j].nBufPos;
++		if ((nAction & ACB_WRITE) && (pos < 1 || pos > 0xff0)) pos = 4;
++		const INT32 start = (pos >= 4 && pos <= 0xff0) ? pos - 4 : 0;
++		INT32 history[5] = { 0 };
++		if (!(nAction & ACB_OLD_LAYOUT)) {
++			if (nAction & ACB_READ) {
++				history[0] = YMZ280BChannelData[j][0];
++				memcpy(history + 1, YMZ280BChannelData[j] + start, 4 * sizeof(INT32));
++			}
++			SCAN_VAR(history);
++		}
++		if (nAction & ACB_WRITE) {
++			YMZ280BChannelData[j][0] = history[0];
++			memcpy(YMZ280BChannelData[j] + start, history + 1, 4 * sizeof(INT32));
++		}
++	}
+ }
+ 
+ void YMZ280BScan(INT32 , INT32 *)
+--- a/src/burner/libretro/retro_memory.cpp
++++ b/src/burner/libretro/retro_memory.cpp
+@@ -275,6 +275,17 @@
+ 	return 0;
+ }
+ 
++extern "C" void AY8910ScanFilter(INT32 nAction);
++#ifndef SUBSET
++void YMZ280BScanHistory(INT32 nAction);
++#endif
++
++static const char *StateFamily()
++{
++	const char *parent = BurnDrvGetTextA(DRV_PARENT);
++	return parent && *parent ? parent : BurnDrvGetTextA(DRV_NAME);
++}
++
+ static INT32 LibretroAreaScan(INT32 nAction)
+ {
+ 	nStateTmpLen[nSavestateContext] = 0;
+@@ -300,6 +311,16 @@
+ 	// Frames may be run again with other inputs in these contexts, so how long a coin has been held must follow the state
+ 	if (nAction & (ACB_RUNAHEAD | ACB_2RUNAHEAD | ACB_NET_OPT))
+ 		SCAN_VAR(nCoinHoldCounter);
++
++	// Keep the old payload intact. ACB_OLD_LAYOUT reads it without these tails.
++	const char *family = StateFamily();
++	if (!(nAction & ACB_FRAME_REPLAY)) nAction |= ACB_OLD_LAYOUT;
++	if (!strcmp(family, "matmania"))
++		AY8910ScanFilter(nAction);
++#ifndef SUBSET
++	if (!strcmp(family, "tetrisp2"))
++		YMZ280BScanHistory(nAction);
++#endif
+ 
+ 	return 0;
+ }
+@@ -344,6 +365,15 @@
+ 			nAction |= ACB_NET_OPT;
+ 		}
+ 	}
++
++	// Rewind uses normal saves too. Select the full replay layout without
++	// switching on netplay. FindStateLayout also probes the old flags (0).
++	if (nSavestateContext == RETRO_SAVESTATE_CONTEXT_NORMAL) {
++		const char *family = StateFamily();
++		if (!strcmp(family, "maniach") || !strcmp(family, "matmania") ||
++		    !strcmp(family, "tetrisp2") || !strcmp(family, "cbombers") || !strcmp(family, "undrfire"))
++			nAction |= ACB_NET_OPT;
++	}
+ }
+ 
+ // Sizes that the frontend has been told in this session. The size of a few games changes a little while they run,

@@ -1,0 +1,165 @@
+invaders: no pointers in the states
+
+The structs of the analog sound circuits hold pointers to their tables. They are put right after loading, but they are written into
+the state as they are, and an address is different in every run. So the states of two devices never match, even with the same core,
+and in netplay the whole state is sent again at every check. Take them out before writing.
+
+--- a/src/burn/drv/pre90s/d_invaders.cpp
++++ b/src/burn/drv/pre90s/d_invaders.cpp
+@@ -1594,14 +1594,14 @@
+ 	d_mixer mixer;
+ 	INT32 hit_type, missile_type, mixer_type;
+ 
+-	void relink() {
+-		sh_b3_9.info = &inv_saucer_hit_B3_9; sh_osc.info = &inv_saucer_hit_osc; sh_vco.info = &inv_saucer_hit_vco; sh_b3_10.info = &inv_saucer_hit_B3_10;
+-		ih_1sht.info = &inv_invader_hit_1sht[hit_type]; ih_d3_10.info = &inv_invader_hit_D3_10; ih_osc.info = &inv_invader_hit_osc[hit_type];
+-		ih_vco.info = &inv_invader_hit_vco; ih_d3_4.info = &inv_invader_hit_D3_4;
+-		ex_1sht.info = &inv_explosion_1sht; ex_tvca.info = &inv_explosion_tvca;
+-		mi_1sht.info = &inv_missile_1sht[missile_type]; mi_b3.info = &inv_missile_B3; mi_osc.info = &inv_missile_osc;
+-		mi_a3.info = &inv_missile_A3; mi_tvca.info = &inv_missile_tvca;
+-		mixer.info = &inv_mixer[mixer_type];
++	void relink(bool link = true) {
++		sh_b3_9.info = link ? &inv_saucer_hit_B3_9 : NULL; sh_osc.info = link ? &inv_saucer_hit_osc : NULL; sh_vco.info = link ? &inv_saucer_hit_vco : NULL; sh_b3_10.info = link ? &inv_saucer_hit_B3_10 : NULL;
++		ih_1sht.info = link ? &inv_invader_hit_1sht[hit_type] : NULL; ih_d3_10.info = link ? &inv_invader_hit_D3_10 : NULL; ih_osc.info = link ? &inv_invader_hit_osc[hit_type] : NULL;
++		ih_vco.info = link ? &inv_invader_hit_vco : NULL; ih_d3_4.info = link ? &inv_invader_hit_D3_4 : NULL;
++		ex_1sht.info = link ? &inv_explosion_1sht : NULL; ex_tvca.info = link ? &inv_explosion_tvca : NULL;
++		mi_1sht.info = link ? &inv_missile_1sht[missile_type] : NULL; mi_b3.info = link ? &inv_missile_B3 : NULL; mi_osc.info = link ? &inv_missile_osc : NULL;
++		mi_a3.info = link ? &inv_missile_A3 : NULL; mi_tvca.info = link ? &inv_missile_tvca : NULL;
++		mixer.info = link ? &inv_mixer[mixer_type] : NULL;
+ 	}
+ 
+ 	void reset(INT32 hit_type_, INT32 missile_type_, INT32 mixer_type_) {
+@@ -1777,16 +1777,16 @@
+ 	pol.vr1 = 0.80; pol.vr2 = 0.70; pol.vr3 = 0.90 * 0.5376;
+ }
+ 
+-static void polaris_relink()
++static void polaris_relink(bool link = true)
+ {
+-	pol.music_filt.info = &polaris_music_filt;
+-	pol.sonar_vco.info = &polaris_sonar_vco; pol.sonar_tvca.info = &polaris_sonar_tvca;
+-	pol.noise_lo_filt.info = &polaris_nol_filt; pol.noise_hi_filt.info = &polaris_noh_filt;
+-	pol.shot_tvca.info = &polaris_shot_tvca; pol.shiphit_tvca.info = &polaris_shiphit_tvca;
+-	pol.boat_mod.info = &polaris_boat_mod; pol.boat_vco.info = &polaris_boat_vco;
+-	pol.exp_tvca.info = &polaris_exp_tvca; pol.plane_int.info = &polaris_plane_integrate;
+-	pol.plane_vco.info = &polaris_plane_vco; pol.hit_tvca.info = &polaris_hit_tvca;
+-	pol.mix_vr1.info = &polaris_mixer_vr1; pol.mix_vr2.info = &polaris_mixer_vr2; pol.mix_vr4.info = &polaris_mixer_vr4;
++	pol.music_filt.info = link ? &polaris_music_filt : NULL;
++	pol.sonar_vco.info = link ? &polaris_sonar_vco : NULL; pol.sonar_tvca.info = link ? &polaris_sonar_tvca : NULL;
++	pol.noise_lo_filt.info = link ? &polaris_nol_filt : NULL; pol.noise_hi_filt.info = link ? &polaris_noh_filt : NULL;
++	pol.shot_tvca.info = link ? &polaris_shot_tvca : NULL; pol.shiphit_tvca.info = link ? &polaris_shiphit_tvca : NULL;
++	pol.boat_mod.info = link ? &polaris_boat_mod : NULL; pol.boat_vco.info = link ? &polaris_boat_vco : NULL;
++	pol.exp_tvca.info = link ? &polaris_exp_tvca : NULL; pol.plane_int.info = link ? &polaris_plane_integrate : NULL;
++	pol.plane_vco.info = link ? &polaris_plane_vco : NULL; pol.hit_tvca.info = link ? &polaris_hit_tvca : NULL;
++	pol.mix_vr1.info = link ? &polaris_mixer_vr1 : NULL; pol.mix_vr2.info = link ? &polaris_mixer_vr2 : NULL; pol.mix_vr4.info = link ? &polaris_mixer_vr4 : NULL;
+ }
+ 
+ static double polaris_sound_step()
+@@ -2049,12 +2049,12 @@
+ 	bh.tone.reset(&boothill_tone_tvca);
+ }
+ 
+-static void boothill_sound_relink()
++static void boothill_sound_relink(bool link = true)
+ {
+-	bh.ls.info = &boothill_shot_tvca; bh.rs.info = &boothill_shot_tvca;
+-	bh.lh.info = &boothill_hit_tvca;  bh.rh.info = &boothill_hit_tvca;
+-	bh.lmix.info = &boothill_l_mixer; bh.rmix.info = &boothill_r_mixer;
+-	bh.tone.tvca.info = &boothill_tone_tvca;
++	bh.ls.info = link ? &boothill_shot_tvca : NULL; bh.rs.info = link ? &boothill_shot_tvca : NULL;
++	bh.lh.info = link ? &boothill_hit_tvca : NULL;  bh.rh.info = link ? &boothill_hit_tvca : NULL;
++	bh.lmix.info = link ? &boothill_l_mixer : NULL; bh.rmix.info = link ? &boothill_r_mixer : NULL;
++	bh.tone.tvca.info = link ? &boothill_tone_tvca : NULL;
+ }
+ 
+ static void boothill_sound_step(double *l, double *r)
+@@ -2087,9 +2087,9 @@
+ 	mwmus.enable = 1;
+ }
+ 
+-static void mwmusic_sound_relink()
++static void mwmusic_sound_relink(bool link = true)
+ {
+-	mwmus.tone.tvca.info = &midway_music_tvca;
++	mwmus.tone.tvca.info = link ? &midway_music_tvca : NULL;
+ }
+ 
+ static double mwmusic_sound_step()
+@@ -2604,19 +2604,19 @@
+ 	d_mixer mix;
+ } sec;
+ 
+-static void spcenctr_sound_relink()
++static void spcenctr_sound_relink(bool link = true)
+ {
+-	sec.es_e1.info = &spcenctr_enemy_shot_E1;
+-	sec.es_osc.info = &spcenctr_enemy_shot_osc;
+-	sec.es_d1.info = &spcenctr_enemy_shot_D1;
+-	sec.ps_1sht.info = &spcenctr_player_shot_1sht;
+-	sec.ps_e1.info = &spcenctr_player_shot_E1;
+-	sec.ps_osc.info = &spcenctr_player_shot_osc;
+-	sec.ps_c1.info = &spcenctr_player_shot_C1;
+-	sec.ps_tvca.info = &spcenctr_player_shot_tvca;
+-	sec.crash_tvca.info = &spcenctr_crash_tvca;
+-	sec.exp_tvca.info = &spcenctr_explosion_tvca;
+-	sec.mix.info = &spcenctr_mixer;
++	sec.es_e1.info = link ? &spcenctr_enemy_shot_E1 : NULL;
++	sec.es_osc.info = link ? &spcenctr_enemy_shot_osc : NULL;
++	sec.es_d1.info = link ? &spcenctr_enemy_shot_D1 : NULL;
++	sec.ps_1sht.info = link ? &spcenctr_player_shot_1sht : NULL;
++	sec.ps_e1.info = link ? &spcenctr_player_shot_E1 : NULL;
++	sec.ps_osc.info = link ? &spcenctr_player_shot_osc : NULL;
++	sec.ps_c1.info = link ? &spcenctr_player_shot_C1 : NULL;
++	sec.ps_tvca.info = link ? &spcenctr_player_shot_tvca : NULL;
++	sec.crash_tvca.info = link ? &spcenctr_crash_tvca : NULL;
++	sec.exp_tvca.info = link ? &spcenctr_explosion_tvca : NULL;
++	sec.mix.info = link ? &spcenctr_mixer : NULL;
+ }
+ 
+ static void spcenctr_sound_reset()
+@@ -2977,18 +2977,19 @@
+ 	}
+ }
+ 
+-static void sound_relink()
++// link = false takes the pointers out: they differ from one run to the next and must not get into a state
++static void sound_relink(bool link = true)
+ {
+-	if (inv_extra) inv_board[0].relink();
++	if (inv_extra) inv_board[0].relink(link);
+ 
+ 	switch (cfg->sound)
+ 	{
+-		case SND_INVADERS:	inv_board[0].relink(); break;
+-		case SND_INVAD2CT:	inv_board[0].relink(); inv_board[1].relink(); break;
+-		case SND_POLARIS:	polaris_relink(); break;
+-		case SND_BOOTHILL:	boothill_sound_relink(); break;
+-		case SND_MWMUSIC:	mwmusic_sound_relink(); break;
+-		case SND_SPCENCTR:	spcenctr_sound_relink(); break;
++		case SND_INVADERS:	inv_board[0].relink(link); break;
++		case SND_INVAD2CT:	inv_board[0].relink(link); inv_board[1].relink(link); break;
++		case SND_POLARIS:	polaris_relink(link); break;
++		case SND_BOOTHILL:	boothill_sound_relink(link); break;
++		case SND_MWMUSIC:	mwmusic_sound_relink(link); break;
++		case SND_SPCENCTR:	spcenctr_sound_relink(link); break;
+ 	}
+ }
+ 
+@@ -5324,6 +5325,7 @@
+ 
+ 		// analog sound circuits (the structs hold pointers to their const component tables,
+ 		// those get re-linked after loading a state)
++		if (nAction & ACB_READ) sound_relink(false);
+ 		SCAN_VAR(bitdac);
+ 		switch (cfg->sound) {
+ 			case SND_INVADERS:
+@@ -5356,8 +5358,8 @@
+ 			case SND_SPCENCTR:	SCAN_VAR(sec); SCAN_VAR(spcenctr_strobe_phase); break;
+ 		}
+ 
++		sound_relink();
+ 		if (nAction & ACB_WRITE) {
+-			sound_relink();
+ 
+ 			if (cfg->out == seawolf_out) {	// restore the artwork lamps
+ 				seawolf_explosion_lamp_w(mw_lamps[0]);

@@ -76,6 +76,9 @@ export XDG_CONFIG_HOME=/userdata/system/configs XDG_RUNTIME_DIR=/var/run
 export DSPERATE_MP_HORIZON=1 DSPERATE_MP_TIMEOUT_MS=400
 # 시험용(10/13): /tmp/hb_dsfps 파일이 있으면 1초마다 속도 기록을 로그에 씀(DS_FPS). 램 파일이라 껐다 켜면 없어짐
 [ -e /tmp/hb_dsfps ] && export DS_FPS=1
+# (2026-12-29): 세로 패널(RG28XX 480x640)은 그림을 왼쪽으로 눕혀 그림
+HBM=$(fbset 2>/dev/null | sed -n 's/.*geometry \([0-9]*\) \([0-9]*\) .*/\1x\2/p')
+[ -n "$HBM" ] && [ "${HBM%x*}" -lt "${HBM#*x}" ] 2>/dev/null && export DS_ROTATE=${HB_DSP_ROT:-270}
 NL='
 '
 export SDL_GAMECONTROLLERCONFIG="${SDL_GAMECONTROLLERCONFIG:+$SDL_GAMECONTROLLERCONFIG$NL}$(cat $D/gamecontrollerdb_rg35xx.txt)"
@@ -116,7 +119,7 @@ P=$!
 #   게임 데이터만 공유기를 안 거치고 오감(집 공유기가 몇 초마다 멈춰서). DSperate 가 끝나면 원래대로. 끄기: /userdata/system/claude/hb_direct.off
 #   (11/23) 게임 훅이 pkill -f 대신 번호로 끄므로 띄운 번호를 /tmp/hb_hook_pids/direct_dsp 에 적음 — 지킴: 강제로 꺼진 판의 감시가 다음 게임에 안 남게.
 #   예전 한 줄(a && b && setsid … &)은 && 줄 통째가 뒤로 가서 $! 가 감시 번호가 아님 → if 로 나눠 setsid 줄만 뒤로.
-if [ ${#ARGS[@]} -gt 0 ] && [ -f /userdata/system/claude/hb_direct.py ]; then
+if [[ " ${ARGS[*]} " == *" --netplay "* ]] && [ -f /userdata/system/claude/hb_direct.py ]; then
   setsid nohup python3 /userdata/system/claude/hb_direct.py watch-dsperate $P $LOG > /dev/null 2>&1 < /dev/null &
   mkdir -p /tmp/hb_hook_pids 2>/dev/null; echo $! > /tmp/hb_hook_pids/direct_dsp
 fi
@@ -129,7 +132,7 @@ RC=0
 while :; do wait $P; RC=$?; kill -0 $P 2>/dev/null || break; done
 echo "== $(date '+%T') exit $RC" >> $LOG
 # 화면 버퍼 되돌리기(위 FBV). 켜기 전부터 3장이었으면(이 고침 전에 남은 것) 화면 높이 x2(ES 기본 2장)로
-FBY=$(sed -n 's/^[^:]*:[0-9]*x\([0-9]*\).*/\1/p' $FB/modes 2>/dev/null | head -n1)
+FBY=${HBM#*x}
 [ -n "$FBY" ] && [ "${FBV#*,}" -gt $((FBY*2)) ] 2>/dev/null && FBV="${FBV%,*},$((FBY*2))"
 if [ -n "$FBV" ] && [ "$(cat $FB/virtual_size 2>/dev/null)" != "$FBV" ]; then
   echo 0,0 > $FB/pan 2>/dev/null; echo "$FBV" > $FB/virtual_size 2>/dev/null

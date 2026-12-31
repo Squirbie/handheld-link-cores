@@ -1,0 +1,90 @@
+Very wide sprites wrote past the block buffer
+
+The NEON renderer sets up a row of a 16-bit sprite in one go. A sprite wider than the buffer (garbage
+commands, for example while a game is starting) wrote past its end. Such a sprite is now drawn in columns,
+and the mask of texture pages stops at the sixteenth page. Upstream fix, libretro/pcsx_rearmed 6abb64e.
+
+diff --git a/plugins/gpu_neon/psx_gpu/psx_gpu.c b/plugins/gpu_neon/psx_gpu/psx_gpu.c
+--- a/plugins/gpu_neon/psx_gpu/psx_gpu.c
++++ b/plugins/gpu_neon/psx_gpu/psx_gpu.c
+@@ -216,8 +216,8 @@
+   if(coverage_x < 0)
+     coverage_x = 0;
+ 
+-  if(coverage_x > 31)
+-    coverage_x = 31;
++  if(coverage_x > 15) // 16 texture pages across
++    coverage_x = 15;
+ 
+   mask_down_right = ~(0xFFFFFFFF << (coverage_x + 1)) & 0xFFFF;
+ 
+@@ -4097,9 +4097,34 @@
+   }
+ }
+ 
++// A 16bpp sprite row is set up in one go, taking (width + (u & 7) + 7) / 8
++// blocks, so split wide sprites into columns to keep a row within the block
++// buffer. Normal games are unlikely to exceed this, but we don't want to crash
++// in case of garbage commands. The width is kept a multiple of 8 so that u
++// alignment doesn't change, -2 is for the partial blocks at the edges.
++#define SPRITE_16BPP_MAX_WIDTH (8 * (MAX_BLOCKS_PER_ROW - 2))
+ 
++static void setup_sprite_16bpp_split(psx_gpu_struct *psx_gpu, s32 x, s32 y,
++ s32 u, s32 v, s32 width, s32 height, u32 color)
++{
++  const s32 w = SPRITE_16BPP_MAX_WIDTH;
++  while (unlikely(width > w))
++  {
++    setup_sprite_16bpp(psx_gpu, x, y, u, v, w, height, color);
++    x += w;
++    u = (u + w) & 0xff;
++    width -= w;
++  }
++  setup_sprite_16bpp(psx_gpu, x, y, u, v, width, height, color);
++}
++
++
+ #define setup_sprite_blocks_switch_textured(texture_mode)                      \
+-  setup_sprite_##texture_mode                                                  \
++  setup_sprite_sel_##texture_mode                                              \
++
++#define setup_sprite_sel_4bpp  setup_sprite_4bpp
++#define setup_sprite_sel_8bpp  setup_sprite_8bpp
++#define setup_sprite_sel_16bpp setup_sprite_16bpp_split
+ 
+ #define setup_sprite_blocks_switch_untextured(texture_mode)                    \
+   setup_sprite_untextured                                                      \
+diff --git a/plugins/gpu_neon/psx_gpu/psx_gpu_4x.c b/plugins/gpu_neon/psx_gpu/psx_gpu_4x.c
+--- a/plugins/gpu_neon/psx_gpu/psx_gpu_4x.c
++++ b/plugins/gpu_neon/psx_gpu/psx_gpu_4x.c
+@@ -236,8 +236,29 @@
+   setup_sprite_untextured(psx_gpu, x, y, u, v, width, height, color);
+ }
+ 
++// same as setup_sprite_16bpp_split(), but each 8 texels take 4 blocks here
++#define SPRITE_16BPP_4X_MAX_WIDTH (8 * (MAX_BLOCKS_PER_ROW / 4 - 2))
++
++static void setup_sprite_16bpp_4x_split(psx_gpu_struct *psx_gpu, s32 x, s32 y,
++ s32 u, s32 v, s32 width, s32 height, u32 color)
++{
++  const s32 w = SPRITE_16BPP_4X_MAX_WIDTH;
++  while (width > w)
++  {
++    setup_sprite_16bpp_4x(psx_gpu, x, y, u, v, w, height, color);
++    x += w * 2;
++    u = (u + w) & 0xff;
++    width -= w;
++  }
++  setup_sprite_16bpp_4x(psx_gpu, x, y, u, v, width, height, color);
++}
++
+ #define setup_sprite_blocks_switch_textured_4x(texture_mode)                   \
+-  setup_sprite_##texture_mode##_4x                                             \
++  setup_sprite_sel_##texture_mode##_4x                                         \
++
++#define setup_sprite_sel_4bpp_4x  setup_sprite_4bpp_4x
++#define setup_sprite_sel_8bpp_4x  setup_sprite_8bpp_4x
++#define setup_sprite_sel_16bpp_4x setup_sprite_16bpp_4x_split
+ 
+ #define setup_sprite_blocks_switch_untextured_4x(texture_mode)                 \
+   setup_sprite_untextured_4x                                                   \

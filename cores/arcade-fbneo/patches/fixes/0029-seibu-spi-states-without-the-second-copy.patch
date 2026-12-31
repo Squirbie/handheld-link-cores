@@ -1,0 +1,68 @@
+States of the Seibu SPI games without a second copy of the sound flash
+
+Base: libretro/FBNeo a559778bdc4566fe6fa6c27947a320200faf7778, after fixes/0028
+
+The boards of Raiden Fighters 1, 2 and Jet, Viper Phase 1, Senkyu and E Jan High School keep their sound data in two flash
+chips of 1 MB. DrvScan() calls intelflash_scan() twice, and both calls wrote the chips. A state was 4.8 MB, and 2.1 MB
+of it was the same data again. In netplay a state is made for every frame.
+
+- The chips are saved once now, and a state is 2.7 MB.
+- When a state was loaded, the region byte of the flash was written again. That repairs an interrupted flash update, but in
+  netplay the guest then had another byte than the host. It is left out while frames can be run again. A reset still does it.
+- States of older versions still load. ACB_OLD_LAYOUT and ACB_OLD_LAYOUT_2 read the chips twice, and FindStateLayout() knows
+  the old layouts of states that were saved during netplay, too.
+
+--- a/src/burn/drv/pst90s/d_seibuspi.cpp
++++ b/src/burn/drv/pst90s/d_seibuspi.cpp
+@@ -2326,6 +2326,9 @@
+ {
+ 	struct BurnArea ba;
+ 
++	// older versions saved the two 1mb flash chips twice
++	const INT32 nFlashAction = (nAction & (ACB_OLD_LAYOUT | ACB_OLD_LAYOUT_2)) ? nAction : (nAction & ~ACB_NVRAM);
++
+ 	if (pnMin) {
+ 		*pnMin = 0x029702;
+ 	}
+@@ -2344,7 +2347,7 @@
+ 
+ 		if (sound_system == 1) ZetScan(nAction);
+ 		if (sound_system == 1) BurnYMF271Scan(nAction, pnMin);
+-		if (sound_system == 1 && rom_based_z80 == 0 && has_eeprom == 0) intelflash_scan(nAction, pnMin);
++		if (sound_system == 1 && rom_based_z80 == 0 && has_eeprom == 0) intelflash_scan(nFlashAction, pnMin);
+ 		if (sound_system == 2) YMZ280BScan(nAction, pnMin);
+ 
+ 		SCAN_VAR(video_dma_length);
+@@ -2371,7 +2374,7 @@
+ 		SCAN_VAR(oki_bank);
+ 		SCAN_VAR(coin_latch);
+ 		SCAN_VAR(input_select);
+-		if (speedhack_compare && !(nAction & (ACB_OLD_LAYOUT | ACB_OLD_LAYOUT_2))) SCAN_VAR(speedhack_value); // not in the states of older versions
++		if (speedhack_compare && !(nAction & ACB_OLD_LAYOUT)) SCAN_VAR(speedhack_value); // not in the states of older versions
+ 
+ 		SCAN_VAR(nExtraCycles);
+ 	}
+@@ -2395,7 +2398,8 @@
+ 			sound_bankswitch(z80_bank);
+ 			ZetClose();
+ 			// if flash update gets interrupted, this will fix it so it can be re-flased.
+-			DrvSndROM[0][0xa00000] = DrvMainROM[0x1ffffc]; // HACK! -set flash region...
++			// not when frames are run again: the byte is in the state, and the other player still has the old one
++			if (!(nAction & (ACB_NET_OPT | ACB_RUNAHEAD | ACB_2RUNAHEAD))) DrvSndROM[0][0xa00000] = DrvMainROM[0x1ffffc]; // HACK! -set flash region...
+ 		}
+ 	}
+ 
+--- a/src/burner/libretro/retro_memory.cpp
++++ b/src/burner/libretro/retro_memory.cpp
+@@ -376,8 +376,9 @@
+ static bool FindStateLayout(INT32 &nAction, size_t size, bool warn)
+ {
+ 	const INT32 nContextFlags = ACB_RUNAHEAD | ACB_2RUNAHEAD | ACB_NET_OPT;
+-	const INT32 nLayouts[8] = { nAction & nContextFlags, 0, ACB_NET_OPT, ACB_RUNAHEAD, ACB_2RUNAHEAD, ACB_OLD_LAYOUT, ACB_OLD_LAYOUT_2, ACB_OLD_LAYOUT_YM };
+-	const INT32 nLayoutCount = ((BurnDrvGetHardwareCode() & HARDWARE_PUBLIC_MASK) == HARDWARE_SNK_NEOGEO) ? 8 : 7;
++	const INT32 nLayouts[10] = { nAction & nContextFlags, 0, ACB_NET_OPT, ACB_RUNAHEAD, ACB_2RUNAHEAD, ACB_OLD_LAYOUT, ACB_OLD_LAYOUT_2,
++		ACB_NET_OPT | ACB_OLD_LAYOUT, ACB_NET_OPT | ACB_OLD_LAYOUT_2, ACB_OLD_LAYOUT_YM };
++	const INT32 nLayoutCount = ((BurnDrvGetHardwareCode() & HARDWARE_PUBLIC_MASK) == HARDWARE_SNK_NEOGEO) ? 10 : 9;
+ 
+ 	// Almost always true, and it costs nothing (the frontend has just asked for the size)
+ 	if (size == nStateLen[nSavestateContext])

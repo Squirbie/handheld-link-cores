@@ -1,0 +1,22 @@
+Forgotten Worlds and Eco Fighters: one button did two things
+
+Base: libretro/FBNeo a559778bdc4566fe6fa6c27947a320200faf7778, after fixes/0030
+
+"Rotate (digital)" and "No Attack" of Forgotten Worlds fell on the same buttons as "Turn + (digital)" and
+"Turn - (digital)". They are on Y and X now. Eco Fighters gets "Rotate (digital)" on Y, too.
+
+--- a/src/burner/libretro/retro_input.cpp
++++ b/src/burner/libretro/retro_input.cpp
+@@ -1787,6 +1787,12 @@
+ 	) {
+ 		if (strcmp("Turn (analog)", description) == 0) {
+ 			GameInpAnalog2RetroInpAnalog(pgi, nPlayer, RETRO_DEVICE_ID_ANALOG_X, RETRO_DEVICE_INDEX_ANALOG_RIGHT, description);
++		}
++		if (strcmp("Rotate (digital)", description) == 0) {
++			GameInpDigital2RetroInpKey(pgi, nPlayer, RETRO_DEVICE_ID_JOYPAD_Y, description);
++		}
++		if (strcmp("No Attack", description) == 0) {
++			GameInpDigital2RetroInpKey(pgi, nPlayer, RETRO_DEVICE_ID_JOYPAD_X, description);
+ 		}
+ 		if (strcmp("Attack", description) == 0) {
+ 			GameInpDigital2RetroInpKey(pgi, nPlayer, RETRO_DEVICE_ID_JOYPAD_R, description);

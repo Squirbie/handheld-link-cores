@@ -1,0 +1,52 @@
+JIT: a Thumb load from the literal pool reads the right address after the pool was written to
+
+The DS rounds PC down to a multiple of four for this load. When the pool had been written to, the JIT forgot to, and
+on ARM64 it also took PC from a register that didn't hold it, so the load read from about address 0.
+Reported as melonDS-emu/melonDS#2816; the x64 line is the fix proposed there. Umberto-DEV had found the ARM64 half
+before (melonDS #2746 and #2747).
+
+diff --git a/src/ARMJIT_A64/ARMJIT_LoadStore.cpp b/src/ARMJIT_A64/ARMJIT_LoadStore.cpp
+index ecf767b..21e50d9 100644
+--- a/src/ARMJIT_A64/ARMJIT_LoadStore.cpp
++++ b/src/ARMJIT_A64/ARMJIT_LoadStore.cpp
+@@ -114,7 +114,7 @@ void Compiler::Comp_MemAccess(int rd, int rn, Op2 offset, int size, int flags)
+ 
+     if (NDS.JIT.LiteralOptimizationsEnabled() && rn == 15 && rd != 15 && offset.IsImm && !(flags & (memop_Post|memop_Store|memop_Writeback)))
+     {
+-        u32 addr = R15 + offset.Imm * ((flags & memop_SubtractOffset) ? -1 : 1);
++        u32 addr = (Thumb ? R15 & ~0x2 : R15) + offset.Imm * ((flags & memop_SubtractOffset) ? -1 : 1);
+         
+         if (Comp_MemLoadLiteral(size, flags & memop_SignExtend, rd, addr))
+             return;
+@@ -126,13 +126,16 @@ void Compiler::Comp_MemAccess(int rd, int rn, Op2 offset, int size, int flags)
+         Comp_AddCycles_CDI();
+ 
+     ARM64Reg rdMapped = MapReg(rd);
+-    ARM64Reg rnMapped = MapReg(rn);
++    ARM64Reg rnMapped;
+ 
+     if (Thumb && rn == 15)
+     {
+-        ANDI2R(W3, rnMapped, ~2);
++        // with literal optimizations R15 isn't among the instruction's source registers: no host register holds it
++        MOVI2R(W3, R15 & ~0x2);
+         rnMapped = W3;
+     }
++    else
++        rnMapped = MapReg(rn);
+ 
+     if (flags & memop_Store && flags & (memop_Post|memop_Writeback) && rd == rn)
+     {
+diff --git a/src/ARMJIT_x64/ARMJIT_LoadStore.cpp b/src/ARMJIT_x64/ARMJIT_LoadStore.cpp
+index 44770d7..8bd1b1d 100644
+--- a/src/ARMJIT_x64/ARMJIT_LoadStore.cpp
++++ b/src/ARMJIT_x64/ARMJIT_LoadStore.cpp
+@@ -121,7 +121,7 @@ void Compiler::Comp_MemAccess(int rd, int rn, const Op2& op2, int size, int flag
+ 
+     if (NDS.JIT.LiteralOptimizationsEnabled() && rn == 15 && rd != 15 && op2.IsImm && !(flags & (memop_Post|memop_Store|memop_Writeback)))
+     {
+-        u32 addr = R15 + op2.Imm * ((flags & memop_SubtractOffset) ? -1 : 1);
++        u32 addr = (Thumb ? R15 & ~0x2 : R15) + op2.Imm * ((flags & memop_SubtractOffset) ? -1 : 1);
+ 
+         if (Comp_MemLoadLiteral(size, flags & memop_SignExtend, rd, addr))
+             return;

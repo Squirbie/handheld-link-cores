@@ -19,6 +19,7 @@ hb_dsperate_run.sh 가 부른다.
 0바이트 파일은 없는 것으로 본다(덮어쓰지도, 퍼뜨리지도 않음). 카드에 쓸 때마다 fsync(exFAT 카드는 해야 리셋에도 남음).
 (12/29) 켜기 전 맞추기가 실패해(카드가 꽉 참 등) .sav 가 옛것이거나 없는 채로 켜지면, 끈 뒤 그 .sav 가 더 나아간 .dsv 를 덮었음
   → pre 가 3 을 돌려주고 post 가 그 값을 받으면 .dsv 는 그대로 두고 .sav 만 backup 으로 옮김. 꼬리만 있는 .dsv 도 없는 것으로 봄.
+(12/30) 쓰다 끊겨 잘린 쪽(칩 크기가 아니고 반대쪽보다 짧음)은 날짜가 새것이어도 멀쩡한 쪽을 덮지 않음 — 잘린 것은 backup 으로 옮김.
 """
 import glob
 import os
@@ -86,6 +87,8 @@ def backup(p, kind, base, move=False):
         return
     os.makedirs(BAK_DIR, exist_ok=True)
     new = os.path.join(BAK_DIR, '%s.%s.%s' % (base, kind, time.strftime('%Y%m%d-%H%M%S')))
+    while os.path.lexists(new):           # 같은 초에 두 번
+        new += '.1'
     if move:                              # 이름만 바꿈 — 카드가 꽉 차 있어도 됨
         os.replace(p, new)
     else:
@@ -97,6 +100,16 @@ def backup(p, kind, base, move=False):
             os.remove(q)
         except OSError:
             pass
+
+
+def good(raw):
+    """DS 저장 칩 크기(512바이트부터 2의 거듭제곱)인가"""
+    return len(raw) >= 512 and len(raw) & (len(raw) - 1) == 0
+
+
+def cut(a, b):
+    """(12/30) a 가 쓰다 끊겨 잘린 것인가: 반대쪽 b 는 칩 크기인데 a 는 아니고 더 짧음"""
+    return bool(a) and good(b) and not good(a) and len(a) < len(b)
 
 
 def ensure_mac():
@@ -159,6 +172,14 @@ def sync(when, rom, stale=False):
     os.makedirs(SAV_DIR, exist_ok=True)
     if when == 'pre':
         raw = raw_of(read(dsv)) if has(dsv) else b''
+        chip = read(sav) if has(sav) else b''
+        if cut(chip, raw):
+            backup(sav, 'sav', base, move=True)
+            log('DSperate save was cut short (%d of %d): set aside %s' % (len(chip), len(raw), base))
+        elif cut(raw, chip):
+            backup(dsv, 'dsv', base, move=True)
+            log('DraStic save was cut short (%d of %d): set aside %s' % (len(raw), len(chip), base))
+            raw = b''
         if raw:
             if not has(sav):
                 put(sav, raw)
@@ -179,6 +200,10 @@ def sync(when, rom, stale=False):
         if has(sav):
             cur = read(sav)
             if not has(dsv) or raw_of(read(dsv)) != cur:
+                if has(dsv) and cut(cur, raw_of(read(dsv))):
+                    backup(sav, 'sav', base, move=True)
+                    log('DSperate save was cut short (%d bytes): DraStic save kept %s' % (len(cur), base))
+                    return
                 if stale and has(dsv):
                     backup(sav, 'sav', base, move=True)
                     log('save sync had failed before this run: DraStic save kept, this run is in backup %s' % base)
@@ -206,8 +231,9 @@ def main():
             try:
                 if dsv_first(rom):
                     return 3
-            except OSError as e2:
+            except OSError as e2:         # 어느 쪽이 새것인지 못 읽음 → 끝난 뒤 .dsv 를 덮지 않게
                 log('save check: %r' % e2)
+                return 3
     return 0
 
 

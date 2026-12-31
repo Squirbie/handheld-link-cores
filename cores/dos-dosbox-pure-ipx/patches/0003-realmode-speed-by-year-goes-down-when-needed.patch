@@ -1,0 +1,47 @@
+Speed set by year goes down when the device can't keep up
+
+With cycles on "auto", a real mode game gets the speed of its release year, for example 66800 cycles for 1995, and that
+speed was fixed. A handheld that can't run it in time had the whole game slowed down, music included. The speed of the
+year is the upper limit now. When emulation falls behind, it goes down the same way as it already does for protected mode
+games, and comes back up when there is time again. Nothing changes on a device that is fast enough.
+
+diff --git a/dosbox_pure_libretro.cpp b/dosbox_pure_libretro.cpp
+--- a/dosbox_pure_libretro.cpp
++++ b/dosbox_pure_libretro.cpp
+@@ -74,6 +74,7 @@
+ static retro_time_t dbp_boot_time;
+ static size_t dbp_serializesize;
+ static Bit16s dbp_content_year;
++static Bit32s dbp_realmode_cycles; // speed matching the year of the content, the upper limit in real mode
+ static const Bit32s Cycles1981to1999[1+1999-1981] = { 900, 1400, 1800, 2300, 2800, 3800, 4800, 6300, 7800, 14000, 23800, 27000, 44000, 55000, 66800, 93000, 125000, 200000, 350000 };
+ 
+ // DOSBOX AUDIO/VIDEO
+@@ -519,6 +520,7 @@
+ 		(year <  1981 ?    500 : // Very early 8086/8088 CPU
+ 		(year >  1999 ? 500000 : // Pentium III, 600 MHz and later
+ 		Cycles1981to1999[year - 1981]))); // Matching speed for year
++	dbp_realmode_cycles = CPU_CycleMax;
+ 
+ 	// Switch to dynamic core for newer real mode games 
+ 	if (CPU_CycleMax >= 8192 && (CPU_AutoDetermineMode & CPU_AUTODETERMINE_CORE))
+@@ -1933,7 +1935,9 @@
+ 		return true;
+ 	}
+ 
+-	if (!CPU_CycleAutoAdjust)
++	// Cycles set by year in real mode go down when this device can't keep up and come back up to the speed of that year
++	const bool realmode_limit = (!CPU_CycleAutoAdjust && !cpu.pmode && dbp_realmode_cycles && (CPU_AutoDetermineMode & CPU_AUTODETERMINE_CYCLES) && render.frameskip.max <= 1);
++	if (!CPU_CycleAutoAdjust && !realmode_limit)
+ 	{
+ 		St.HistoryEmulator[HISTORY_SIZE-1] = 0;
+ 		St.HistoryCursor = 0;
+@@ -2026,7 +2030,8 @@
+ 
+ 			if (CPU_CycleMax < CPU_CYCLES_LOWER_LIMIT) CPU_CycleMax = CPU_CYCLES_LOWER_LIMIT;
+ 			if (CPU_CycleMax > 4000000) CPU_CycleMax = 4000000;
+-			if (CPU_CycleMax > (Bit64s)recentEmulator * 280) CPU_CycleMax = (Bit32s)(recentEmulator * 280);
++			if (CPU_CycleMax > (Bit64s)recentEmulator * 280 && !realmode_limit) CPU_CycleMax = (Bit32s)(recentEmulator * 280);
++			if (realmode_limit && CPU_CycleMax > dbp_realmode_cycles) CPU_CycleMax = dbp_realmode_cycles;
+ 		}
+ 
+ 		//log_cb(RETRO_LOG_INFO, "[DBPTIMERS%4d] - EMU: %5d - FE: %5d - SRLZ: %u - TARGET: %5d - EffectiveCycles: %6d - Limit: %6d|%6d - CycleMax: %6d - Scale: %5d\n",

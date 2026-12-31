@@ -1,0 +1,509 @@
+Draw only the tiles that a loaded state changed
+
+Base: libretro/FBNeo a559778bdc4566fe6fa6c27947a320200faf7778, after speed/0020
+
+Some drivers keep a whole background drawn and drew it again in full after every state load. In netplay a state is loaded
+each time a button of the other player comes late, so those frames were the slow ones. The ram from before the load is
+compared with the ram of the state now, and only the tiles that differ are marked.
+
+- d_metro.cpp (Blazing Tornado, Grand Striker 2), d_rabbit.cpp, d_namcos2.cpp: the roz layers
+- d_taitof3.cpp, taitof3_video.cpp: tiles, characters and the pivot layer
+- tc0100scn.cpp: the two layers of each chip. The "draw again" marks describe the picture and not the ram, so the ones that
+  a runahead state carries are not used any more. A change of the width, the flip or the bank marks the layers as well.
+- sys16_gfx.cpp, sys16_run.cpp, d_sys16b.cpp: the four tile maps, with the pages that System 16A and Hang-On really draw.
+  In the ISGSM games the graphics are part of the state, so everything is still drawn again there.
+- d_segas32.cpp: the tile maps in the cache
+- After a reset the kept pictures are drawn again. Some games showed the picture from before the reset for a few frames.
+
+The size and the order of the states stay the same.
+
+diff --git a/src/burn/drv/pst90s/d_metro.cpp b/src/burn/drv/pst90s/d_metro.cpp
+--- a/src/burn/drv/pst90s/d_metro.cpp
++++ b/src/burn/drv/pst90s/d_metro.cpp
+@@ -3295,6 +3295,7 @@
+ 	}
+ 
+ 	if (has_zoom) {
++		GenericTilemapAllTilesDirty(0); // its ram was cleared
+ 		K053936Reset();
+ 	}
+ 
+@@ -4705,6 +4706,11 @@
+ 		ba.szName	= "68K ROM";
+ 		BurnAcb(&ba);
+ 	}
++
++	// the roz layer is kept drawn: after a state only the tiles that differ need drawing again
++	static UINT16 roz_was[0x40000 / 2];
++	const INT32 roz_known = has_zoom && (nAction & ACB_WRITE) && (nAction & ACB_MEMORY_RAM);
++	if (roz_known) memcpy (roz_was, DrvK053936RAM, sizeof(roz_was));
+ 
+ 	if (nAction & ACB_MEMORY_RAM)
+ 	{
+@@ -4800,7 +4806,12 @@
+ 		SCAN_VAR(updportB_data);
+ 	}
+ 
+-	if (nAction & ACB_WRITE && ~nAction & ACB_RUNAHEAD) {
++	if (roz_known) {
++		UINT16 *ram = (UINT16*)DrvK053936RAM;
++		for (INT32 i = 0; i < 0x40000 / 2; i++) {
++			if (ram[i] != roz_was[i]) GenericTilemapSetTileDirty(0, i);
++		}
++	} else if (nAction & ACB_WRITE && ~nAction & ACB_RUNAHEAD) {
+ 		if (has_zoom) GenericTilemapAllTilesDirty(0); // redraw roz layer
+ 	}
+ 
+diff --git a/src/burn/drv/pst90s/d_namcos2.cpp b/src/burn/drv/pst90s/d_namcos2.cpp
+--- a/src/burn/drv/pst90s/d_namcos2.cpp
++++ b/src/burn/drv/pst90s/d_namcos2.cpp
+@@ -107,6 +107,7 @@
+ static INT32 layer_color;
+ static UINT8 *roz_dirty_tile; // 0x10000
+ static UINT16 *roz_bitmap; // (256 * 8) * (256 * 8)
++static INT32 roz_by_code = 0; // c169 games: roz_dirty_tile holds the code every tile was drawn with
+ static INT32 roz_update_tiles = 0; // 
+ 
+ static void (*pDrvDrawBegin)() = NULL; // optional line-drawing
+@@ -2174,6 +2175,7 @@
+ 	namcos2_mcu_init();
+ 
+ 	c169_roz_init(DrvRozRAM, DrvRozCtrl, roz_bitmap);
++	roz_by_code = 1;
+ 
+ 	GenericTilesInit();
+ 
+@@ -2222,6 +2224,7 @@
+ 	namcos2_mcu_init();
+ 
+ 	c169_roz_init(DrvRozRAM, DrvRozCtrl, roz_bitmap);
++	roz_by_code = 1;
+ 
+ 	GenericTilesInit();
+ 
+@@ -2364,6 +2367,7 @@
+ 
+ static INT32 Namcos2Exit()
+ {
++	roz_by_code = 0;
+ 	GenericTilesExit();
+ 
+ 	SekExit();
+@@ -3885,12 +3889,25 @@
+ 		ba.nAddress	= 0xc00000;
+ 		ba.szName	= "Sprite RAM";
+ 		BurnAcb(&ba);
++
++		// the roz layer is kept drawn: after a state only the tiles that differ need drawing again
++		static UINT16 roz_was[0x20000 / 2];
++		if (nAction & ACB_WRITE) memcpy (roz_was, DrvRozRAM, sizeof(roz_was));
+ 
+ 		ba.Data		= DrvRozRAM;
+ 		ba.nLen		= 0x0020000;
+ 		ba.nAddress	= 0xc20000;
+ 		ba.szName	= "ROZ RAM";
+ 		BurnAcb(&ba);
++
++		if ((nAction & ACB_WRITE) && !roz_by_code) {
++			UINT16 *ram = (UINT16*)DrvRozRAM;
++			for (INT32 i = 0; i < 0x20000 / 2; i++) {
++				if (ram[i] == roz_was[i]) continue;
++				roz_dirty_tile[i] = 1;
++				roz_update_tiles = 1;
++			}
++		}
+ 
+ 		ba.Data		= DrvMCURAM;
+ 		ba.nLen		= 0x0000200;
+@@ -3980,9 +3997,6 @@
+ 		c45RoadState(nAction); // here
+ 
+ 		if (nAction & ACB_WRITE) {
+-			memset (roz_dirty_tile, 1, 0x10000);
+-			roz_update_tiles = 1;
+-
+ 			M6809Open(0);
+ 			sound_bankswitch(sound_bank);
+ 			M6809Close();
+diff --git a/src/burn/drv/pst90s/d_rabbit.cpp b/src/burn/drv/pst90s/d_rabbit.cpp
+--- a/src/burn/drv/pst90s/d_rabbit.cpp
++++ b/src/burn/drv/pst90s/d_rabbit.cpp
+@@ -877,6 +877,13 @@
+ 		*pnMin = 0x029682;
+ 	}
+ 
++	// the tilemaps are kept drawn: after a state only the tiles that differ need drawing again
++	static UINT32 vidram_was[4][0x20000 / 4];
++	const INT32 vidram_known = (nAction & ACB_WRITE) && (nAction & ACB_MEMORY_RAM);
++	if (vidram_known) {
++		for (INT32 i = 0; i < 4; i++) memcpy(vidram_was[i], DrvVidRAM[i], sizeof(vidram_was[i]));
++	}
++
+ 	if (nAction & ACB_MEMORY_RAM) {
+ 		memset(&ba, 0, sizeof(ba));
+ 		ba.Data	  = AllRam;
+@@ -895,10 +902,14 @@
+ 		SCAN_VAR(rombank);
+ 	}
+ 
+-	if (nAction & ACB_WRITE) {
++	if (vidram_known) {
+ 		for (INT32 i = 0; i < 4; i++) {
+-			GenericTilemapAllTilesDirty(i);
+-			update_tilemap[i] = 1;
++			UINT32 *ram = (UINT32*)DrvVidRAM[i];
++			for (INT32 offs = 0; offs < 0x20000 / 4; offs++) {
++				if (ram[offs] == vidram_was[i][offs]) continue;
++				GenericTilemapSetTileDirty(i, offs);
++				update_tilemap[i] = 1;
++			}
+ 		}
+ 	}
+ 
+diff --git a/src/burn/drv/sega/d_segas32.cpp b/src/burn/drv/sega/d_segas32.cpp
+--- a/src/burn/drv/sega/d_segas32.cpp
++++ b/src/burn/drv/sega/d_segas32.cpp
+@@ -2087,6 +2087,10 @@
+ {
+ 	memset (AllRam, 0, RamEnd - AllRam);
+ 
++	for (INT32 i = 0; i < 32; i++) {
++		tmap_cache[i].page = 0xff; // drawn from the ram before the reset
++	}
++
+ 	v60Open(0);
+ 	v60_irq_vector = 0;
+ 	v60Reset();
+@@ -5049,6 +5053,11 @@
+ 		*pnMin = 0x029698;
+ 	}
+ 
++	// the tilemap pages are kept drawn: after a state only the tiles that differ need drawing again
++	static UINT16 vidram_was[0x20000 / 2];
++	const INT32 vidram_known = (nAction & ACB_WRITE) && (nAction & ACB_MEMORY_RAM);
++	if (vidram_known) memcpy (vidram_was, DrvVidRAM, sizeof(vidram_was));
++
+ 	if (nAction & ACB_MEMORY_RAM) {
+ 		memset(&ba, 0, sizeof(ba));
+ 		ba.Data	  = AllRam;
+@@ -5119,18 +5128,18 @@
+ 		}
+ 	}
+ 
++	if (vidram_known) {
++		UINT16 *ram = (UINT16*)DrvVidRAM;
++		for (INT32 i = 0; i < 0x20000 / 2; i++) {
++			if (ram[i] != vidram_was[i]) mark_dirty(i);
++		}
++	}
++
+ 	if (nAction & ACB_WRITE) {
+ 		ZetOpen(0);
+ 		ZetMapMemory(DrvZ80ROM + sound_bank * 0x2000, 0xa000, 0xbfff, MAP_ROM);
+ 		ZetClose();
+ 
+-		if (~nAction & ACB_RUNAHEAD) {
+-			// the cached pages were drawn from the previous video ram
+-			for (INT32 i = 0; i < 32; i++) {
+-				tmap_cache[i].page = 0xff;
+-			}
+-		}
+-
+ 		if (!(nAction & ACB_FRAME_REPLAY)) {
+ 			// force sprite update (with the registers from the state, the swap copies the current ones)
+ 			UINT8 latched[8];
+diff --git a/src/burn/drv/sega/d_sys16b.cpp b/src/burn/drv/sega/d_sys16b.cpp
+--- a/src/burn/drv/sega/d_sys16b.cpp
++++ b/src/burn/drv/sega/d_sys16b.cpp
+@@ -11817,6 +11817,12 @@
+ 			for (UINT32 i = 0; i < System16TileRomSize; i++) {
+ 				GfxDecodeSingle((i & 0x1ffff) / 8, 3, 8, 8, IsgsmTilePlaneOffsets, IsgsmTileXOffsets, IsgsmTileYOffsets, 0x40, System16TempGfx, System16Tiles);
+ 			}
++
++			// the graphics are part of the state here, so the layers are drawn again even if their tile ram is the same
++			System16RecalcBgTileMap = 1;
++			System16RecalcBgAltTileMap = 1;
++			System16RecalcFgTileMap = 1;
++			System16RecalcFgAltTileMap = 1;
+ 		}
+ 	}
+ 
+diff --git a/src/burn/drv/sega/sys16.h b/src/burn/drv/sega/sys16.h
+--- a/src/burn/drv/sega/sys16.h
++++ b/src/burn/drv/sega/sys16.h
+@@ -312,6 +312,8 @@
+ void System16PaletteExit();
+ 
+ void System16GfxScan(INT32 nAction);
++void System16TileMapsRemember();
++void System16TileMapsCompare();
+ void System16Decode8x8Tiles(UINT8 *pTile, INT32 Num, INT32 offs1, INT32 offs2, INT32 offs3);
+ void OutrunDecodeRoad();
+ void HangonDecodeRoad();
+diff --git a/src/burn/drv/sega/sys16_gfx.cpp b/src/burn/drv/sega/sys16_gfx.cpp
+--- a/src/burn/drv/sega/sys16_gfx.cpp
++++ b/src/burn/drv/sega/sys16_gfx.cpp
+@@ -70,23 +70,47 @@
+ 	if (nAction & ACB_DRIVER_DATA) {
+ 		SCAN_VAR(System16VideoEnable);
+ 		SCAN_VAR(System16AVideoEnableDelayed);
++	}
++}
+ 
+-		if (nAction & ACB_WRITE) {
+-			if (((BurnDrvGetHardwareCode() & HARDWARE_PUBLIC_MASK) == HARDWARE_SEGA_SYSTEM16A) || ((BurnDrvGetHardwareCode() & HARDWARE_PUBLIC_MASK) == HARDWARE_SEGA_HANGON))  {
+-				System16RecalcBgTileMap = 1;
+-				System16RecalcFgTileMap = 1;
+-			}
++// The tilemaps are kept drawn: after a state only one that differs has to be made again.
++static UINT8 TileRamWas[0x10000];
++static INT32 PageWas[4];
++static INT32 TileBanksWas[sizeof(System16TileBanks) / sizeof(System16TileBanks[0])];
+ 
+-			if (((BurnDrvGetHardwareCode() & HARDWARE_PUBLIC_MASK) == HARDWARE_SEGA_SYSTEM16B) || ((BurnDrvGetHardwareCode() & HARDWARE_PUBLIC_MASK) == HARDWARE_SEGA_SYSTEM18) || ((BurnDrvGetHardwareCode() & HARDWARE_PUBLIC_MASK) == HARDWARE_SEGA_OUTRUN) || ((BurnDrvGetHardwareCode() & HARDWARE_PUBLIC_MASK) == HARDWARE_SEGA_SYSTEMX)) {
+-				System16RecalcBgTileMap = 1;
+-				System16RecalcBgAltTileMap = 1;
+-				System16RecalcFgTileMap = 1;
+-				System16RecalcFgAltTileMap = 1;
+-			}
+-		}
++void System16TileMapsRemember()
++{
++	memcpy(TileRamWas, System16TileRam, sizeof(TileRamWas));
++	memcpy(PageWas, System16Page, sizeof(PageWas));
++	memcpy(TileBanksWas, System16TileBanks, sizeof(TileBanksWas));
++}
++
++static bool TileMapDiffers(INT32 nMap)
++{
++	if (PageWas[nMap] != System16Page[nMap]) return true;
++
++	// the pages that get drawn: System 16A has eight of them, Hang-On four (see System16ACreateBgTileMaps)
++	const UINT32 nHardware = BurnDrvGetHardwareCode() & HARDWARE_PUBLIC_MASK;
++	const INT32 nPageMask = (nHardware == HARDWARE_SEGA_HANGON) ? 0x03 : (nHardware == HARDWARE_SEGA_SYSTEM16A) ? 0x07 : 0x0f;
++
++	for (INT32 i = 0; i < 16; i += 4) {
++		const INT32 nOffset = ((System16Page[nMap] >> i) & nPageMask) * 0x1000;
++		if (memcmp(TileRamWas + nOffset, System16TileRam + nOffset, 0x1000)) return true;
+ 	}
++
++	return false;
+ }
+ 
++void System16TileMapsCompare()
++{
++	const bool bBanks = memcmp(TileBanksWas, System16TileBanks, sizeof(TileBanksWas)) != 0;
++
++	if (bBanks || TileMapDiffers(1)) System16RecalcBgTileMap = 1;
++	if (bBanks || TileMapDiffers(3)) System16RecalcBgAltTileMap = 1;
++	if (bBanks || TileMapDiffers(0)) System16RecalcFgTileMap = 1;
++	if (bBanks || TileMapDiffers(2)) System16RecalcFgAltTileMap = 1;
++}
++
+ /*====================================================
+ Decode Functions
+ ====================================================*/
+diff --git a/src/burn/drv/sega/sys16_run.cpp b/src/burn/drv/sega/sys16_run.cpp
+--- a/src/burn/drv/sega/sys16_run.cpp
++++ b/src/burn/drv/sega/sys16_run.cpp
+@@ -386,6 +386,11 @@
+ 	}
+ 	
+ 	// Reset Variables
++	System16RecalcBgTileMap = 1;
++	System16RecalcBgAltTileMap = 1;
++	System16RecalcFgTileMap = 1;
++	System16RecalcFgAltTileMap = 1;
++
+ 	for (i = 0; i < 4; i++) {
+ 		System16Page[i] = 0;
+ 		System16OldPage[i] = 0;
+@@ -2763,6 +2768,11 @@
+ 	BurnFree(Mem);
+ 	
+ 	// Reset Variables
++	System16RecalcBgTileMap = 1;
++	System16RecalcBgAltTileMap = 1;
++	System16RecalcFgTileMap = 1;
++	System16RecalcFgAltTileMap = 1;
++
+ 	for (i = 0; i < 4; i++) {
+ 		System16Page[i] = 0;
+ 		System16OldPage[i] = 0;
+@@ -3776,6 +3786,9 @@
+ 		}
+ 	}
+ 	
++	const bool bTileMaps = (nAction & ACB_WRITE) && System16TileRomSize && RamEnd - System16TileRam >= 0x10000;
++	if (bTileMaps) System16TileMapsRemember();
++
+ 	if (nAction & ACB_MEMORY_RAM) {
+ 		memset(&ba, 0, sizeof(ba));
+     	ba.Data	  = RamStart;
+@@ -3824,13 +3837,6 @@
+ 		SCAN_VAR(System16TileBanks);
+ 		SCAN_VAR(System16Page);
+ 
+-		if (nAction & ACB_WRITE) { // the tilemaps have to be made again from the loaded ram
+-			System16RecalcBgTileMap = 1;
+-			System16RecalcBgAltTileMap = 1;
+-			System16RecalcFgTileMap = 1;
+-			System16RecalcFgAltTileMap = 1;
+-		}
+-
+ 		SCAN_VAR(BootlegBgPage);
+ 		SCAN_VAR(BootlegFgPage);
+ 		SCAN_VAR(System16AnalogSelect);
+@@ -3902,5 +3908,7 @@
+ 		System16GfxScan(nAction);
+ 	}
+ 
++	if (bTileMaps) System16TileMapsCompare();
++
+ 	return 0;
+ }
+diff --git a/src/burn/drv/taito/d_taitof3.cpp b/src/burn/drv/taito/d_taitof3.cpp
+--- a/src/burn/drv/taito/d_taitof3.cpp
++++ b/src/burn/drv/taito/d_taitof3.cpp
+@@ -729,6 +729,7 @@
+ {
+ 	if (full_reset) {
+ 		memset (TaitoRamStart, 0, TaitoRamEnd - TaitoRamStart);
++		memset (TaitoCharsB, 0, 0x0004000 + 0x0020000); // expanded from it (TaitoCharsPivot is next)
+ 	}
+ 
+ 	calc_brightness_gamma_lut();
+@@ -1590,6 +1591,16 @@
+ 		ba.szName	= "ES5510 GPR RAM";
+ 		BurnAcb(&ba);
+ 	} */
++
++	// the layers are kept drawn: after a state only what differs needs expanding and drawing again
++	static UINT32 pf_was[0x8000 / 4], vram_was[0x2000 / 4], pivot_was[0x10000 / 4], map_was[0x2000 / 4];
++	const INT32 ram_known = (nAction & ACB_WRITE) && (nAction & ACB_MEMORY_RAM);
++	if (ram_known) {
++		memcpy (pf_was, TaitoF3PfRAM, sizeof(pf_was));
++		memcpy (vram_was, DrvVRAMRAM, sizeof(vram_was));
++		memcpy (pivot_was, DrvPivotRAM, sizeof(pivot_was));
++		memcpy (map_was, TaitoVideoRam, sizeof(map_was));
++	}
+ 
+ 	if (nAction & ACB_MEMORY_RAM) {
+ 		memset(&ba, 0, sizeof(ba));
+@@ -1613,7 +1624,26 @@
+ 		SCAN_VAR(nCyclesExtra);
+ 		SCAN_VAR(previous_coin); // coins got lost or doubled after a rollback
+ 
+-		if (nAction & ACB_WRITE && ~nAction & ACB_RUNAHEAD) {
++		if (ram_known) {
++			UINT32 *vram = (UINT32*)DrvVRAMRAM, *pivot = (UINT32*)DrvPivotRAM, *pf = (UINT32*)TaitoF3PfRAM;
++
++			for (INT32 i = 0; i < 0x2000; i+=4) {
++				if (vram[i / 4] != vram_was[i / 4]) DrvVRAMExpand(i);
++			}
++
++			for (INT32 i = 0; i < 0x10000; i+=4) {
++				if (pivot[i / 4] == pivot_was[i / 4]) continue;
++				DrvPivotExpand(i);
++				dirty_tile_count[9] = 1;
++			}
++			if (memcmp(map_was, TaitoVideoRam, sizeof(map_was))) dirty_tile_count[9] = 1;
++
++			for (INT32 i = 0; i < 0x8000; i+=4) {
++				if (pf[i / 4] == pf_was[i / 4]) continue;
++				dirty_tiles[i / 4] = 1;
++				dirty_tile_count[i / 0x1000] = 1;
++			}
++		} else if (nAction & ACB_WRITE && ~nAction & ACB_RUNAHEAD) {
+ 			for (INT32 i = 0; i < 0x2000; i+=4) {
+ 				DrvVRAMExpand(i);
+ 			}
+diff --git a/src/burn/drv/taito/taitof3_video.cpp b/src/burn/drv/taito/taitof3_video.cpp
+--- a/src/burn/drv/taito/taitof3_video.cpp
++++ b/src/burn/drv/taito/taitof3_video.cpp
+@@ -1329,11 +1329,6 @@
+ 				}
+ 			}
+ 		}
+-
+-		if (nAction & ACB_WRITE) {
+-			last_flipscreen = -1;
+-			last_pixel_yoffs = -1;
+-		}
+ 	}
+ }
+ 
+diff --git a/src/burn/drv/taito/tc0100scn.cpp b/src/burn/drv/taito/tc0100scn.cpp
+--- a/src/burn/drv/taito/tc0100scn.cpp
++++ b/src/burn/drv/taito/tc0100scn.cpp
+@@ -181,12 +181,14 @@
+ 		}
+ 
+ 		case 0x06: {
++			if (TC0100SCNDblWidth[Chip] != ((Data & 0x10) >> 4)) TC0100SCNBgLayerUpdate[Chip] = TC0100SCNFgLayerUpdate[Chip] = 1;
+ 			TC0100SCNDblWidth[Chip] = (Data & 0x10) >> 4;
+ 			//if (TC0100SCNFlip[Chip]) bprintf(PRINT_NORMAL, _T("Double\n"));
+ 			return;
+ 		}
+ 
+ 		case 0x07: {
++			if (TC0100SCNFlip[Chip] != (Data & 0x01)) TC0100SCNBgLayerUpdate[Chip] = TC0100SCNFgLayerUpdate[Chip] = 1;
+ 			TC0100SCNFlip[Chip] = (Data & 0x01) ? 1: 0;
+ 			//if (TC0100SCNFlip[Chip]) bprintf(PRINT_NORMAL, _T("Flipped\n"));
+ 			return;
+@@ -652,6 +654,7 @@
+ 
+ void TC0100SCNSetGfxBank(INT32 Chip, INT32 Bank)
+ {
++	if (TC0100SCNGfxBank[Chip] != (Bank & 0x01)) TC0100SCNBgLayerUpdate[Chip] = TC0100SCNFgLayerUpdate[Chip] = 1;
+ 	TC0100SCNGfxBank[Chip] = Bank & 0x01;
+ }
+ 
+@@ -713,6 +716,21 @@
+ 	struct BurnArea ba;
+ 
+ 	if (nAction & ACB_DRIVER_DATA) {
++		// the layers are kept drawn: after a state only a layer that differs needs drawing again
++		static UINT8 ram_was[TC0100SCN_MAX_CHIPS][0x10000];
++		INT32 flip_was[TC0100SCN_MAX_CHIPS], bank_was[TC0100SCN_MAX_CHIPS], width_was[TC0100SCN_MAX_CHIPS];
++		INT32 bg_was[TC0100SCN_MAX_CHIPS], fg_was[TC0100SCN_MAX_CHIPS];
++		if (nAction & ACB_WRITE) {
++			for (INT32 i = 0; i < TC0100SCNNum; i++) {
++				memcpy(ram_was[i], TC0100SCNRam[i], sizeof(ram_was[i]));
++				flip_was[i] = TC0100SCNFlip[i];
++				bank_was[i] = TC0100SCNGfxBank[i];
++				width_was[i] = TC0100SCNDblWidth[i];
++				bg_was[i] = TC0100SCNBgLayerUpdate[i];
++				fg_was[i] = TC0100SCNFgLayerUpdate[i];
++			}
++		}
++
+ 		for (INT32 i = 0;i < TC0100SCNNum; i++) {
+ 			memset(&ba, 0, sizeof(ba));
+ 			ba.Data	  = TC0100SCNRam[i];
+@@ -749,11 +767,22 @@
+ 			memset(TC0100SCNCharUsedDirty, 1, sizeof(TC0100SCNCharUsedDirty));
+ 		}
+ 
++		if (nAction & ACB_WRITE) {
++			for (INT32 i = 0; i < TC0100SCNNum; i++) {
++				const bool same = flip_was[i] == TC0100SCNFlip[i] && bank_was[i] == TC0100SCNGfxBank[i] && width_was[i] == TC0100SCNDblWidth[i];
++				const INT32 size = TC0100SCNDblWidth[i] ? 0x8000 : 0x4000;
++
++				// these say if the layers fit the ram that was here, not the ram in the state (runahead states have them too)
++				TC0100SCNBgLayerUpdate[i] = bg_was[i];
++				TC0100SCNFgLayerUpdate[i] = fg_was[i];
++
++				if (!same || memcmp(ram_was[i], TC0100SCNRam[i], size)) TC0100SCNBgLayerUpdate[i] = 1;
++				if (!same || memcmp(ram_was[i] + 0x8000, TC0100SCNRam[i] + 0x8000, size)) TC0100SCNFgLayerUpdate[i] = 1;
++			}
++		}
++
+ 		if (nAction & ACB_WRITE && ~nAction & ACB_RUNAHEAD) {
+ 			for (INT32 i = 0;i < TC0100SCNNum; i++) {
+-				// re-draw the the screen after loading the savestate
+-				TC0100SCNBgLayerUpdate[i] = 1;
+-				TC0100SCNFgLayerUpdate[i] = 1;
+ 				TC0100SCNCharLayerUpdate[i] = 1;
+ 				TC0100SCNCharRamUpdate[i] = 1;
+ 			}

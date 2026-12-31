@@ -10,7 +10,7 @@
 |---|---|
 | **Core file** | `dosbox_pure_hb_ipx_libretro.so` — aarch64 Linux, 2,627,720 bytes, stripped (in the release zip, not stored in git) |
 | **Version** | `0.9.9` (the changed spot writes a log line starting `[DOSBOX] hanbang: network requested`) |
-| **md5** | `996c375d1705fea77631f3e37cafcc2e` |
+| **md5** | `9c7e2c7d9925548ba5ac359ab19f40be` |
 | **Upstream** | [schelling/dosbox-pure](https://codeberg.org/schelling/dosbox-pure) on Codeberg @ [`6108e45`](https://codeberg.org/schelling/dosbox-pure/commit/6108e45e5f1c4ba7d66f32aa109027afa67d74a9) (tag `0.9.9`, "Set version to 0.9.9", 2023-12-23). KNULLI's stock core is also 0.9.9. The old address, `github.com/schellingb/dosbox-pure`, now only shows a "moved" notice. |
 | **License** | GPL-2.0-or-later |
 | **Tested on** | Anbernic RG35XX Pro · KNULLI · RetroArch 1.22.2 (the only environment checked) |
@@ -27,6 +27,8 @@ On the handheld (RetroArch 1.22.2), opening or joining a netplay room to play He
 **What behaves differently:** when netplay starts while DOS is running, **DOS restarts for 1 or 2 seconds** (unsaved progress is lost). Stock did this only within 10 seconds of starting DOS. After that it spliced IPX in while the game kept running, but IPXSETUP did not run again, so cooperative play did not work (8 of 10 stock guest joins in the VM). Solo DOS games run exactly like stock.
 
 **Since 2026-12-29: closing a game no longer hangs.** RetroArch asks the core for the size of a save state, and that question pauses DOS in the middle of a frame. If the core was closed right then, it waited forever for a signal that had already come. This bug is in stock 0.9.9 too and has nothing to do with IPX.
+
+**Since 2026-12-31: games from the nineties no longer drag on a slow handheld.** With `Emulated performance` on `auto`, a real mode game runs at the speed of a PC of its release year. For 1995 that is 66,800 cycles, more than the H700 can always do, and the speed was fixed, so the whole game slowed down, music included. Protected mode games already went down to what the device can do. Real mode games do now too, with the speed of their year as the upper limit. We ran 108 DOS games on an RG35XX Pro. With the old build, 54 fell below 90% of full speed for at least a second, and 20 of those were below 95% at least half of the time, the worst at 11%. With this one, all 54 spend at least half of the time at 98% or more; short dips while loading remain. On a device that is fast enough nothing changes.
 
 ## What we changed
 
@@ -55,7 +57,7 @@ This build adds no core options. It keeps the stock `dosbox_pure_*` options. KNU
 - **Starting netplay restarts every DOS game**, so unsaved progress is lost. Solo DOS games are not affected (without netplay there are 0 restarts).
 - Only two players were tested (`-nodes 2`); three were not tried. When the guest leaves, the host's game stops (original Doom-engine behavior; quit with the hotkey).
 - A KNULLI update overwrites the symlink, which puts the stock core back, and the crashes can return. Check the link after updating.
-- Check the unzipped file: md5 as above, sha256 `cb055bbac08322a6fb8f84e8ab12ac11d99189b18366d7044c8eb27dfb851c50`.
+- Check the unzipped file: md5 as above, sha256 `bc50247c1d679f3867236e5db444eb23a618c46517fa06f0ad6746e9334127bc`.
 
 **Steps.** Copy the file into `/userdata/system/hanbang_cores/` (default path used by the prebuilt files) and point the stock name at it:
 
@@ -66,7 +68,7 @@ mkdir -p $HC
 # 1) Check that the current core is stock 0.9.9. If it is not (for example, a KNULLI update brought a newer version), stop and rebuild on that version instead.
 # 2) Keep a copy of the stock core, only the first time (and only when $LIB is not already a symlink)
 [ -e $HC/dosbox_pure_libretro.so.stock_0.9.9 ] || [ -L $LIB ] || cp $LIB $HC/dosbox_pure_libretro.so.stock_0.9.9
-# 3) Copy the patched file over, and check that its md5 is 996c375d1705fea77631f3e37cafcc2e before continuing
+# 3) Copy the patched file over, and check that its md5 is 9c7e2c7d9925548ba5ac359ab19f40be before continuing
 cat > $HC/dosbox_pure_hb_ipx_libretro.so.new < dosbox_pure_hb_ipx_libretro.so
 mv -f $HC/dosbox_pure_hb_ipx_libretro.so.new $HC/dosbox_pure_hb_ipx_libretro.so && sync
 mount -o remount,rw /
@@ -112,6 +114,7 @@ make -j2 BUILD=RELEASE MAKE_CPUFLAGS='-mcpu=cortex-a53'       # Debian 12 aarch6
 |---|---|---|
 | 1 | `0001-hanbang-restart-DOS-instead-of-live-IPX-modem-switch.patch` | Restarts DOS when netplay starts, so IPX and the modem are turned on from the beginning (commit `308cfebd`). |
 | 2 | `0002-do-not-hang-when-closed-right-after-a-state-size-query.patch` | Does not wait a second time for a DOS thread that is already paused when the core is closed. |
+| 3 | `0003-realmode-speed-by-year-goes-down-when-needed.patch` | Real mode games on `auto` cycles go down from the speed of their year when the device can't keep up, and back up again. |
 
 - **Patch 2, 2026-12-29.** A small test program in the Android emulator closed the core right after asking for the state size: the old build hung in 12 of 12 tries, the new one closed in 12 of 12. On an RG35XX Pro we started and closed a game three times, and 14 DOS games gave the same picture as before. Two of them, Lemmings 2 and Jazz Jackrabbit, differ from one run to the next with either build.
 - **Checked on 2026-10-29 (on a Mac), before patch 2.** Applying patch 1 to upstream `6108e45` gives a source tree that is **identical** to our `hb_ipx` branch (commit `308cfebd`). The build made during development has md5 `20380390bed1c8042b5264b259d16e85` and its source is `hb_ipx 308cfebd`.

@@ -1,0 +1,343 @@
+Save states: circuit sounds, decoded samples and the I8035 family
+
+After loading a state,
+
+- the sounds that discrete.c works out from a circuit (canyon, asteroid, polaris and others) went on with
+  the values of the running game: the charge of each capacitor and the phase of each oscillator were not
+  in the state. canyon differed in 337 of 400 frames, now in one;
+- samples that a driver decodes itself (genpeitd, rthunder, wndrmomo, ninjakd2, rdaction, tmnt, kageki)
+  stopped when the state was taken while one was playing, because the core looked for their file;
+- the I8035, I8048 and N7751 were not saved at all, only the I8039 was (bodyslam, topspeed);
+- the voices of the OKIM6295 were missing in mouja, which writes to that chip through another interface.
+
+States of the previous version still load. A state of one of these games written by this version doesn't
+load in the previous one. The version label ends in -bf20 now.
+
+diff --git a/src/cpu/i8039/i8039.c b/src/cpu/i8039/i8039.c
+index e2a0048..980f46b 100644
+--- a/src/cpu/i8039/i8039.c
++++ b/src/cpu/i8039/i8039.c
+@@ -555,35 +555,46 @@ static s_opcode opcode_main[256]=
+ /****************************************************************************
+  * Initialize emulation
+  ****************************************************************************/
+-void i8039_init (void)
++static void i8039_state_register(const char *module, const char *extra)
+ {
+ 	int cpu = cpu_getactivecpu();
+ 
+-	state_save_register_UINT16("i8039", cpu, "PC", &R.PC.w.l, 1);
+-	state_save_register_UINT16("i8039", cpu, "PREVPC", &R.PREVPC.w.l, 1);
+-	state_save_register_UINT8("i8039", cpu, "A", &R.A, 1);
+-	state_save_register_UINT8("i8039", cpu, "SP", &R.SP, 1);
+-	state_save_register_UINT8("i8039", cpu, "PSW", &R.PSW, 1);
+-	state_save_register_UINT8("i8039", cpu, "RAM", intRAM, 128);
+-	state_save_register_UINT8("i8039", cpu, "Bus", &R.bus, 1);
+-	state_save_register_UINT8("i8039", cpu, "F1", &R.f1, 1);
+-	state_save_register_UINT8("i8039", cpu, "P1", &R.P1, 1);
+-	state_save_register_UINT8("i8039", cpu, "P2", &R.P2, 1);
+-	state_save_register_UINT8("i8039", cpu, "Pending IRQ", &R.pending_irq, 1);
+-	state_save_register_UINT8("i8039", cpu, "Executing IRQ", &R.irq_executing, 1);
+-	state_save_register_UINT8("i8039", cpu, "Master Clock", &R.masterClock, 1);
+-	state_save_register_UINT8("i8039", cpu, "Register Pointer", &R.regPtr, 1);
+-	state_save_register_UINT8("i8039", cpu, "T flag", &R.t_flag, 1);
+-	state_save_register_UINT8("i8039", cpu, "Timer", &R.timer, 1);
+-	state_save_register_UINT8("i8039", cpu, "Timer ON", &R.timerON, 1);
+-	state_save_register_UINT8("i8039", cpu, "Clock ON", &R.countON, 1);
+-	state_save_register_UINT8("i8039", cpu, "External IRQ Enable", &R.xirq_en, 1);
+-	state_save_register_UINT8("i8039", cpu, "Timer/Counter IRQ Enable", &R.tirq_en, 1);
+-	state_save_register_UINT16("i8039", cpu, "A11", &R.A11, 1);
+-	state_save_register_UINT16("i8039", cpu, "A11 FF", &R.A11ff, 1);
+-	state_save_register_UINT8("i8039", cpu, "IRQ State", &R.irq_state, 1);
+-	state_save_register_UINT8("i8039", cpu, "IRQ extra cycles", &R.irq_extra_cycles, 1);
+-	state_save_register_UINT8("x:i8039", cpu, "Old_T1", &Old_T1, 1);
++	state_save_register_UINT16(module, cpu, "PC", &R.PC.w.l, 1);
++	state_save_register_UINT16(module, cpu, "PREVPC", &R.PREVPC.w.l, 1);
++	state_save_register_UINT8(module, cpu, "A", &R.A, 1);
++	state_save_register_UINT8(module, cpu, "SP", &R.SP, 1);
++	state_save_register_UINT8(module, cpu, "PSW", &R.PSW, 1);
++	state_save_register_UINT8(module, cpu, "RAM", intRAM, 128);
++	state_save_register_UINT8(module, cpu, "Bus", &R.bus, 1);
++	state_save_register_UINT8(module, cpu, "F1", &R.f1, 1);
++	state_save_register_UINT8(module, cpu, "P1", &R.P1, 1);
++	state_save_register_UINT8(module, cpu, "P2", &R.P2, 1);
++	state_save_register_UINT8(module, cpu, "Pending IRQ", &R.pending_irq, 1);
++	state_save_register_UINT8(module, cpu, "Executing IRQ", &R.irq_executing, 1);
++	state_save_register_UINT8(module, cpu, "Master Clock", &R.masterClock, 1);
++	state_save_register_UINT8(module, cpu, "Register Pointer", &R.regPtr, 1);
++	state_save_register_UINT8(module, cpu, "T flag", &R.t_flag, 1);
++	state_save_register_UINT8(module, cpu, "Timer", &R.timer, 1);
++	state_save_register_UINT8(module, cpu, "Timer ON", &R.timerON, 1);
++	state_save_register_UINT8(module, cpu, "Clock ON", &R.countON, 1);
++	state_save_register_UINT8(module, cpu, "External IRQ Enable", &R.xirq_en, 1);
++	state_save_register_UINT8(module, cpu, "Timer/Counter IRQ Enable", &R.tirq_en, 1);
++	state_save_register_UINT16(module, cpu, "A11", &R.A11, 1);
++	state_save_register_UINT16(module, cpu, "A11 FF", &R.A11ff, 1);
++	state_save_register_UINT8(module, cpu, "IRQ State", &R.irq_state, 1);
++	state_save_register_UINT8(module, cpu, "IRQ extra cycles", &R.irq_extra_cycles, 1);
++	state_save_register_UINT8(extra, cpu, "Old_T1", &Old_T1, 1);
++}
++
++void i8039_init (void)
++{
++	i8039_state_register("i8039", "x:i8039");
++}
++
++/* the other chips of the family were not in the state at all */
++static void i8039_variant_init(void)
++{
++	i8039_state_register("x:+++i8039", "x:+++i8039");
+ }
+ 
+ /****************************************************************************
+@@ -952,7 +963,7 @@ static UINT8 i8035_win_layout[] = {
+ 	 0,23,80, 1,	/* command line window (bottom rows) */
+ };
+ 
+-void i8035_init(void) { }
++void i8035_init(void) { i8039_variant_init(); }
+ void i8035_reset(void *param) { i8039_reset(param); }
+ void i8035_exit(void) { i8039_exit(); }
+ int i8035_execute(int cycles) { return i8039_execute(cycles); }
+@@ -1005,7 +1016,7 @@ static UINT8 i8048_win_layout[] = {
+ 	 0,23,80, 1,	/* command line window (bottom rows) */
+ };
+ 
+-void i8048_init(void) { }
++void i8048_init(void) { i8039_variant_init(); }
+ void i8048_reset(void *param) { i8039_reset(param); }
+ void i8048_exit(void) { i8039_exit(); }
+ int i8048_execute(int cycles) { return i8039_execute(cycles); }
+@@ -1056,7 +1067,7 @@ static UINT8 n7751_win_layout[] = {
+ 	 0,23,80, 1,	/* command line window (bottom rows) */
+ };
+ 
+-void n7751_init(void) { }
++void n7751_init(void) { i8039_variant_init(); }
+ void n7751_reset(void *param) { i8039_reset(param); }
+ void n7751_exit(void) { i8039_exit(); }
+ int n7751_execute(int cycles) { return i8039_execute(cycles); }
+diff --git a/src/drivers/namcos86.c b/src/drivers/namcos86.c
+index 452dc13..b440a97 100644
+--- a/src/drivers/namcos86.c
++++ b/src/drivers/namcos86.c
+@@ -153,6 +153,7 @@ static int rt_decode_sample(const struct MachineSound *msound)
+ 
+ 		/* fill up the sample info */
+ 		samples->sample[n]->length = size;
++		samples->sample[n]->b_decoded = 1;	/* no file to read; a state finds the sample by this */
+ 		samples->sample[n]->smpfreq = 6000;	/* 6 kHz */
+ 		samples->sample[n]->resolution = 8;	/* 8 bit */
+ 
+diff --git a/src/drivers/ninjakd2.c b/src/drivers/ninjakd2.c
+index 47af14e..254f6c5 100644
+--- a/src/drivers/ninjakd2.c
++++ b/src/drivers/ninjakd2.c
+@@ -259,6 +259,7 @@ int ninjakd2_init_samples(const struct MachineSound *msound)
+ 			return 1;
+ 
+ 		samples->sample[i]->length = sample_info[i][1];
++		samples->sample[i]->b_decoded = 1;	/* no file to read; a state finds the sample by this */
+ 		samples->sample[i]->smpfreq = 16000;	/* 16 kHz */
+ 		samples->sample[i]->resolution = 8;
+ 		for (n=0; n<sample_info[i][1]; n++)
+diff --git a/src/drivers/tmnt.c b/src/drivers/tmnt.c
+index 134b6c3..047b705 100644
+--- a/src/drivers/tmnt.c
++++ b/src/drivers/tmnt.c
+@@ -334,6 +334,7 @@ static int tmnt_decode_sample(const struct MachineSound *msound)
+ 		return 1;
+ 
+ 	samples->sample[0]->length = 0x40000*2;
++	samples->sample[0]->b_decoded = 1;	/* no file to read; a state finds the sample by this */
+ 	samples->sample[0]->smpfreq = 20000;	/* 20 kHz */
+ 	samples->sample[0]->resolution = 16;
+ 	dest = (signed short *)samples->sample[0]->data;
+diff --git a/src/drivers/tnzs.c b/src/drivers/tnzs.c
+index 2a91ec6..ffc9100 100644
+--- a/src/drivers/tnzs.c
++++ b/src/drivers/tnzs.c
+@@ -255,6 +255,7 @@ int kageki_init_samples(const struct MachineSound *msound)
+ 		samples->sample[i]->smpfreq = 7000;	/* 7 KHz??? */
+ 		samples->sample[i]->resolution = 8;	/* 8 bit */
+ 		samples->sample[i]->length = size;
++		samples->sample[i]->b_decoded = 1;	/* no file to read; a state finds the sample by this */
+ 
+ 		/* signed 8-bit sample to unsigned 8-bit sample convert*/
+ 		dest = (unsigned char *)samples->sample[i]->data;
+diff --git a/src/mame2003/mame2003.c b/src/mame2003/mame2003.c
+index f956647..9da5713 100644
+--- a/src/mame2003/mame2003.c
++++ b/src/mame2003/mame2003.c
+@@ -175,7 +175,7 @@ void retro_get_system_info(struct retro_system_info *info)
+ #ifndef GIT_VERSION
+ #define GIT_VERSION ""
+ #endif
+-  info->library_version = GIT_VERSION "-blankfix1-bf18";
++  info->library_version = GIT_VERSION "-blankfix1-bf20";
+   info->valid_extensions = "zip";
+   info->need_fullpath = true;
+   info->block_extract = true;
+diff --git a/src/sound/adpcm.c b/src/sound/adpcm.c
+index eb6b26e..9564cba 100644
+--- a/src/sound/adpcm.c
++++ b/src/sound/adpcm.c
+@@ -330,6 +330,8 @@ static void adpcm_state_save_register( void )
+ 	}
+ }
+ 
++static void okim6295_shared_state_register(void);
++
+ /**********************************************************************************************
+ 
+      ADPCM_sh_start -- start emulation of several ADPCM output streams
+@@ -403,6 +405,9 @@ int ADPCM_sh_start(const struct MachineSound *msound)
+ 	}
+ 
+ 	adpcm_state_save_register();
++	/* metro.c (mouja) writes to an OKIM6295 although it asks for this interface only */
++	if (msm_voices == 0)
++		okim6295_shared_state_register();
+ 
+ 	/* success */
+ 	return 0;
+@@ -589,6 +594,12 @@ static INT32 okim6295_base[MAX_OKIM6295][OKIM6295_VOICES];
+ 
+ ***********************************************************************************************/
+ 
++static void okim6295_shared_state_register(void)
++{
++	state_save_register_INT32("x:+++okim6295", 0, "command", okim6295_command, MAX_OKIM6295);
++	state_save_register_INT32("x:+++okim6295", 0, "base", &okim6295_base[0][0], MAX_OKIM6295 * OKIM6295_VOICES);
++}
++
+ static void okim6295_state_save_register(void)
+ {
+ 	int i,j;
+diff --git a/src/sound/discrete.c b/src/sound/discrete.c
+index babd0b9..79f3e4e 100644
+--- a/src/sound/discrete.c
++++ b/src/sound/discrete.c
+@@ -35,6 +35,7 @@
+ /************************************************************************/
+ 
+ #include "driver.h"
++#include "state.h"
+ #include "wavwrite.h"
+ #include <stdio.h>
+ #include <stdarg.h>
+@@ -235,6 +236,28 @@ struct node_description *discrete_find_node(int node)
+  *
+  *************************************/
+ 
++/* save states: what each node holds (none of the contexts has a pointer in it) */
++static void discrete_state_register(void)
++{
++	int nodenum;
++	char name[24];
++
++	for (nodenum = 0; nodenum < node_count; nodenum++)
++	{
++		struct node_description *node = &node_list[nodenum];
++
++		sprintf(name, "%03d output", nodenum);
++		state_save_register_double("x:+++discrete", 0, name, &node->output, 1);
++		sprintf(name, "%03d input", nodenum);
++		state_save_register_double("x:+++discrete", 0, name, node->input, DISCRETE_MAX_INPUTS);
++		if (node->context && node->module.contextsize)
++		{
++			sprintf(name, "%03d context", nodenum);
++			state_save_register_UINT8("x:+++discrete", 0, name, node->context, node->module.contextsize);
++		}
++	}
++}
++
+ int discrete_sh_start(const struct MachineSound *msound)
+ {
+ 	struct discrete_sound_block *intf = msound->sound_interface;
+@@ -301,6 +324,7 @@ int discrete_sh_start(const struct MachineSound *msound)
+ 
+ 	/* reset the system, which in turn resets all the nodes and steps them forward one */
+ 	discrete_sh_reset();
++	discrete_state_register();
+ 	return 0;
+ }
+ 
+diff --git a/src/state.c b/src/state.c
+--- a/src/state.c
++++ b/src/state.c
+@@ -100,6 +100,9 @@
+  * (the modules "x:+...") came after that, then SS_LAST ("x:++...") and SS_ADDED ("x:+++...",
+  * see state_extra_register_added). A state lacks nothing, or everything from one of these
+  * kinds on. */
++/* bf18/19 already had some x:+++ modules. Keep their block numbers and
++ * the bf20 wire layout, and try omitting just the three bf20 modules. */
++#define SS_BF20_ONLY (-1)
+ #define SS_ADDED  1
+ #define SS_LAST   2
+ #define SS_NEWEST 3
+@@ -116,13 +119,21 @@
+ 	return m->name[4] == '+' ? SS_ADDED : SS_LAST;
+ }
+ 
++static int ss_skip_module(const ss_module *m, int skip)
++{
++	if (skip == SS_BF20_ONLY)
++		return !strcmp(m->name, "x:+++discrete") || !strcmp(m->name, "x:+++i8039") ||
++			!strcmp(m->name, "x:+++okim6295");
++	return ss_module_late(m) && ss_module_late(m) <= skip;
++}
++
+ static int ss_is_late(const ss_module *m, const ss_entry *e, int skip)
+ {
+ 	static const char *const late[] = { "analog last", "analog now", "coin frames", "toggled" };
+ 	unsigned i;
+ 
+ 	if (ss_module_late(m))
+-		return ss_module_late(m) <= skip;
++		return ss_skip_module(m, skip);
+ 	if (skip < SS_LATE)
+ 		return 0;
+ 	if (strcmp(m->name, "input"))
+@@ -167,7 +178,7 @@
+ 
+ 	for(m = ss_registry; m; m=m->next) {
+ 		int i;
+-		if(ss_module_late(m) && ss_module_late(m) <= skip_late)
++		if(ss_skip_module(m, skip_late))
+ 			continue;	/* the whole module is new */
+ 		size += strlen(m->name) + 1;
+ 		for(i=0; i<MAX_INSTANCES; i++) {
+@@ -185,7 +196,7 @@
+ 
+ 	for(m = ss_registry; m; m=m->next) {
+ 		int i;
+-		if(ss_module_late(m) && ss_module_late(m) <= skip_late)
++		if(ss_skip_module(m, skip_late))
+ 			continue;	/* the whole module is new */
+ 		strcpy(info+pos, m->name);
+ 		pos += strlen(m->name) + 1;
+@@ -426,7 +437,7 @@
+ 		{
+ 			int late = ss_module_late(m);
+ 
+-			if ((late ? late : SS_LATE) != kind)
++			if ((late ? late : SS_LATE) != kind || (want && ss_skip_module(m, ss_skip_late)))
+ 				continue;
+ 			for (i = 0; i < MAX_INSTANCES; i++)
+ 				for (e = m->instances[i]; e; e = e->next, n++)
+@@ -960,9 +971,11 @@
+ 	file_sig = ss_dump_array[0x14]
+ 		| (ss_dump_array[0x15] << 8)
+ 		| (ss_dump_array[0x16] << 16)
+-		| (ss_dump_array[0x17] << 24);
+-
+-	if(file_sig != signature && file_sig == ss_get_signature(SS_ADDED))
++		| ((UINT32)ss_dump_array[0x17] << 24);
++
++	if(file_sig != signature && file_sig == ss_get_signature(SS_BF20_ONLY))
++		ss_skip_late = SS_BF20_ONLY;
++	else if(file_sig != signature && file_sig == ss_get_signature(SS_ADDED))
+ 		ss_skip_late = SS_ADDED;
+ 	else if(file_sig != signature && file_sig == ss_get_signature(SS_LAST))
+ 		ss_skip_late = SS_LAST;

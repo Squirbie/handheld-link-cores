@@ -77,13 +77,13 @@
 
 원본: https://github.com/beebono/DSperate · 우리 바탕 뒤로 원본 커밋 411개 · 우리 파일 1개가 원본에서 바뀜
 
-- **Deliver ARM9 IPC FIFO words to the ARM7 at their send time (fixes boot-time white screens, e.g. with a generated firmware)** (패치 ['patches/dsperate-v3.0.3-hbipc-full.patch']) — 가장 분명한 것은 hbipc(ARM9 가 IPC FIFO 에 쓴 말을 ARM7 이 최대 한 조각(2048 사이클) 일찍 보던 박자 문제): 순정 v3.0.3 에서도 재현되고(우리 포크 48조건 시험에서 흰 화면 8곳 → 0), 한국판 피크로스 DS 가 펌웨어 덤프 없이 켜질 때 흰 화면이던 원인. 전체 패치 안에서 io.cpp/io.h/scheduler.cpp 의 ipc9_pending·ipc_deliver 부분만 따로 뽑아 main 에 맞춰야 함. 따로 보낼 수 있는 작은 후보: hbvc(VCOUNT 쓰기 받기 — 다운로드 플레이 대전 게임 시간이 1/3 이하로 흐르던 것), lanfix(LAN 답 기다림 25ms·묵은 패킷 창 64ms·ENet throttle 무작위 버림), hbguest2(받기 끝난 뒤 손님 ENet 끊김), hbfam 의 fsync 저장. 팝업·작은 창·그룹·자동 화면·스틱 창은 우리 기기 취향이라 보내지 않음. 이번 정리에서는 웹을 원본 주소·커밋 확인에만 써서 최신 main 과 비교하지 않았으니, 보내기 전에 이미 고쳐졌는지 확인이 필요함.
+- **Deliver ARM9 IPC FIFO words to the ARM7 at their send time (fixes boot-time white screens, e.g. with a generated firmware)** (패치 ['patches/dsperate-v3.0.3-hbshape-full.patch']) — (2026-10-29 #34 로 받아들여짐 · 아래는 보낼 때 쓴 기록) 가장 분명한 것은 hbipc(ARM9 가 IPC FIFO 에 쓴 말을 ARM7 이 최대 한 조각(2048 사이클) 일찍 보던 박자 문제): 순정 v3.0.3 에서도 재현되고(우리 포크 48조건 시험에서 흰 화면 8곳 → 0), 한국판 피크로스 DS 가 펌웨어 덤프 없이 켜질 때 흰 화면이던 원인. 전체 패치 안에서 io.cpp/io.h/scheduler.cpp 의 ipc9_pending·ipc_deliver 부분만 따로 뽑아 main 에 맞춰야 함. 따로 보낼 수 있는 작은 후보: hbvc(VCOUNT 쓰기 받기 — 다운로드 플레이 대전 게임 시간이 1/3 이하로 흐르던 것), lanfix(LAN 답 기다림 25ms·묵은 패킷 창 64ms·ENet throttle 무작위 버림), hbguest2(받기 끝난 뒤 손님 ENet 끊김), hbfam 의 fsync 저장. 팝업·작은 창·그룹·자동 화면·스틱 창은 우리 기기 취향이라 보내지 않음. 이번 정리에서는 웹을 원본 주소·커밋 확인에만 써서 최신 main 과 비교하지 않았으니, 보내기 전에 이미 고쳐졌는지 확인이 필요함.
 
 ## 게임보이 · 컬러 — `gb-gambatte-link`
 
 원본: https://github.com/libretro/gambatte-libretro · 우리 바탕 뒤로 원본 커밋 114개 · 우리 파일 7개가 원본에서 바뀜
 
-- **Fix partial serial shift under HAVE_NETWORK and restore ROM bank 0 before re-initialising on reset** (패치 ['patches/0001-netpacket-link-cable-with-timing-v4bw.patch', 'patches/0002-gbc-infrared-over-netplay-v5ir.patch', 'patches/0003-reply-00-not-ff-to-unheard-byte-v5irh.patch', 'patches/0004-hold-second-byte-to-next-frame-v5irh2.patch', 'patches/0005-infrared-meet-before-led-and-pulse-tail-v5irh3.patch', 'patches/0006-noise-channel-fixes-from-upstream-v5irh4.patch']) — 패치 안에서 떼어 낼 수 있는 원본 버그가 둘 있어요: (1) HAVE_NETWORK 쪽 Memory::updateSerial 이 바이트가 오가는 도중 SB/SC/IF 를 읽으면 비트를 맨 위부터 또 밀어 넣어 값이 돌아감(0x20 → 0x08), (2) 부트롬이 매핑된 동안 GB::reset() 하면 부트롬이 카트리지 백업이 되어 흰 화면. 둘 다 몇 줄이고 전송 방식과 상관없어요. (1)은 #292 로 원본에 이미 들어갔고, (2)는 #289 로 보내 답을 기다리고 있어요. 넷패킷 전송 계층 자체는 우리 기기용 큰 기능이라 후보가 아니에요.
+- **Fix partial serial shift under HAVE_NETWORK and restore ROM bank 0 before re-initialising on reset** (패치 ['patches/0001-netpacket-link-cable-with-timing-v4bw.patch', 'patches/0002-gbc-infrared-over-netplay-v5ir.patch', 'patches/0003-reply-00-not-ff-to-unheard-byte-v5irh.patch', 'patches/0004-hold-second-byte-to-next-frame-v5irh2.patch', 'patches/0005-infrared-meet-before-led-and-pulse-tail-v5irh3.patch', 'patches/0006-noise-channel-fixes-from-upstream-v5irh4.patch', 'patches/0007-audio-buffer-while-linked-v5irh5.patch']) — 패치 안에서 떼어 낼 수 있는 원본 버그가 둘 있어요: (1) HAVE_NETWORK 쪽 Memory::updateSerial 이 바이트가 오가는 도중 SB/SC/IF 를 읽으면 비트를 맨 위부터 또 밀어 넣어 값이 돌아감(0x20 → 0x08), (2) 부트롬이 매핑된 동안 GB::reset() 하면 부트롬이 카트리지 백업이 되어 흰 화면. 둘 다 몇 줄이고 전송 방식과 상관없어요. (1)은 #292 로 원본에 이미 들어갔고, (2)는 #289 로 보내 답을 기다리고 있어요. 넷패킷 전송 계층 자체는 우리 기기용 큰 기능이라 후보가 아니에요.
 
 ## 원더스완 — `wswan-mednafen-dual`
 
@@ -114,7 +114,7 @@
 - `ds-melonds-lan`, `ds-bananads-wireless`: LAN 같이하기 소스 패치예요. 보내지 않았어요.
 - `md32x-picodrive`: 보내지 않았어요.
 - `arcade-mame2010`: 타일맵 오타만 보냈어요([#178](https://github.com/libretro/mame2010-libretro/pull/178)). 저희 1번 패치와 같은 빌드 고침은 Rafael Ieda 님이 [#176](https://github.com/libretro/mame2010-libretro/pull/176) 으로 보내 두셨어요. 나머지는 보내지 않았어요.
-- `arcade-mame2003-plus/newer-base`: 원본 `dff0ba6`(2026년 12월)에 맞춘 패치 22장이 따로 있어요. 0014 는 이미 받아들여진 저희 #2261 이고, 0022 의 일부는 원본 #2264 에서 가져왔어요. 나머지는 보내지 않았어요.
+- `arcade-mame2003-plus/newer-base`: 원본 `dff0ba6`(2026년 11월)에 맞춘 패치 23장이 따로 있어요. 0014 는 이미 받아들여진 저희 #2261 이고, 0022 의 일부는 원본 #2264 에서 가져왔어요. 나머지는 보내지 않았어요.
 - `frontend/retroarch-netplay`: 패치 0001 · 0003 · 0004 는 보내지 않았어요.
 - `nes-fceumm-mapper14` — 63643ba 의 옛 구현(src/mappers/mapper014.c)에서는 분명한 결함(작업용 램 없음 · $6000~$7FFF 쓰기를 레지스터가 가로챔)이었지만, 원본이 그 뒤에 파일을 src/boards/14.c 로 옮기고 매퍼 14 를 asic_mmc3.h 기반 새 구현으로 다시 써서(2026-10-11 ac0d00a 확인) 이 패치는 더 걸리지 않아요. 새 구현에서도 같은 한글 롬이 검은 화면이면 그때 새 코드에 맞춰 작은 PR 이나 이슈로 보내면 돼요.
 - `dos-dosbox-pure-ipx` — 기기에서 난 꺼짐의 원인 줄을 확정하지 못했고(순정은 맥/VM 34세션에서 재현 안 됨) 넷플레이를 시작하면 돌던 DOS 가 다시 켜지는 동작 변경이라, RG35XX + RetroArch 1.22.2 에 맞춘 우회에 가까워요. 함께 있던 NULL 읽기 막기(control == NULL)는 원본이 이미 넣었어요(개발 때 확인: 2026-02-05 77061c2).

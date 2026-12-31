@@ -1,0 +1,20 @@
+Run and Gun: two players play against each other
+
+The game was made for two screens. With the switch "Number of players" at 4, its default, 1P and 2P are one team, and
+"play against the other screen" waits for a 3P who can't be there: the game stood still at the team select. With 2,
+1P and 2P play against each other on the one screen. The switch can still be set to 4 in the menu.
+
+diff --git a/src/drivers/rungun.c b/src/drivers/rungun.c
+index 1ae7bc5..5f4efb0 100644
+--- a/src/drivers/rungun.c
++++ b/src/drivers/rungun.c
+@@ -399,7 +399,8 @@ INPUT_PORTS_START( rng )
+ 	PORT_DIPNAME( 0x10, 0x00, "Monitors" )
+ 	PORT_DIPSETTING(    0x00, "1" )
+ 	PORT_DIPSETTING(    0x10, "2" )
+-	PORT_DIPNAME( 0x20, 0x20, "Number of players" )
++	/* one screen: with 4, 1P and 2P are one team, and "play against the other screen" waits for a 3P */
++	PORT_DIPNAME( 0x20, 0x00, "Number of players" )
+ 	PORT_DIPSETTING(    0x00, "2" )
+ 	PORT_DIPSETTING(    0x20, "4" )
+ 	PORT_DIPNAME( 0x40, 0x00, "Sound Output" )

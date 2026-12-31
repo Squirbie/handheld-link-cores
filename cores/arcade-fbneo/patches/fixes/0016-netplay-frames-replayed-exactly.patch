@@ -383,7 +383,19 @@ diff -ruN a/src/burn/drv/dataeast/d_dec8.cpp b/src/burn/drv/dataeast/d_dec8.cpp
 diff -ruN a/src/burn/drv/dataeast/d_decocass.cpp b/src/burn/drv/dataeast/d_decocass.cpp
 --- a/src/burn/drv/dataeast/d_decocass.cpp
 +++ b/src/burn/drv/dataeast/d_decocass.cpp
-@@ -3500,6 +3500,10 @@
+@@ -3483,7 +3483,10 @@
+ 		INT16 *sound_temp = pBurnSoundOut;
+ 		pBurnDraw = NULL;
+ 		pBurnSoundOut = NULL;
+-		while (cnt) {
++		// Limit one fast-forward call even if a stuck motor never stops.
++		// Five minutes at 60 Hz leaves room for long tapes and the final 50 frames.
++		INT32 budget = 18000;
++		while (cnt && budget-- > 0) {
+ 			DrvFrame();
+ 			if (!tape_timer) cnt--;
+ 		}
+@@ -3500,6 +3503,10 @@
  {
  	struct BurnArea ba;
  	

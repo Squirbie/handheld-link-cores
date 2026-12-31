@@ -236,7 +236,9 @@ Upstream: https://github.com/beebono/DSperate · 411 upstream commits since our 
 
 ### Deliver ARM9 IPC FIFO words to the ARM7 at their send time (fixes boot-time white screens, e.g. with a generated firmware)
 
-Patches: ['patches/dsperate-v3.0.3-hbipc-full.patch']
+Merged 2026-10-29 as [#34](https://github.com/beebono/DSperate/pull/34). The text below is kept as a record.
+
+Patches: ['patches/dsperate-v3.0.3-hbshape-full.patch']
 
 ```markdown
 ## Summary
@@ -270,7 +272,7 @@ Upstream: https://github.com/libretro/gambatte-libretro · 114 upstream commits 
 
 ### Fix partial serial shift under HAVE_NETWORK and restore ROM bank 0 before re-initialising on reset
 
-Patches: ['patches/0001-netpacket-link-cable-with-timing-v4bw.patch', 'patches/0002-gbc-infrared-over-netplay-v5ir.patch', 'patches/0003-reply-00-not-ff-to-unheard-byte-v5irh.patch', 'patches/0004-hold-second-byte-to-next-frame-v5irh2.patch', 'patches/0005-infrared-meet-before-led-and-pulse-tail-v5irh3.patch', 'patches/0006-noise-channel-fixes-from-upstream-v5irh4.patch']
+Patches: ['patches/0001-netpacket-link-cable-with-timing-v4bw.patch', 'patches/0002-gbc-infrared-over-netplay-v5ir.patch', 'patches/0003-reply-00-not-ff-to-unheard-byte-v5irh.patch', 'patches/0004-hold-second-byte-to-next-frame-v5irh2.patch', 'patches/0005-infrared-meet-before-led-and-pulse-tail-v5irh3.patch', 'patches/0006-noise-channel-fixes-from-upstream-v5irh4.patch', 'patches/0007-audio-buffer-while-linked-v5irh5.patch']
 
 ```markdown
 Two small, independent fixes in the emulation core, found while putting a different serial transport (RetroArch netpacket) on top of SerialIO. Happy to split this into two PRs. They are written against 4041d5a; both spots look unchanged on master, so I would rebase before sending (GB::reset() now calls full_init(false)).
@@ -372,7 +374,7 @@ Testing: a headless harness ran 8 games (MSX1, MSX2, one disk game) for 3600 fra
 - `ds-melonds-lan`, `ds-bananads-wireless`: source patches for LAN play, not sent.
 - `md32x-picodrive`: not sent.
 - `arcade-mame2010`: only the tilemap typo is sent ([#178](https://github.com/libretro/mame2010-libretro/pull/178)). [#176](https://github.com/libretro/mame2010-libretro/pull/176) by Rafael Ieda has the same build fix as our patch 1. The other patches are not sent.
-- `arcade-mame2003-plus/newer-base`: a second set of 22 patches for upstream `dff0ba6` (December 2026). Its patch 0014 is our merged pull request #2261 and part of 0022 comes from upstream #2264. The rest is not sent.
+- `arcade-mame2003-plus/newer-base`: a second set of 23 patches for upstream `dff0ba6` (November 2026). Its patch 0014 is our merged pull request #2261 and part of 0022 comes from upstream #2264. The rest is not sent.
 - `frontend/retroarch-netplay`: patches 0001, 0003 and 0004 are not sent.
 - `nes-fceumm-mapper14` — setup-specific feature or no stand-alone upstream fix; see the package README.
 - `dos-dosbox-pure-ipx` — setup-specific feature or no stand-alone upstream fix; see the package README.

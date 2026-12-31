@@ -18,6 +18,9 @@
 #   이제 띄울 때 적어 둔 번호(/tmp/hb_hook_pids — 램 · 부팅마다 새로)로 바로 끔. 그 번호의 명령 줄에 같은 글이 있을 때만(번호 재사용 막기).
 #   지키는 것: 지난 판 도우미가 다음 게임에 붙지 않게 — 도우미마다 부팅 뒤 처음 한 번(<이름>.on 표시 없음)은 예전처럼 pkill -f 로 다 훑어서
 #   이 판 전 훅 · 다른 곳이 띄운 것도 끔. 번호를 적는 곳: 이 훅 · dsperate/hb_dsperate_run.sh(watch-dsperate).
+mkdir -p /userdata/system/logs 2>/dev/null
+HB_CONF=/userdata/system/knulli.conf
+[ -e "$HB_CONF" ] || HB_CONF=/userdata/system/batocera.conf
 HB_PIDS=/tmp/hb_hook_pids
 [ -d $HB_PIDS ] || mkdir -p $HB_PIDS 2>/dev/null
 hb_kill() {   # $1 = 번호 파일 이름 · $2 = 명령 줄에 든 글(예전 pkill -f 의 글)
@@ -32,7 +35,11 @@ hb_kill() {   # $1 = 번호 파일 이름 · $2 = 명령 줄에 든 글(예전 p
 # (12/29) 세이브 안전 복사 $1 → $2(4 · 16 · 23번): 옆에 새 파일로 다 쓰고 · 카드에 확정하고 · 원본과 견준 뒤에만 바꿔치기.
 #   쓰다 끊기거나 카드가 꽉 차면 $2 는 그대로 두고 실패로 끝남(예전 cp 는 반쯤 쓴 파일이 남아 다음에 켤 때도 그대로 쓰였음).
 hb_cp() {
-  cp -p "$1" "$2.hbtmp" 2>/dev/null; sync "$2.hbtmp" 2>/dev/null
+  [ ! -d "$2" ] && [ ! -L "$2.hbtmp" ] && [ ! -d "$2.hbtmp" ] || return 1
+  # Some BusyBox builds only support sync without an argument.
+  { cp -p "$1" "$2.hbtmp" 2>/dev/null || cp "$1" "$2.hbtmp" 2>/dev/null; } &&
+  { sync "$2.hbtmp" 2>/dev/null || python3 -c 'import os,sys
+with open(sys.argv[1], "rb") as f: os.fsync(f.fileno())' "$2.hbtmp"; } &&
   cmp -s "$1" "$2.hbtmp" && mv -f "$2.hbtmp" "$2" 2>/dev/null && return 0
   rm -f "$2.hbtmp" 2>/dev/null; return 1
 }
@@ -101,8 +108,6 @@ if [ "$1" = "gameStart" ]; then
     if [ -f "$b" ] && [ -f "$s" ] && [ ! -s "$s" ]; then
       hb_cp "$b" "$s" && echo "$(date '+%F %T') restored $s from $b" >> /userdata/system/logs/netplay_sram_flush.log
     fi
-    nohup python3 /userdata/system/claude/netplay_sram_flush.py "$4" "$2" "$5" >> /userdata/system/logs/netplay_sram_flush.log 2>&1 < /dev/null &
-    echo $! > $HB_PIDS/npflush
   fi
 fi
 # 6) 게임을 켤 때마다 같은 와이파이의 다른 기기 이름을 /etc/hosts에 적음 → 스타듀밸리 등에서 IP 대신 이름으로 접속(lan_names.sh 가 있을 때만).
@@ -237,10 +242,7 @@ if [ -f /userdata/system/claude/hb_direct.py ] && { [ "$1" = "gameStart" ] || [ 
   if [ -e /tmp/hb_direct/daemon.pid ] || [ -e /tmp/hb_direct/fw_on ] || [ $(( $(cat /sys/class/net/wlan1/flags 2>/dev/null || echo 0) & 1 )) = 1 ]; then
     python3 /userdata/system/claude/hb_direct.py stop >/dev/null 2>&1
   fi
-  if [ "$1" = "gameStart" ] && [ "$3" = "libretro" ]; then
-    nohup python3 /userdata/system/claude/hb_direct.py watch-retroarch "$2" "$5" "$4" >/dev/null 2>&1 < /dev/null &
-    echo $! > $HB_PIDS/direct_ra
-  fi
+
 fi
 # 14) DS 스틱 누르기 창 켜기/끄기(10/14 19:38): 기기 메뉴 → 게임 설정 → 'DS 게임' → 'DS 스틱 누르기 창'(knulli.conf global.hb_ds_autopop, 끔 = 0 · 켬 = 줄 없음).
 #     DS 게임을 켤 때 hb_popup.cfg 의 auto=·fade= 두 줄을 맞춤 — 켬 = 1·40, 끔 = 0·(alpha 와 같은 값 = 흐리게도 안 함 → 예전과 똑같음).
@@ -248,7 +250,7 @@ fi
 #     knulli.conf 는 그 한 줄만 grep -q(와이파이 줄이 있어 아무것도 안 찍음).
 if [ "$1" = "gameStart" ] && [ "$2" = "nds" ] && [ -f /userdata/system/configs/advanced_drastic/hb_popup.cfg ]; then
   P=/userdata/system/configs/advanced_drastic/hb_popup.cfg
-  if grep -q '^global.hb_ds_autopop=0' /userdata/system/knulli.conf 2>/dev/null; then
+  if grep -q '^global.hb_ds_autopop=0' "$HB_CONF" 2>/dev/null; then
     a=0; f=$(sed -n 's/^alpha=\([0-9][0-9]*\).*/\1/p' "$P" | head -n1); f=${f:-85}
   else
     a=1; f=40
@@ -268,7 +270,30 @@ if [ "$1" = "gameStart" ]; then
   if [ "$3" = "libretro" ] && [ -f /userdata/system/claude/hb_joinask.py ]; then
     c="$(tr '\0' ' ' < /proc/$PPID/cmdline 2>/dev/null)"
     case "$c" in *emulatorlauncher*) ;; *) c="$(for p in /proc/[0-9]*; do tr '\0' ' ' < "$p/cmdline" 2>/dev/null; echo; done | grep emulatorlauncher)" ;; esac
-    case "$c" in *"-netplaymode "*) ;; *) python3 /userdata/system/claude/hb_joinask.py "$2" "$5" --core "$4" < /dev/null > /dev/null 2>&1 ;; esac
+    case "$c" in *"-netplaymode "*|*"-netplaymode="*) ;; *) python3 /userdata/system/claude/hb_joinask.py "$2" "$5" --core "$4" < /dev/null > /dev/null 2>&1 ;; esac
+  fi
+fi
+# 짝 게임 코어가 확정된 뒤 같은 값으로 두 감시를 시작
+if [ "$1" = gameStart ] && [ "$3" = libretro ]; then
+  hb_watch_core="$4"
+  if [ -s /tmp/hb_joinask.json ]; then
+    hb_pair_core=$(python3 - "$5" 2>/dev/null <<'HBPAIR'
+import json, os, sys
+with open('/tmp/hb_joinask.json', encoding='utf-8') as f:
+    r = json.load(f)
+if (r.get('pair') and r.get('ip') and str(r.get('launched')) == sys.argv[1]
+        and os.path.isfile(str(r.get('rom'))) and r.get('core') in
+        ('mgba_dual','mednafen_wswan_dual','mednafen_ngp_dual','genesisplusgx_gg_dual')):
+    print(r['core'])
+HBPAIR
+)
+    [ -n "$hb_pair_core" ] && hb_watch_core="$hb_pair_core"
+  fi
+  nohup python3 /userdata/system/claude/netplay_sram_flush.py "$hb_watch_core" "$2" "$5" >> /userdata/system/logs/netplay_sram_flush.log 2>&1 < /dev/null &
+  echo $! > $HB_PIDS/npflush
+  if [ -f /userdata/system/claude/hb_direct.py ]; then
+    nohup python3 /userdata/system/claude/hb_direct.py watch-retroarch "$2" "$5" "$hb_watch_core" >/dev/null 2>&1 < /dev/null &
+    echo $! > $HB_PIDS/direct_ra
   fi
 fi
 # 15) TGB Dual(게임보이 두 대를 한 에뮬에서 돌림, 10/15): 우리 게임보이 통신으로 안 붙는 게임만 게임별로 이 코어를 씀.
@@ -378,23 +403,87 @@ fi
 # 26) (2026-12-27) 화면 두 개를 이어 붙인 오락실 기계(orunners · scross · titlef): cores/arcade-fbneo 의 소스 패치 fixes/0014 가 든
 #     FBNeo(새 판 fbneo2026)에서만 뜻이 있음. 같이하기에서 방장은 왼쪽 자리에 앉으므로, 손님이면 켤 때 이 게임 전용 설정(.opt)의 Shown_Screens 를
 #     Right 로 적고 손님이 아니면 Both 로 되돌림. 게임 전용 .opt 가 없으면 아무것도 안 함. harddunk 는 1P~3P 가 모두 왼쪽 화면이라 뺌.
-if [ "$1" = "gameStart" ] && { [ "$4" = "fbneo" ] || [ "$4" = "fbneo2026" ]; }; then
+if [ "$1" = "gameStart" ] && [ "$3" = "libretro" ] && { [ "$4" = "fbneo" ] || [ "$4" = "fbneo2026" ]; }; then
   n="${5##*/}"; n="${n%.*}"
-  case "$n" in orunners|scross|titlef)
-    m=Both; c="$(tr '\0' ' ' < /proc/$PPID/cmdline 2>/dev/null)"
-    case "$c" in *emulatorlauncher*) ;; *) c="$(for p in /proc/[0-9]*; do tr '\0' ' ' < "$p/cmdline" 2>/dev/null; echo; done | grep emulatorlauncher)" ;; esac
-    case "$c" in *"-netplaymode client"*) m=Right ;; esac
-    [ -f /tmp/hb_joinask.json ] && m=Right     # 17번 창에서 '같이'(손님)를 골랐음
-    d="/userdata/system/configs/retroarch/config/FinalBurn Neo"; k="fbneo-dipswitch-$n-Shown_Screens"
-    if [ -s "$d/$n.opt" ]; then
-      grep -v "^$k " "$d/$n.opt" > /tmp/hb_shown.opt; printf '%s = "%s"\n' "$k" "$m" >> /tmp/hb_shown.opt; cat /tmp/hb_shown.opt > "$d/$n.opt"; rm -f /tmp/hb_shown.opt
-    fi ;;
+  case "$n" in orunners|scross|titlef|wrally2)
+    # 런처와 같은 조건으로 손님을 판별. 다른 게임의 프로세스나 오래된 응답은 쓰지 않음.
+    python3 - "$PPID" "$5" "$n" <<'HBSCREEN' || echo "화면 설정 보류: $n" >&2
+import json, os, re, sys, tempfile
+from pathlib import Path
+pid, rom, name = sys.argv[1:]
+try:
+    args = Path('/proc', pid, 'cmdline').read_bytes().split(b'\0')
+except OSError:
+    args = []
+mode = next((args[i+1] for i, a in enumerate(args[:-1]) if a == b'-netplaymode'), None)
+if mode is None:
+    mode = next((a.split(b'=', 1)[1] for a in args if a.startswith(b'-netplaymode=')), None)
+guest = mode == b'client'
+if mode is None:
+    try:
+        answer = json.loads(Path('/tmp/hb_joinask.json').read_text())
+        guest = isinstance(answer, dict) and answer.get('ip') and answer.get('rom') == rom
+    except (OSError, ValueError):
+        pass
+screen = 'Right' if guest else 'Left' if name == 'wrally2' else 'Both'
+folder = Path('/userdata/system/configs/retroarch/config/FinalBurn Neo')
+folder.mkdir(parents=True, exist_ok=True)
+opt = folder / (name + '.opt')
+try:
+    old = opt.read_bytes()
+except FileNotFoundError:
+    old = b''
+key = ('fbneo-dipswitch-' + name + '-').encode()
+values = {key + b'Shown_Screens': screen}
+if name == 'wrally2':
+    values[key + b'Monitors_(change_requires_Restart!)'] = 'Two'
+    for i in (1, 2):
+        k = key + ('Cabinet_%s_Controls' % i).encode()
+        if not re.search(rb'(?m)^[ \t]*' + re.escape(k) + rb'[ \t]*=', old):
+            values[k] = 'Joystick / Automatic Trans'
+lines = []
+written = set()
+for line in old.splitlines(keepends=True):
+    k, sep, _ = line.partition(b'=')
+    k = k.strip()
+    if not sep or k not in values:
+        lines.append(line)
+    elif k not in written:
+        lines.append(k + b' = "' + values[k].encode() + b'"\n')
+        written.add(k)
+for k, v in values.items():
+    if k not in written:
+        if lines and not lines[-1].endswith(b'\n'):
+            lines.append(b'\n')
+        lines.append(k + b' = "' + v.encode() + b'"\n')
+data = b''.join(lines)
+if data != old:
+    tmp = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=folder, prefix='.hb_screen_', delete=False) as f:
+            tmp = Path(f.name)
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        if tmp.read_bytes() != data:
+            raise OSError('화면 설정 검증 실패')
+        os.replace(tmp, opt)
+    finally:
+        if tmp:
+            tmp.unlink(missing_ok=True)
+HBSCREEN
+    ;;
   esac
 fi
 # 25) (12/25) 상태가 큰 게임의 넷플레이가 붙자마자 끊기던 것: 방장은 손님에게 게임 상태를 한 번에 소켓 버퍼만큼(약 230KB)만 내보내고
 #     나머지는 손님을 기다리는 동안 안 보내다가 5초 뒤 스스로 끊음(레트로아크 1.22 · 개발판에서는 고쳐짐). 버퍼 처음 크기를 4MB 로 키워 한 번에 다 나가게.
 [ "$1" = "gameStart" ] && [ "$3" = "libretro" ] && echo "4096 4194304 8388608" > /proc/sys/net/ipv4/tcp_wmem 2>/dev/null
 
+hb_keep() {
+  dest="$k/$n.$e.${1:-keep}"
+  while [ -e "$dest" ] || [ -L "$dest" ]; do dest="$dest.1"; done
+  mv "$k/$n.$e.pre" "$dest"
+}
 # 23) (10/25) FBNeo 넷플레이 손님의 .nv(EEPROM — 설정 · 최고 점수) · .fs(NVRAM) 지키기(원칙 '각자 자기 세이브'):
 #     고친 FBNeo(9e31af94)는 EEPROM 을 넷플레이 상태에 실어 두 기기를 맞추므로, 손님 기기의 이 파일은 끝날 때 방장 것으로 써짐.
 #     → 켤 때 사본(.pre, 없던 파일은 .none) · netplay_sram_flush.py 가 손님(guest)을 보면 /tmp/hb_np_guest 에 롬 이름을 적음 ·
@@ -402,26 +491,77 @@ fi
 #     (12/29) 레트로아크 1.22.2 는 손님(창 · 로비 · 게임 안 메뉴 모두)의 저장 자리를 saves/<기종>/.netplay 로 나눠서 FBNeo 도 .netplay/fbneo/ 에 씀
 #     → 그 폴더가 있으면 내 파일은 방장 것으로 바뀌지 않으니 사본도 안 만들고 되돌리지도 않음(되돌리면 혼자 하다가 메뉴로 들어간 판에서 그 전에 세운 내 기록이 옛것으로 돌아감).
 #     끝날 때까지 그 폴더가 안 생긴 때만 되돌리고, 되돌리기가 안 되면 사본을 <롬>.<nv|fs>.keep 으로 남김.
-if [ "$3" = "libretro" ] && { [ "$4" = "fbneo" ] || [ "$4" = "fbneo2026" ] || [ "$4" = "fbneo_mj" ]; }; then   # fbneo2026 = 새 판 · fbneo_mj = 마작 감싸개(속은 FBNeo 라 저장 자리가 같음)
+if [ "$3" = "libretro" ] && { [ "$4" = "fbneo" ] || [ "$4" = "fbneo2026" ] || [ "$4" = "fbneo_mj" ] || [ "$4" = "fbneo2026_mj" ]; }; then   # fbneo2026 = 새 판 · fbneo_mj · fbneo2026_mj = 마작 감싸개(속은 FBNeo 라 저장 자리가 같음)
   n="${5##*/}"; n="${n%.*}"; d="/userdata/saves/$2/fbneo"; k="/userdata/saves/.netplay_backup/fbneo_guest/$2"; j="/userdata/saves/$2/.netplay/fbneo"
   if [ "$1" = "gameStart" ]; then
     rm -f /tmp/hb_np_guest; mkdir -p "$k"
     for e in nv fs; do
-      rm -f "$k/$n.$e.pre" "$k/$n.$e.none"
+      # 중단된 사본을 보관하지 못했다면 이번 게임의 사본으로 쓰거나 지우지 않음.
+      rm -f "$HB_PIDS/fb_skip_$e"
+      if [ -f "$k/$n.$e.pre" ] && ! cmp -s "$k/$n.$e.pre" "$d/$n.$e"; then
+        hb_keep left || { : > "$HB_PIDS/fb_skip_$e"; continue; }
+      fi
+      rm -f "$k/$n.$e.none" || { : > "$HB_PIDS/fb_skip_$e"; continue; }
       [ -d "$j" ] && continue
-      if [ -f "$d/$n.$e" ]; then hb_cp "$d/$n.$e" "$k/$n.$e.pre"; else : > "$k/$n.$e.none"; fi
+      if [ -f "$d/$n.$e" ]; then
+        hb_cp "$d/$n.$e" "$k/$n.$e.pre" && continue
+      elif [ ! -e "$d/$n.$e" ] && [ ! -L "$d/$n.$e" ]; then
+        printf '' > "$k/$n.$e.none" && continue
+      fi
+      : > "$HB_PIDS/fb_skip_$e"
+      echo "fbneo guest: cannot back up $n.$e" >> /userdata/system/logs/netplay_sram_flush.log
     done
   elif [ "$1" = "gameStop" ]; then
+    held=
     if [ "$(cat /tmp/hb_np_guest 2>/dev/null)" = "$n" ] && [ ! -d "$j" ]; then
       m=restored
       for e in nv fs; do
+        [ ! -e "$HB_PIDS/fb_skip_$e" ] || { m="NOT fully restored (backup failed)"; continue; }
         if [ -f "$k/$n.$e.pre" ]; then
-          cmp -s "$k/$n.$e.pre" "$d/$n.$e" || hb_cp "$k/$n.$e.pre" "$d/$n.$e" || { mv -f "$k/$n.$e.pre" "$k/$n.$e.keep"; m="NOT restored (.keep)"; }
-        elif [ -f "$k/$n.$e.none" ]; then rm -f "$d/$n.$e"; fi
+          cmp -s "$k/$n.$e.pre" "$d/$n.$e" || hb_cp "$k/$n.$e.pre" "$d/$n.$e" || { hb_keep || held="$held $e"; m="NOT restored (.keep)"; }
+        elif [ -f "$k/$n.$e.none" ]; then rm -f "$d/$n.$e" || m="NOT fully restored (remove failed)"; fi
       done
       sync; echo "$(date '+%F %T') fbneo guest: own .nv/.fs of $n $m" >> /userdata/system/logs/netplay_sram_flush.log
     fi
-    rm -f /tmp/hb_np_guest "$k/$n.nv.pre" "$k/$n.nv.none" "$k/$n.fs.pre" "$k/$n.fs.none"
+    for e in nv fs; do
+      [ ! -e "$HB_PIDS/fb_skip_$e" ] || continue
+      case "$held" in *" $e"*) ;; *) rm -f "$k/$n.$e.pre" "$k/$n.$e.none";; esac
+    done
+    rm -f /tmp/hb_np_guest
+  fi
+fi
+# 23-2) (12/31) MAME 손님의 버튼 파일: 레트로아크 1.22.2 는 손님의 저장 자리를 saves/<기종>/.netplay 로 나누는데 거기에는 게임별 버튼 파일(cfg)이 없어서
+#     방장은 맞춰 둔 버튼으로, 손님은 기본 버튼으로 읽어 두 기기가 어긋남(에이스 어택커에서 확인). → 켤 때 내 것을 손님 자리에도 똑같이 둠.
+#     내 것이 없는 게임은 손님 자리의 것도 지움(기본값). 혼자 켠 뒤 메뉴에서 방에 들어가도 되게 방장 · 혼자도 함. nvram 은 손님 자리에 없을 때만.
+if [ "$1" = "gameStart" ] && [ "$3" = "libretro" ]; then
+  n="${5##*/}"; n="${n%.*}"
+  # 실행하는 코어의 폴더 하나만 만진다. mame0139는 KNULLI의 MAME 2010 이름이다.
+  case "$4" in
+    mame2003_plus|mame2003_plus_mj|mame2003-plus) m=mame2003-plus ;;
+    mame0139|mame2010) m=mame2010 ;;
+    *) m= ;;
+  esac
+  if [ -n "$m" ] && [ -n "$n" ]; then
+    d="/userdata/saves/$2/$m"; j="/userdata/saves/$2/.netplay/$m"
+    # cfg가 아직 없어도 nvram은 있을 수 있다. 공유 경로로 연결된 사본에는 쓰지 않는다.
+    if [ ! -L "/userdata/saves/$2/.netplay" ] && [ ! -L "$j" ]; then
+      if [ ! -L "$j/cfg" ]; then
+        for f in "$n" default; do
+          if [ -f "$d/cfg/$f.cfg" ]; then
+            cmp -s "$d/cfg/$f.cfg" "$j/cfg/$f.cfg" || {
+              mkdir -p "$j/cfg" && hb_cp "$d/cfg/$f.cfg" "$j/cfg/$f.cfg" ||
+                echo "MAME guest: cannot copy $m/cfg/$f.cfg" >> /userdata/system/logs/netplay_sram_flush.log
+            }
+          elif [ ! -e "$d/cfg/$f.cfg" ] && [ -f "$j/cfg/$f.cfg" ]; then
+            rm -f "$j/cfg/$f.cfg"
+          fi
+        done
+      fi
+      if [ -f "$d/nvram/$n.nv" ] && [ ! -L "$j/nvram" ] && [ ! -e "$j/nvram/$n.nv" ] && [ ! -L "$j/nvram/$n.nv" ]; then
+        mkdir -p "$j/nvram" && hb_cp "$d/nvram/$n.nv" "$j/nvram/$n.nv" ||
+          echo "MAME guest: cannot copy $m/nvram/$n.nv" >> /userdata/system/logs/netplay_sram_flush.log
+      fi
+    fi
   fi
 fi
 # 2) Keeps DraStic and melonDS DS saves of NDS games in sync (see /userdata/system/claude/nds_save_sync.py).
@@ -435,6 +575,7 @@ fi
 #    (커널 4.9 FUSE 는 파일 시스템 통째 sync 를 exfat 에 못 넘김). 자리도 훅 맨 끝 — 위 20번 · 23번 · 2번이 쓴 세이브까지 확정.
 #    'sync 파일'이 실패하면(이상한 sync) 예전 파이썬 줄로.
 if [ "$1" = "gameStop" ]; then
-  sync /userdata/system/knulli.conf 2>/dev/null || python3 -c "import os; f = os.open('/userdata/system/knulli.conf', os.O_RDONLY); os.fsync(f)" 2>/dev/null
+  sync "$HB_CONF" 2>/dev/null || python3 -c 'import os,sys
+with open(sys.argv[1], "rb") as f: os.fsync(f.fileno())' "$HB_CONF" 2>/dev/null
 fi
 exit 0

@@ -1,0 +1,209 @@
+A state from before a reset can be loaded after it
+
+After a reset, loading a state that was saved before it froze APB, Batman, Championship Sprint,
+Super Sprint, Gauntlet, Gauntlet II, Indiana Jones, Klax, Paperboy, Peter Pack-Rat, Road Blasters and Road Runner.
+
+A state holds the timers by their number in the pool, and the drivers keep pointers to them. The permanent timers are
+allocated again at a reset, always in the same order, and take the free entries from the front. These games start a
+one-shot timer from their video code that is still waiting at a reset: it had moved to another entry since the
+start, so the timers behind it got other numbers. The pointer to the refresh timer then pointed to something else
+once the state was loaded, and the next screen timer was always due at once.
+
+- src/timer.c: a one-shot timer now takes a free entry from the back of the pool. The permanent ones always get the
+  same numbers. The order in which timers fire doesn't depend on the number, so nothing changes for a running game.
+- A state from another build brings only its permanent timers. They are now matched by their order and not by their
+  number, so the states of the builds before this one still load with their timers.
+- The version string is hb21.
+
+diff --git a/src/mame2003/mame2003.c b/src/mame2003/mame2003.c
+index a563f64..5b2b2e9 100644
+--- a/src/mame2003/mame2003.c
++++ b/src/mame2003/mame2003.c
+@@ -178,9 +178,9 @@ void retro_get_system_info(struct retro_system_info *info)
+ #define GIT_VERSION ""
+ #endif
+ #ifdef __ANDROID__	/* another build: a state brings only a part of the timers across (see timer.c) */
+-  info->library_version = GIT_VERSION "-hb20 Android";
++  info->library_version = GIT_VERSION "-hb21 Android";
+ #else
+-  info->library_version = GIT_VERSION "-hb20";
++  info->library_version = GIT_VERSION "-hb21";
+ #endif
+   info->valid_extensions = "zip";
+   info->need_fullpath = true;
+diff --git a/src/timer.c b/src/timer.c
+index e851239..fd7d2f5 100644
+--- a/src/timer.c
++++ b/src/timer.c
+@@ -82,10 +82,11 @@ double sec_to_cycles[MAX_CPU];
+ /* list of active timers */
+ static mame_timer timers[MAX_TIMERS];
+ static mame_timer *timer_head;
+-/* free entries have tag -1; a new timer takes the free entry with the lowest
+-   index, so that the timers allocated again after a reset (in the same
+-   order) get the same entries, and the pointers that drivers keep stay
+-   valid with a save state from before the reset */
++/* free entries have tag -1; a new permanent timer takes the free entry with the
++   lowest index and a one-shot timer the one with the highest, so that the
++   permanent timers allocated again after a reset (in the same order) get the
++   same entries whatever one-shot timers are waiting, and the pointers that
++   drivers keep stay valid with a save state from before the reset */
+ 
+ /* other internal states */
+ static double global_offset;
+@@ -123,11 +124,23 @@ static INLINE double get_relative_time(void)
+ 	timer_new - allocate a new timer
+ -------------------------------------------------*/
+ 
+-static INLINE mame_timer *timer_new(void)
++static INLINE mame_timer *timer_new(int temporary)
+ {
+ 	mame_timer *timer;
+ 
+-	/* take the free entry with the lowest index */
++	/* a one-shot timer takes the free entry with the highest index */
++	if (temporary)
++	{
++		for (timer = &timers[MAX_TIMERS - 1]; timer >= timers; timer--)
++			if (timer->tag == -1)
++			{
++				timer->next = timer->prev = NULL;
++				return timer;
++			}
++		return NULL;
++	}
++
++	/* and a permanent one the free entry with the lowest */
+ 	for (timer = timers; timer < &timers[MAX_TIMERS]; timer++)
+ 		if (timer->tag == -1)
+ 		{
+@@ -362,14 +375,14 @@ void timer_adjust_global_time(double delta)
+ 
+ 
+ /*-------------------------------------------------
+-	timer_alloc - allocate a permament timer that
++	timer_alloc_entry - allocate a timer that
+ 	isn't primed yet
+ -------------------------------------------------*/
+ 
+-mame_timer *timer_alloc(void (*callback)(int))
++static mame_timer *timer_alloc_entry(void (*callback)(int), int temporary)
+ {
+ 	double time = get_relative_time();
+-	mame_timer *timer = timer_new();
++	mame_timer *timer = timer_new(temporary);
+ 
+ 	/* fail if we can't allocate a new entry */
+ 	if (!timer)
+@@ -379,7 +392,7 @@ mame_timer *timer_alloc(void (*callback)(int))
+ 	timer->callback = callback;
+ 	timer->callback_param = 0;
+ 	timer->enabled = 0;
+-	timer->temporary = 0;
++	timer->temporary = temporary;
+ 	timer->tag = get_resource_tag();
+ 	timer->period = 0;
+ 
+@@ -394,6 +407,18 @@ mame_timer *timer_alloc(void (*callback)(int))
+ 
+ 
+ 
++/*-------------------------------------------------
++	timer_alloc - allocate a permament timer that
++	isn't primed yet
++-------------------------------------------------*/
++
++mame_timer *timer_alloc(void (*callback)(int))
++{
++	return timer_alloc_entry(callback, 0);
++}
++
++
++
+ /*-------------------------------------------------
+ 	timer_adjust - adjust the time when this
+ 	timer will fire, and whether or not it will
+@@ -456,15 +481,12 @@ void timer_pulse(double period, int param, void (*callback)(int))
+ 
+ void timer_set(double duration, int param, void (*callback)(int))
+ {
+-	mame_timer *timer = timer_alloc(callback);
++	mame_timer *timer = timer_alloc_entry(callback, 1);
+ 
+ 	/* fail if we can't allocate */
+ 	if (!timer)
+ 		return;
+ 
+-	/* mark the timer temporary */
+-	timer->temporary = 1;
+-
+ 	/* adjust to our liking */
+ 	timer_adjust(timer, duration, param, 0);
+ }
+@@ -698,45 +720,46 @@ static void timer_presave(void)
+ }
+ 
+ /* A state from another build: its callbacks are not known here. But a permanent
+-   timer is allocated at start-up, always in the same order, so the one in the
+-   same slot is the same timer: it keeps its own callback and takes its times from
+-   the state. Without them a game whose interrupts come from such a timer (Skull
++   timer is allocated at start-up, always in the same order, so the n-th one of the
++   state is the n-th one here: it keeps its own callback and takes its times from
++   the state. (Not always in the same entry: older builds had the one-shot timers
++   in between.) Without them a game whose interrupts come from such a timer (Skull
+    Fang, Avengers in Galactic Storm) stands still after loading. The temporary
+    timers of the state are lost. */
+ static void timer_load_permanent(void)
+ {
+ 	UINT8 seen[MAX_TIMERS];
++	mame_timer *live[MAX_TIMERS];
+ 	mame_timer *timer;
+-	int i, live = 0, saved = 0;
++	int i, count = 0, saved = 0;
++
++	/* the active ones of the state */
++	memset(seen, 0, sizeof(seen));
++	for (i = ss_heads[0]; i >= 0 && i < MAX_TIMERS && !seen[i]; i = ss_next[i])
++		seen[i] = 1;
+ 
+ 	/* only when both sides have the same ones */
+-	for (timer = timer_head; timer; timer = timer->next)
+-		if (!timer->temporary)
++	for (i = 0; i < MAX_TIMERS; i++)
++		if (timers[i].tag != -1 && !timers[i].temporary)
++			live[count++] = &timers[i];
++	for (i = 0; i < MAX_TIMERS; i++)
++		if (seen[i] && !(ss_flags[i] & SS_FLAG_TEMPORARY))
+ 		{
+-			live++;
+-			if (ss_tag[timer - timers] != timer->tag || (ss_flags[timer - timers] & SS_FLAG_TEMPORARY))
++			if (saved == count || live[saved]->tag != ss_tag[i])
+ 				return;
++			ss_prev[i] = saved++;
+ 		}
+-	memset(seen, 0, sizeof(seen));
+-	for (i = ss_heads[0]; i >= 0 && i < MAX_TIMERS && !seen[i]; i = ss_next[i])
+-	{
+-		seen[i] = 1;
+-		if (ss_flags[i] & SS_FLAG_TEMPORARY)
+-			continue;
+-		saved++;
+-		if (timers[i].tag != ss_tag[i] || timers[i].temporary)
+-			return;
+-	}
+-	if (live != saved)
++	if (count != saved)
+ 		return;
+ 
++	/* in the order of the list of the state */
+ 	memset(seen, 0, sizeof(seen));
+ 	for (i = ss_heads[0]; i >= 0 && i < MAX_TIMERS && !seen[i]; i = ss_next[i])
+ 	{
+ 		seen[i] = 1;
+ 		if (ss_flags[i] & SS_FLAG_TEMPORARY)
+ 			continue;
+-		timer = &timers[i];
++		timer = live[ss_prev[i]];
+ 		timer_list_remove(timer);
+ 		timer->callback_param = ss_param[i];
+ 		timer->enabled = (ss_flags[i] & SS_FLAG_ENABLED) ? 1 : 0;

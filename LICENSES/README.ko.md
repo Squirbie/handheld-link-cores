@@ -32,5 +32,5 @@
 | 무엇 | 조건 |
 |---|---|
 | `knulli-scripts/`(스크립트 · 서비스 · 실행기 패치), 문서, 빌드 도구 | GPL-3.0-or-later — [`../LICENSE`](../LICENSE) |
-| `cores/arcade-mahjong-pad/patches/hb_mjpad.c` | 감싸는 코어와 같은 조건: `fbneo_mj` 로 빌드하면 FinalBurn Neo 라이선스, `mame2003_plus_mj` 로 빌드하면 MAME 라이선스(둘 다 비상업) |
+| `cores/arcade-mahjong-pad/patches/hb_mjpad.c` | 감싸는 코어와 같은 조건: `fbneo_mj` 나 `fbneo2026_mj` 로 빌드하면 FinalBurn Neo 라이선스, `mame2003_plus_mj` 로 빌드하면 MAME 라이선스(둘 다 비상업) |
 | `knulli-scripts` 릴리즈 zip 의 갈무리 픽셀 글꼴 | SIL Open Font License 1.1(`fonts/Galmuri-OFL.txt`) |

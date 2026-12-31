@@ -9,11 +9,11 @@
 | | |
 |---|---|
 | Core file | `dsperate` (standalone emulator, not a RetroArch core; linux aarch64, 4,923,120 bytes). The download also contains the [`glue/`](glue/) launcher files. |
-| Version | `v3.0.3-hbipc`; `--version` prints `DSperate v3.0.3-hbipc (f5fa35e-dirty)` |
-| md5 | `d1d7a7321f4ca6c1b977f2f1aacc2c4f` |
+| Version | `v3.0.3-hbshape`; `--version` prints `DSperate v3.0.3-hbshape (f5fa35e-dirty)` |
+| md5 | `ddfef4817afab8506a605a77800aa356` |
 | Upstream | [beebono/DSperate](https://github.com/beebono/DSperate) v3.0.3 (`f5fa35e`) |
 | License | GPL-3.0 (same as upstream) |
-| Tested on | Two Anbernic RG35XX Pro (H700) units · KNULLI |
+| Tested on | Two Anbernic RG35XX Pro (H700) units · KNULLI. The other H700 screens (720×480, 720×720, 480×640) were tested by making an RG35XX Pro use that screen size and button layout, not on the real models. |
 
 ## Upstream has most of this now (2026-12)
 
@@ -38,6 +38,7 @@ DSperate is a standalone DS emulator rather than a RetroArch core. Its link-play
 - **`screen = auto`.** The big screen follows the screen that display engine A (the DS's main picture, the one that draws the 3D) is showing, for games that change which screen you look at from scene to scene.
 - **Three-player link play.** Guests can see each other as well (guests also listen on port 7064), and frames from another room no longer hold a guest's clock.
 - **Download Play.** The receiving side never becomes a host; it waits and then joins. We also fixed the guest connection dropping when the game restarts after the download finishes. Guests now accept the write that aligns the scanline counter (VCOUNT) with the host's. In Super Mario 64 DS versus matches, in-game time had been running at a third of real speed or less, and now runs at 95% (two-device test, 2026-10-20).
+- **Other screen shapes and handhelds without a right stick.** On a 1:1 screen the small screen can sit in the empty strip under the big one (`pip_corner = bc`), like a real DS. Without a stick, holding L2 shows the other screen and turns the d-pad into the pen, with R2 as the tap. Portrait panels (RG28XX) are drawn rotated. Two devices with different screens can play together: we ran a Mario Kart DS race between a 720×480 and a 720×720 screen, and joined a SoulSilver game to a HeartGold host between a 720×480 and a 480×640 one (2026-12-30).
 - **No white screen without a firmware file.** Picross DS (Korean release) used to freeze on a white screen right after boot when no DS firmware dump was present (the white screen in the Korean Super Mario 64 DS was the same timing problem). The cause: the ARM7 saw words the ARM9 had sent through the IPC FIFO one emulation slice too early. Stock v3.0.3 has the same bug.
 
 ## What we changed
@@ -61,6 +62,7 @@ The patch is the sum of stacked layers. Code comments in the patch carry a tag f
 15. **`hblink` — batched wireless timer only when linked.** The batched stepping runs only while a link peer is attached (`LanMp::linked()`).
 16. **`hbguest`, `hbguest2` — Download Play receiving.** Receiving (firmware boot) never becomes a host, even with `--netplay`; it waits and joins. No MP frames are sent to a peer that announced "wireless off", and MP frames queued in ENet are drained in one go.
 17. **`hbipc` — IPC FIFO timing.** The ARM9's writes to `IPCFIFOSEND` are held in `ipc9_pending`, and the ARM9 slice ends there (`yield`). Once the ARM7 has caught up, `Scheduler::fire_due()` pushes them into the FIFO and raises the IRQ (`ipc_deliver`).
+18. **`hbshape` — other screens, no right stick.** `video.pip_corner = bc` puts the inset under (or over) the big screen when the panel has at least 120 lines to spare there. One button can be both `screen_swap_hold` and `stylus_dpad`; the pop-up steps aside once the pen moves on the big touch screen. `pad.stylus_tap = pen` makes the tap button tap only while the pen is in use, so it can keep its other job.
 
 Also added: two test files (`tests/lan_group_test.cpp`, `tests/lan_live_test.cpp`), more cases in `tests/input_test.cpp` (all 32 `ctest` tests pass), and explanatory lines in `configs/default.ini`.
 
@@ -100,6 +102,16 @@ cache = session
 modifier = guide
 screen_swap = +righttrigger          # R2
 screen_swap_hold = +lefttrigger      # L2 (used when hb_popup.cfg has no mode=popup)
+```
+
+For a handheld without sticks, add these to `[pad]` (L2 held = d-pad moves the pen, R2 = tap while L2 is held, swap otherwise). On a 1:1 screen also set `pip_corner = bc` in `[video]`.
+
+```ini
+[pad]
+stylus_axis = none
+stylus_dpad = +lefttrigger
+stylus_button = +righttrigger
+stylus_tap = pen
 ```
 
 You don't need to set `mac_suffix`. `hb_dsperate.py` writes the last three bytes of the device's Wi-Fi (`wlan0`) address into it at every launch, so each device gets its own DS wireless address.
@@ -193,7 +205,7 @@ apt-get install --no-install-recommends cmake ninja-build g++ gcc pkg-config lib
 #   (the source path is baked into the executable; building from another path gives the same size
 #    but about 230,000 bytes differ)
 cd /home/runner/work/DSperate/DSperate
-cmake --preset host -DDSPERATE_PGO=use -DDSPERATE_PGO_STRICT=ON -DDSPERATE_VERSION=v3.0.3-hbipc
+cmake --preset host -DDSPERATE_PGO=use -DDSPERATE_PGO_STRICT=ON -DDSPERATE_VERSION=v3.0.3-hbshape
 cmake --build --preset host -j 2
 ctest --preset host                                   # 32 tests pass
 strip build/host/src/frontend/sdl/dsperate build/host/src/frontend/headless/dsperate-headless
@@ -208,40 +220,39 @@ strip build/host/src/frontend/sdl/dsperate build/host/src/frontend/headless/dspe
 
 | Order | File | What it does |
 |---|---|---|
-| 1 | [`patches/dsperate-v3.0.3-hbipc-full.patch`](patches/dsperate-v3.0.3-hbipc-full.patch) | One cumulative patch against upstream v3.0.3 with every layer listed above (28 files, +2619 −103, 3 of them new files) |
+| 1 | [`patches/dsperate-v3.0.3-hbshape-full.patch`](patches/dsperate-v3.0.3-hbshape-full.patch) | One cumulative patch against upstream v3.0.3 with every layer listed above (28 files, +2675 −116, 3 of them new files) |
 
 ```sh
 git clone --depth 1 --branch v3.0.3 https://github.com/beebono/DSperate.git     # tag v3.0.3 = commit f5fa35ea19f966543feae086798701f134d89619
 cd DSperate
-git apply /path/to/patches/dsperate-v3.0.3-hbipc-full.patch     # includes the 3 new files
+git apply /path/to/patches/dsperate-v3.0.3-hbshape-full.patch     # includes the 3 new files
 ```
 
 **Why this is the final patch**
 
-- It is the 4,098-line `git diff HEAD` of the build VM's source tree, where every layer was stacked on v3.0.3. It equals the previous build (`hbguest2`; the md5 of its `git diff HEAD` output starts with `eca75cbe`) plus `hbipc`. The executable built from this patch is `d1d7a732…` (the md5 above).
-- The strings inside the executable match the layers: `v3.0.3-hbipc`, `f5fa35e-dirty`, `DS_IPC_DEFER` and `hbipc: ARM9 IPC FIFO words …` (hbipc), `hbguest: firmware boot…` (hbguest), `hblink: another console joined…` (hblink), `hbvc: VCOUNT write…` (hbvc), the `hbfix18/19` lines, and the `hbmesh`, `hbauto`, `hbaud` and `hbstick` lines are there. `hbfix20` is not (that branch did not make it into the final build). The executable requires GLIBC 2.38 and GLIBCXX 3.4.30.
-- Both test devices got this build on 2026-10-25; Mario Kart DS link play on the title screen ran at 58.7/58.5 fps.
+- It is the 4,288-line `git diff HEAD` of the build VM's source tree, where every layer was stacked on v3.0.3. It equals the previous build (`hbipc`) plus `hbshape`. The executable built from this patch is `ddfef481…` (the md5 above).
+- The strings inside the executable match the layers: `v3.0.3-hbshape`, `f5fa35e-dirty`, `DS_IPC_DEFER` and `hbipc: ARM9 IPC FIFO words …` (hbipc), `hbguest: firmware boot…` (hbguest), `hblink: another console joined…` (hblink), `hbvc: VCOUNT write…` (hbvc), the `hbfix18/19` lines, and the `hbmesh`, `hbauto`, `hbaud` and `hbstick` lines are there. `hbfix20` is not (that branch did not make it into the final build). The executable requires GLIBC 2.38 and GLIBCXX 3.4.30.
+- Both test devices got this build on 2026-12-30. The link-play code is unchanged from the previous build (`hbipc`, in use since 2026-10-25), where Mario Kart DS on the title screen ran at 58.7/58.5 fps.
 - Earlier there were several layer-by-layer patches, but all of them are contained in this one, so this single patch is all you need.
 
 **What we checked, and what we didn't**
 
-- Checked: the 25 starting file hashes in the patch equal the v3.0.3 tree's hashes for the same files, and the other 3 are new files (2026-10-29, compared from repository metadata only); the patch format is intact (`git apply --numstat`: 28 files, +2619 −103); the strings in the executable match the layers; the required libraries were checked.
-- Not done: we did not fetch the upstream source again and rerun `git apply --check` or the build during this cleanup (the build is as it was recorded), and we did not compare with the latest upstream `main`.
+- Checked: the 25 starting file hashes in the patch equal the v3.0.3 tree's hashes for the same files, and the other 3 are new files (checked again on 2026-12-30); the patch format is intact (`git apply --numstat`: 28 files, +2675 −116); the strings in the executable match the layers; the required libraries were checked. On 2026-12-30 we fetched the v3.0.3 commit again, and the patch applied cleanly with `git apply`.
+- Not done: we did not rebuild from that fresh copy. The executable was built from the build VM's own v3.0.3 tree with the same changes (all 32 `ctest` tests pass).
 
-**Differences from the patch used for the build.** The published patch is the build's patch (md5 `112bee98ee256be64f963249219c4333`) with a few text edits made for publication. In the new test file `tests/lan_group_test.cpp` (function `test_names`), 13 occurrences of a four-letter device label used as test input were replaced by the same-length `DevA`. The line counts in the patch headers are unchanged, and so are the values the test checks (such as truncation at 63 bytes). The `127.0.0.1` you will see in the patch is the loopback address (used by tests).
+**Differences from the patch used for the build.** The published patch is the build's patch (md5 `27a6dca74ced18fd85b90ef685909f6b`) with a few text edits made for publication. In the new test file `tests/lan_group_test.cpp` (function `test_names`), 13 occurrences of a four-letter device label used as test input were replaced by the same-length `DevA`. The line counts in the patch headers are unchanged, and so are the values the test checks (such as truncation at 63 bytes). The `127.0.0.1` you will see in the patch is the loopback address (used by tests).
 
 ## Upstream status
 
-The clearest candidate is **`hbipc`** (IPC FIFO timing). The ARM7 saw words the ARM9 wrote to the IPC FIFO up to one slice (2048 cycles) early. This reproduces on stock v3.0.3: white screens in 8 of 48 conditions in a sweep on our fork before the fix, 0 after it. It was the cause of the white screen when Picross DS (Korean release) boots without a firmware dump. Only the `ipc9_pending` / `ipc_deliver` parts of `io.cpp`, `io.h` and `scheduler.cpp` would be pulled out of the full patch and adapted to `main`.
+**`hbipc`** (IPC FIFO timing) was merged upstream on 2026-10-29 as [beebono/DSperate#34](https://github.com/beebono/DSperate/pull/34). The LAN timing and packet-throttle fixes (`lanfix`) have been upstream since v4.3.0, together with the other link-play layers listed near the top of this page.
 
-Smaller candidates that could be sent separately:
+These we have not sent:
 
-- `hbvc` — accepting VCOUNT writes (Download Play versus game time ran at less than a third of real speed).
-- `lanfix` — the 25 ms LAN reply wait, the 64 ms stale-packet window, and the ENet throttle dropping packets at random.
-- `hbguest2` — the guest's ENet disconnect after Download Play finishes.
+- `hbvc`: accepting VCOUNT writes (Download Play versus game time ran at less than a third of real speed).
+- `hbguest2`: the guest's ENet disconnect after Download Play finishes.
 - The `fsync` saving from `hbfam`.
 
-The pop-ups, small window, groups, auto screen and stick window are our own preferences, so we are not sending them. We only used the web to confirm the upstream address and commit, not to compare with the latest `main`, so check whether these are already fixed before sending anything. Draft titles and texts are in [`UPSTREAM.md`](../../UPSTREAM.md) and in `upstream_pr_candidate` of [`cores/MANIFEST.ds.jsonl`](../MANIFEST.ds.jsonl).
+We have not checked whether the current `main` already covers these three. The pop-ups, small window, groups, auto screen and stick window are our own preferences, so we are not sending them. The text we sent for `hbipc` is kept in [`UPSTREAM.md`](../../UPSTREAM.md).
 
 ## License
 

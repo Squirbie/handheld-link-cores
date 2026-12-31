@@ -1,0 +1,78 @@
+Namco NA-1: a reset no longer crashes
+
+The start address of the program is read from RAM that the game uses afterwards, and that part of the memory has a
+handler, so the reset read it through the opcode base of the ROM: Knuckle Heads crashed. The vectors are written again
+at every reset, the opcode base is set for them, and what the driver keeps for the MCU starts from zero.
+
+diff --git a/src/drivers/namcona1.c b/src/drivers/namcona1.c
+index 4fadac5..52e9fde 100644
+--- a/src/drivers/namcona1.c
++++ b/src/drivers/namcona1.c
+@@ -984,6 +984,38 @@ INTERRUPT_GEN( namcona1_interrupt )
+ 	}
+ }
+ 
++/* the vectors are read from the RAM of the MCU. Its handler gives no opcode base,
++   and the one of the program in ROM would still be in use when the game is reset */
++static OPBASE_HANDLER( namcona1_opbase )
++{
++	if( address < 0x1000 )
++	{
++		OP_ROM = OP_RAM = memory_region( REGION_CPU1 );
++		OP_MEM_MIN = 0;
++		OP_MEM_MAX = 0xfff;
++		return ~0;
++	}
++	return address;
++}
++
++static void
++write_vectors( void )
++{
++	data16_t *pMem = (data16_t *)memory_region( REGION_CPU1 );
++	pMem[0] = 0x0007; pMem[1] = 0xfffc; /* (?) stack */
++	pMem[2] = 0x00c0; pMem[3] = 0x0000; /* reset vector */
++
++	mCoinCount[0] = mCoinCount[1] = mCoinCount[2] = mCoinCount[3] = 0;
++	mCoinState = 0;
++	mEnableInterrupts = 0;
++}
++
++static MACHINE_INIT( namcona1 )
++{
++	write_vectors(); /* the game has used this RAM */
++	memory_set_opbase_handler( 0, namcona1_opbase );
++}
++
+ static struct NAMCONAinterface NAMCONA_interface =
+ {
+ 	4*8000,
+@@ -1001,6 +1033,7 @@ static MACHINE_DRIVER_START( namcona1 )
+ 	MDRV_FRAMES_PER_SECOND(60)
+ 	MDRV_VBLANK_DURATION(DEFAULT_REAL_60HZ_VBLANK_DURATION)
+ 
++	MDRV_MACHINE_INIT(namcona1)
+ 	MDRV_NVRAM_HANDLER(namcosna1)
+ 
+ 	/* video hardware */
+@@ -1033,18 +1066,14 @@ static void
+ init_namcona1( void )
+ {
+ 	data16_t *pMem = (data16_t *)memory_region( REGION_CPU1 );
+-	pMem[0] = 0x0007; pMem[1] = 0xfffc; /* (?) stack */
+-	pMem[2] = 0x00c0; pMem[3] = 0x0000; /* reset vector */
++
++	write_vectors();
+ 
+ 	mpBank0 = &pMem[0x80000/2];
+ 	mpBank1 = mpBank0 +  0x200000/2;
+ 
+ 	cpu_setbank( 1, mpBank0 ); /* code */
+ 	cpu_setbank( 2, mpBank1 ); /* data */
+-
+-	mCoinCount[0] = mCoinCount[1] = mCoinCount[2] = mCoinCount[3] = 0;
+-	mCoinState = 0;
+-	mEnableInterrupts = 0;
+ }
+ 
+ DRIVER_INIT( bkrtmaq ){		init_namcona1(); namcona1_gametype = NAMCO_BKRTMAQ; }

@@ -1,8 +1,27 @@
 diff --git a/configs/default.ini b/configs/default.ini
-index 827e88a..f9fc3ab 100644
+index 827e88a..699b672 100644
 --- a/configs/default.ini
 +++ b/configs/default.ini
-@@ -316,7 +316,8 @@
+@@ -79,7 +79,8 @@
+ # layout_cycle = vertical,horizontal,single,pip,dominant_v,dominant_h   # what the layout hotkeys step through
+ # screen = top                  # top | bottom: the screen shown alone (single), large (pip) or dominant;
+                                 # with dual_window, the one on the upper panel
+-# pip_corner = br               # tl | tr | bl | br: where the pip inset sits
++# pip_corner = br               # tl | tr | bl | br: where the pip inset sits; bc: centred under the large
++                                # screen where the panel has room for it there (1:1), else like tl
+ # pip_scale = 0.33              # inset size relative to the large screen
+ # pip_alpha = 1.0               # inset opacity at rest, 0..1
+ # pip_touch_hold = 60           # frames the inset stays opaque after the bottom screen was touched; 0 = never fades
+@@ -306,6 +307,8 @@
+                                 # bottom screen (left takes the stick away from the d-pad)
+ # stylus_dpad = none            # a button; while held the d-pad, and the stick_dpad stick, move the pen (e.g. leftshoulder)
+ # stylus_button = rightstick    # touches at the pen's position; mod+<it> is free for a hotkey
++# stylus_tap = always           # always | pen: pen = stylus_button taps only while the pen is in use (stylus_dpad
++                                # held, or the pen's stick just moved); otherwise it is free for a hotkey
+ # stylus_button.alt = none      # a second tap control, like a hotkey's .alt (e.g. +righttrigger)
+ # stylus_speed = 4.0            # pen pixels per frame at full tilt
+ # stylus_size = 2               # crosshair scale: arm width and centre dot, DS pixels (scaled up by the
+@@ -316,7 +319,8 @@
  # ("pause" opens the pause menu: it stops the machine and draws save state,
  # load state and the slot list over the held frame, driven by the DS buttons)
  # load_state slot_next slot_prev volume_up volume_down mute layout_next
@@ -12,7 +31,7 @@ index 827e88a..f9fc3ab 100644
  # "mod+name" meaning the modifier must be held with it; "none" unbinds.
  # "mod" alone fires when the modifier is released with nothing else pressed
  # while it was held (pause = mod, quit = mod+start); one-shot actions only.
-@@ -345,6 +346,8 @@
+@@ -345,6 +349,8 @@
  # lid = l
  # mic = m
  # fps = none                    # the on-screen frames-per-second counter
@@ -21,7 +40,7 @@ index 827e88a..f9fc3ab 100644
  
  # The same on the controller. The modifier is the pad's mode/home button
  # ("guide"); if it doubles as a DS button it is withheld from the game
-@@ -369,6 +372,7 @@
+@@ -369,6 +375,7 @@
  # screenshot = none
  # mic = leftstick
  # fps = none
@@ -705,10 +724,29 @@ index 7ec0863..d544762 100644
  #endif
      nds.run_frame();
 diff --git a/src/frontend/sdl/config.cpp b/src/frontend/sdl/config.cpp
-index 03b1d22..9c5476b 100644
+index 03b1d22..433a731 100644
 --- a/src/frontend/sdl/config.cpp
 +++ b/src/frontend/sdl/config.cpp
-@@ -471,7 +471,8 @@ R"(# DSperate settings. Command-line flags override this file. Two files next
+@@ -234,7 +234,8 @@ R"(# DSperate settings. Command-line flags override this file. Two files next
+ # layout_cycle = vertical,horizontal,single,pip,dominant_v,dominant_h   # what the layout hotkeys step through
+ # screen = top                  # top | bottom: the screen shown alone (single), large (pip) or dominant;
+                                 # with dual_window, the one on the upper panel
+-# pip_corner = br               # tl | tr | bl | br: where the pip inset sits
++# pip_corner = br               # tl | tr | bl | br: where the pip inset sits; bc: centred under the large
++                                # screen where the panel has room for it there (1:1), else like tl
+ # pip_scale = 0.33              # inset size relative to the large screen
+ # pip_alpha = 1.0               # inset opacity at rest, 0..1
+ # pip_touch_hold = 60           # frames the inset stays opaque after the bottom screen was touched; 0 = never fades
+@@ -461,6 +462,8 @@ R"(# DSperate settings. Command-line flags override this file. Two files next
+                                 # bottom screen (left takes the stick away from the d-pad)
+ # stylus_dpad = none            # a button; while held the d-pad, and the stick_dpad stick, move the pen (e.g. leftshoulder)
+ # stylus_button = rightstick    # touches at the pen's position; mod+<it> is free for a hotkey
++# stylus_tap = always           # always | pen: pen = stylus_button taps only while the pen is in use (stylus_dpad
++                                # held, or the pen's stick just moved); otherwise it is free for a hotkey
+ # stylus_button.alt = none      # a second tap control, like a hotkey's .alt (e.g. +righttrigger)
+ # stylus_speed = 4.0            # pen pixels per frame at full tilt
+ # stylus_size = 2               # crosshair scale: arm width and centre dot, DS pixels (scaled up by the
+@@ -471,7 +474,8 @@ R"(# DSperate settings. Command-line flags override this file. Two files next
  # ("pause" opens the pause menu: it stops the machine and draws save state,
  # load state and the slot list over the held frame, driven by the DS buttons)
  # load_state slot_next slot_prev volume_up volume_down mute layout_next
@@ -718,7 +756,7 @@ index 03b1d22..9c5476b 100644
  # "mod+name" meaning the modifier must be held with it; "none" unbinds.
  # "mod" alone fires when the modifier is released with nothing else pressed
  # while it was held (pause = mod, quit = mod+start); one-shot actions only.
-@@ -500,6 +501,8 @@ R"(# DSperate settings. Command-line flags override this file. Two files next
+@@ -500,6 +504,8 @@ R"(# DSperate settings. Command-line flags override this file. Two files next
  # lid = l
  # mic = m
  # fps = none                    # the on-screen frames-per-second counter
@@ -727,7 +765,7 @@ index 03b1d22..9c5476b 100644
  
  # The same on the controller. The modifier is the pad's mode/home button
  # ("guide"); if it doubles as a DS button it is withheld from the game
-@@ -524,6 +527,7 @@ R"(# DSperate settings. Command-line flags override this file. Two files next
+@@ -524,6 +530,7 @@ R"(# DSperate settings. Command-line flags override this file. Two files next
  # screenshot = none
  # mic = leftstick
  # fps = none
@@ -911,7 +949,7 @@ index 8b7603b..7aaa115 100644
 +      u32* const crb = ghost_col_.data();
 +      u32* const cg = crb + sw;
 +      const int x0 = std::max(0, -ghost_x_), x1 = std::min(gw, frame_w_ - ghost_x_);
-+      const bool g3 = fast_ghost() && sw == 3 * gw && sh == 3 * gh;   // hbfix19: every box 3x3 (the hb popup)
++      const bool g3 = fast_ghost() && sw == 3 * gw && sh == 3 * gh;   // hbfix19: every box 3x3 (the family popup)
 +      for (int gy = 0; gy < gh && x1 > x0; ++gy) {
 +        const int py = ghost_y_ + gy;
 +        if (py < 0 || py >= frame_h_) continue;
@@ -1225,7 +1263,7 @@ index c60ae97..7a211b4 100644
 +  void set_inset_border(u32 c) { inset_border_ = c; }
 +  bool inset_translucent() const;
 +  // hbfix18: `screen` is a shown inset drawn smaller than the DS screen (the PiP window, 160x120 in the
-+  // hb layout). Its scanline target then takes the bilinear path (main.cpp set_scale_targets):
++  // family layout). Its scanline target then takes the bilinear path (main.cpp set_scale_targets):
 +  // nearest keeps 5 of every 8 lines and columns there. Scanline tiers only.
 +  bool inset_smooth(int screen) const;
 +  // hbpip2: while the hbpop popup is up, the PiP window it replaced stays drawn where it was (DraStic's popup
@@ -1240,7 +1278,7 @@ index c60ae97..7a211b4 100644
 +  // hbfix19: blend_row's integers in NEON byte lanes (bit for bit the same), used for a staged popup (read from the
 +  // cached stage; written there, or on the way out straight to the scanout row: blend_row3*, out apart from under);
 +  // ghost_row3: one row of the hbpip2 ghost when every box is 3x3 (the popup's buffer three times the window: the
-+  // hb layout), the generic loop's values; copy_row_neon: a row out 64 bytes an instruction (memcpy's bytes).
++  // family layout), the generic loop's values; copy_row_neon: a row out 64 bytes an instruction (memcpy's bytes).
 +  static void blend_row_neon(u32* dst, const u32* src, size_t n, u32 alpha);
 +  static void blend_row3(u32* out, const u32* under, const u32* over, size_t n, u32 alpha);       // blend_row, out apart
 +  static void blend_row3_neon(u32* out, const u32* under, const u32* over, size_t n, u32 alpha);  // the same in NEON
@@ -1296,7 +1334,7 @@ index c60ae97..7a211b4 100644
    bool              scaled_ = false;
    int               rot_wanted_ = 0;      // set_rotation(); DS_ROTATE otherwise
 diff --git a/src/frontend/sdl/input.cpp b/src/frontend/sdl/input.cpp
-index 1413403..c0812d3 100644
+index 1413403..9fc608f 100644
 --- a/src/frontend/sdl/input.cpp
 +++ b/src/frontend/sdl/input.cpp
 @@ -25,14 +25,22 @@ const char* const kKeyDefaults[B::BTN_COUNT] = {"x", "z", "Right Shift", "Return
@@ -1337,7 +1375,39 @@ index 1413403..c0812d3 100644
  
  // Spelling in the config file and label the menu shows, one table for both.
  // SDL names face buttons by Xbox letters, meaningless on these pads, so the
-@@ -470,6 +478,7 @@ bool Input::key_down(SDL_Keycode k, bool down) {
+@@ -175,6 +183,7 @@ void Input::configure(const Config& cfg) {
+   pad_mod_ = parse_pad(cfg.str("padhotkeys.modifier", kModDefaultPad));   // BTN_MODE
+   stylus_button_[0] = parse_pad(cfg.str("pad.stylus_button", kStylusButtonDefault));
+   stylus_button_[1] = parse_pad(cfg.str("pad.stylus_button.alt", "none"));
++  tap_with_pen_ = cfg.str("pad.stylus_tap", "always") == "pen";   // hbshape
+   stylus_speed_ = cfg.real("pad.stylus_speed", 4.0);
+   stylus_size_ = cfg.num("pad.stylus_size", 2);
+   stylus_hide_ = cfg.num("pad.stylus_hide", 90);
+@@ -222,6 +231,11 @@ void Input::configure(const Config& cfg) {
+     else { std::fprintf(stderr, "config: stylus_axis \"%s\" is not right | left | none\n", ax.c_str()); stylus_axis_ = StylusAxis::Right; }
+   }
+   stylus_chord_ = parse_pad(cfg.str("pad.stylus_dpad", kStylusDpadDefault));
++  {   // hbshape: the same button for both: one press does both
++    const Bind& h = pad_hot_[static_cast<int>(Action::ScreenSwapHold)][0];
++    chord_swaps_ = stylus_chord_.kind != Bind::None && !h.mod && h.with < 0 && h.kind == stylus_chord_.kind && h.code == stylus_chord_.code &&
++                   (h.kind != Bind::PadAxis || h.neg == stylus_chord_.neg);
++  }
+   {
+     // stick_dpad: left (default)|right|none, also works d-pad. stick_face:
+     // none (default)|left|right, directions X(up)/B(down)/Y(left)/A(right).
+@@ -317,9 +331,9 @@ void Input::warn_collisions() const {
+     // The pen claims its button unless the modifier is held.
+     if (!h.mod) {
+       for (int tb = 0; tb < HOT_SLOTS; ++tb)
+-        if (stylus_visible_binding() && same(h, stylus_button_[tb]))
++        if (stylus_visible_binding() && !tap_with_pen_ && same(h, stylus_button_[tb]))
+           std::fprintf(stderr, "config: padhotkeys.%s%s = %s is pad.stylus_button%s; bind it as mod+%s or it will never fire\n", kActionNames[a], hot_suffix(sl), pad_name(h).c_str(), hot_suffix(tb), pad_name(h).c_str());
+-      if (same(h, stylus_chord_))
++      if (same(h, stylus_chord_) && !(chord_swaps_ && a == static_cast<int>(Action::ScreenSwapHold)))
+         std::fprintf(stderr, "config: padhotkeys.%s%s = %s is pad.stylus_dpad; bind it as mod+%s or it will never fire\n", kActionNames[a], hot_suffix(sl), pad_name(h).c_str(), pad_name(h).c_str());
+     }
+     if (same(h, pad_mod_) && h.with < 0)
+@@ -470,6 +484,7 @@ bool Input::key_down(SDL_Keycode k, bool down) {
      if (!hotkey_live(a, down)) continue;
      if (a == Action::FastForward) ff_key_ = down;
      else if (a == Action::Mic) mic_key_ = down;
@@ -1345,7 +1415,35 @@ index 1413403..c0812d3 100644
      else fire(a, down);
      return true;
    }
-@@ -575,6 +584,7 @@ bool Input::pad_down(const Bind& b, bool down) {
+@@ -518,7 +533,8 @@ bool Input::pad_down(const Bind& b, bool down) {
+   // can be a hotkey. A release always ends an in-progress tap or chord.
+   for (int sl = 0; sl < HOT_SLOTS; ++sl) {
+     const u8 bit = static_cast<u8>(1u << sl);
+-    if (stylus_visible_binding() && same(stylus_button_[sl]) && ((stylus_down_ & bit) || (down && !pad_mod_down_))) {
++    if (stylus_visible_binding() && same(stylus_button_[sl]) && ((stylus_down_ & bit) || (down && !pad_mod_down_ && tap_live()))) {
++      if (down && stylus_chord_down_) chord_pen_used_ = true;   // hbshape
+       if (down) { stylus_down_ |= bit; touched_ = true; } else stylus_down_ &= static_cast<u8>(~bit);
+       return true;
+     }
+@@ -527,6 +543,8 @@ bool Input::pad_down(const Bind& b, bool down) {
+   // move the pen instead.
+   if (same(stylus_chord_) && (stylus_chord_down_ || (down && !pad_mod_down_))) {
+     stylus_chord_down_ = down;
++    if (down) chord_pen_used_ = false;   // hbshape
++    if (chord_swaps_) swap_pad_ = down;  // hbshape
+     if (!down) stylus_dpad_ = 0;
+     // D-pad stick is the pen's under the chord (update_stylus); back to the
+     // game on release.
+@@ -541,7 +559,7 @@ bool Input::pad_down(const Bind& b, bool down) {
+   if (stylus_chord_down_) {
+     for (const B d : {B::BTN_UP, B::BTN_DOWN, B::BTN_LEFT, B::BTN_RIGHT})
+       if (same(pad_map_[d])) {
+-        if (down) stylus_dpad_ |= 1u << d; else stylus_dpad_ &= ~(1u << d);
++        if (down) { stylus_dpad_ |= 1u << d; chord_pen_used_ = true; } else stylus_dpad_ &= ~(1u << d);   // hbshape
+         buttons_ &= ~(1u << d);   // in case it was down before the chord
+         return true;
+       }
+@@ -575,6 +593,7 @@ bool Input::pad_down(const Bind& b, bool down) {
      const Action a = static_cast<Action>(best / HOT_SLOTS);
      if (a == Action::FastForward) ff_pad_ = down;
      else if (a == Action::Mic) mic_pad_ = down;
@@ -1353,7 +1451,7 @@ index 1413403..c0812d3 100644
      else fire(a, down);
      return true;
    }
-@@ -583,6 +593,7 @@ bool Input::pad_down(const Bind& b, bool down) {
+@@ -583,6 +602,7 @@ bool Input::pad_down(const Bind& b, bool down) {
      for (int sl = 0; sl < HOT_SLOTS; ++sl) {
        if (same(pad_hot_[static_cast<int>(Action::FastForward)][sl])) ff_pad_ = false;
        if (same(pad_hot_[static_cast<int>(Action::Mic)][sl])) mic_pad_ = false;
@@ -1361,8 +1459,19 @@ index 1413403..c0812d3 100644
      }
    for (int i = 0; i < static_cast<int>(B::BTN_COUNT); ++i)
      if (same(pad_map_[i])) { set(static_cast<B>(i), down); return true; }
+@@ -646,6 +666,10 @@ void Input::stick_as_buttons(u32& held, Sint16 value, B neg, B pos) {
+   stick_prev_ = stick_;
+ }
+ 
++// hbshape: does the tap button tap now? Always, unless pad.stylus_tap = pen: then only under the pen chord, or
++// while the pen (a stick's) is still showing.
++bool Input::tap_live() const { return !tap_with_pen_ || stylus_chord_down_ || stylus_down_ || (stylus_axis_ != StylusAxis::None && stylus_idle_ < stylus_hide_); }
++
+ bool Input::stylus_visible_binding() const { return stylus_axis_ != StylusAxis::None || stylus_chord_.kind != Bind::None; }
+ 
+ void Input::update_stylus() {
 diff --git a/src/frontend/sdl/input.h b/src/frontend/sdl/input.h
-index 49935b7..171b051 100644
+index 49935b7..ef82af5 100644
 --- a/src/frontend/sdl/input.h
 +++ b/src/frontend/sdl/input.h
 @@ -15,9 +15,12 @@ class Display;
@@ -1389,16 +1498,19 @@ index 49935b7..171b051 100644
  
    // A real lid switch (lid.h) drives set_lid() directly; the `lid` hotkey
    // toggles it. Closing sleeps the game, opening wakes it.
-@@ -84,6 +90,8 @@ public:
+@@ -84,6 +90,11 @@ public:
    // the d-pad while the pad.stylus_dpad chord is held.
    void update_stylus();
    bool stylus_visible_binding() const;   // some pad control drives the pen
++  bool tap_live() const;   // hbshape
 +  // hbstick: the pen stick (pad.stylus_axis) past dz, in raw SDL units -- the pen's own deadzone does not apply
 +  bool pen_stick_past(int dz) const { return stylus_axis_ != StylusAxis::None && static_cast<long>(stylus_x_) * stylus_x_ + static_cast<long>(stylus_y_) * stylus_y_ > static_cast<long>(dz) * dz; }
++  // hbshape: the chord is down and the pen has been used under it (the popup gets out of its way).
++  bool pen_under_chord() const { return stylus_chord_down_ && chord_pen_used_; }
    bool stylus_visible() const { return (stylus_axis_ != StylusAxis::None || stylus_chord_.kind != Bind::None) && pad_ != nullptr && stylus_idle_ < stylus_hide_; }   // hidden after stylus_hide idle frames
    int  stylus_x() const { return static_cast<int>(stylus_fx_); }
    int  stylus_y() const { return static_cast<int>(stylus_fy_); }
-@@ -200,6 +208,7 @@ private:
+@@ -200,6 +211,7 @@ private:
    int  touch_x_ = 0, touch_y_ = 0;
    bool quit_ = false;
    bool lid_ = false, mic_key_ = false, mic_pad_ = false, ff_key_ = false, ff_pad_ = false;
@@ -1406,8 +1518,18 @@ index 49935b7..171b051 100644
    u32  noise_ = 0x2545F491;
    SDL_GameController* pad_ = nullptr;
  
+@@ -224,6 +236,9 @@ private:
+   Bind stylus_button_[HOT_SLOTS];   // pressing either touches at the pen's position (pad.stylus_button, .alt)
+   u8   stylus_down_ = 0;            // which of them is held, a bit per slot
+   Bind stylus_chord_;          // while held, the d-pad moves the pen instead of the game
++  bool chord_swaps_ = false;   // hbshape: the chord button is screen_swap_hold too (one button shows the other screen and gives the d-pad to the pen)
++  bool tap_with_pen_ = false;  // hbshape: pad.stylus_tap = pen: the tap button taps only while the pen is in use, else it is whatever else it is bound to
++  bool chord_pen_used_ = false;// hbshape: the d-pad or the tap was used under the held chord
+   bool stylus_chord_down_ = false;
+   u32  stylus_dpad_ = 0;       // d-pad directions held under the chord (bit per DS button)
+   u32  held_ = 0;              // SDL pad buttons currently down (bit per button)
 diff --git a/src/frontend/sdl/main.cpp b/src/frontend/sdl/main.cpp
-index 792c628..f217c29 100644
+index 792c628..a241862 100644
 --- a/src/frontend/sdl/main.cpp
 +++ b/src/frontend/sdl/main.cpp
 @@ -22,6 +22,7 @@
@@ -1484,9 +1606,10 @@ index 792c628..f217c29 100644
      if (!Disp::parse_mode(l, vs.layout.mode)) { std::fprintf(stderr, "unknown layout %s\n", l.c_str()); return false; }
      if (sc == "top") vs.layout.primary = 0; else if (sc == "bottom") vs.layout.primary = 1;
 -    else { std::fprintf(stderr, "unknown screen %s (top | bottom)\n", sc.c_str()); return false; }
+-    if (!Disp::parse_corner(co, vs.layout.corner)) { std::fprintf(stderr, "unknown pip_corner %s (tl | tr | bl | br)\n", co.c_str()); return false; }
 +    else if (sc == "auto") { vs.layout.primary = 0; vs.screen_auto = true; }   // hbauto: the frame loop follows the game
 +    else { std::fprintf(stderr, "unknown screen %s (top | bottom | auto)\n", sc.c_str()); return false; }
-     if (!Disp::parse_corner(co, vs.layout.corner)) { std::fprintf(stderr, "unknown pip_corner %s (tl | tr | bl | br)\n", co.c_str()); return false; }
++    if (!Disp::parse_corner(co, vs.layout.corner)) { std::fprintf(stderr, "unknown pip_corner %s (tl | tr | bl | br | bc)\n", co.c_str()); return false; }
      if (!parse_layout_cycle(cfg.str("video.layout_cycle", kDefaultLayoutCycle), vs.layout_cycle)) return false;
      if (vs.layout_cycle.empty()) vs.layout_cycle.push_back(vs.layout.mode);
      vs.layout.pip = std::clamp(cfg.real("video.pip_scale", 1.0 / 3.0), 0.1, 0.9);
@@ -1734,7 +1857,7 @@ index 792c628..f217c29 100644
      // A console in a session runs at the console's rate, full stop: the peer keeps time.
 -    if (speed_pct != 100 || limiter_mode != "auto") {
 +    // hbaud: except a limiter that only matches the panel (58-61 Hz, e.g. 59 on a 59 Hz
-+    // RG35XX screen). Every linked console runs the same ini, so both peers keep the same
++    // RG35XX screen). Every family console runs the same ini, so both peers keep the same
 +    // clock, and the audio is made for the rate the game really runs at (no dry queue).
 +    const double hbaud_hz = std::atof(limiter_mode.c_str());
 +    const bool hbaud_panel = hbaud_hz >= 58.0 && hbaud_hz <= 61.0;
@@ -2079,7 +2202,7 @@ index 792c628..f217c29 100644
  #endif
        SDL_Delay(10);
        continue;
-@@ -3488,15 +3836,43 @@ sdl_ready:
+@@ -3488,15 +3836,46 @@ sdl_ready:
      const bool present = pause_pending || shot_pending ? !skipped
                                         : (!skipped && !fs_partial && ff_due);
      ff_since = present ? 0 : ff_since + 1;
@@ -2102,7 +2225,10 @@ index 792c628..f217c29 100644
 +    }
 +    // hbpop: about 9 frames up or down (the DraStic popup's 0.15 s), eased as it is
 +    if (pop_on) {
-+      const bool up = pop_held || pop_pinned || pop_auto;   // hbstick: D
++      // hbshape: one button for the look and the pen (devices without a right stick): once the pen moves on the
++      // large touch screen, the popup over it slides away until the next press.
++      const bool pen_away = chosen_layout().primary == 1 && !pop_pinned && input.pen_under_chord();
++      const bool up = (pop_held && !pen_away) || pop_pinned || pop_auto;   // hbstick: D
 +      pop_p = std::clamp(pop_p + (up ? 1.0 / 9 : -1.0 / 9), 0.0, 1.0);
 +      if (!up && pop_p <= 0) popup_hide();
 +      else display.set_inset_hide((1 - pop_p) * (1 - pop_p), hbpop.pos == 0);
@@ -2126,7 +2252,7 @@ index 792c628..f217c29 100644
        pip_alpha += std::clamp(want - pip_alpha, -PIP_FADE_STEP, PIP_FADE_STEP);
        display.set_inset_alpha(static_cast<u8>(pip_alpha));
      }
-@@ -3527,17 +3903,67 @@ sdl_ready:
+@@ -3527,17 +3906,67 @@ sdl_ready:
          if (SDL_GetTicks() - scan_began_ms >= kScanMs) finish_guest_scan();
        }
      }
@@ -2196,7 +2322,7 @@ index 792c628..f217c29 100644
        }
      } else
  #endif
-@@ -3555,6 +3981,36 @@ sdl_ready:
+@@ -3555,6 +3984,36 @@ sdl_ready:
      }
  #endif
      toast_step();
@@ -2233,7 +2359,7 @@ index 792c628..f217c29 100644
  
      if (!shortcuts_note.empty()) {
        Toast t;
-@@ -3637,10 +4093,20 @@ sdl_ready:
+@@ -3637,10 +4096,20 @@ sdl_ready:
          // finish_views(): a PiP-inset bottom screen's target is a side
          // buffer finish_views() then copies into the canvas.
          if (cursor) draw_cursor(CursorDst{target[1].px, target[1].pitch, target[1].h, target[1].xrun}, input.stylus_x(), input.stylus_y(), cursor_size);
@@ -2255,7 +2381,7 @@ index 792c628..f217c29 100644
            const ds::sdl::Canvas c{cv.px, cv.pitch, cv.w, cv.h};
            // Nothing repaints the letterbox, so each overlay must note what it covered.
            const auto note = [&](const ds::sdl::Rect& r) { display.note_canvas_draw(r.x, r.y, r.w, r.h); };
-@@ -3796,6 +4262,7 @@ sdl_ready:
+@@ -3796,6 +4265,7 @@ sdl_ready:
      emu_ticks += t1 - t0;
      draw_ticks += t2 - t1;
      draw_ticks_total += t2 - t1;
@@ -2263,7 +2389,7 @@ index 792c628..f217c29 100644
      if (static_cast<long>(frames) >= stats_from) {
        frame_ms.push_back(static_cast<double>(t1 - t0) * ticks_to_ms);
        work_ms.push_back(static_cast<double>(t2 - t0) * ticks_to_ms);
-@@ -3853,6 +4320,9 @@ sdl_ready:
+@@ -3853,6 +4323,9 @@ sdl_ready:
      // base_scale is the limiter+emu.speed clock; fast forward floors it
      // rather than multiplying (ff_speed is a multiple of real time). 0 uncaps.
      const double scale = fast && ff_speed > 0 ? std::max(base_scale, static_cast<double>(ff_speed)) : base_scale;
@@ -2273,7 +2399,7 @@ index 792c628..f217c29 100644
      if ((fast && ff_speed <= 0) || limiter_off) pacer.reset();   // unthrottled: do not bank the time it gains
      else pacer.wait(scale);
  
-@@ -3911,6 +4381,17 @@ sdl_ready:
+@@ -3911,6 +4384,17 @@ sdl_ready:
                       emu_ticks * to_ms, draw_ticks * to_ms, wait_ticks * to_ms, fps_pace_ticks * to_ms, pacer.spin_us(),
                       wall_ms - (emu_ticks + draw_ticks + wait_ticks + fps_pace_ticks) * to_ms, audio.queued_frames(), audio.rate_trim_ppm(),
                       audio.input_rate(), audio.rate());
@@ -2351,7 +2477,7 @@ index d371f8b..97818c6 100644
    unsigned relief_n_ = 0;
    double period_ = 0;        // in performance-counter ticks
 diff --git a/src/frontend/sdl/settings.cpp b/src/frontend/sdl/settings.cpp
-index 8659268..30b5a30 100644
+index 8659268..a90a116 100644
 --- a/src/frontend/sdl/settings.cpp
 +++ b/src/frontend/sdl/settings.cpp
 @@ -22,7 +22,7 @@ const Choice kIntScale[] = {{"off", "OFF"}, {"under", "UNDER"}, {"over", "OVER"}
@@ -2363,7 +2489,16 @@ index 8659268..30b5a30 100644
  // GBATEK's order, matching the firmware.
  const Choice kColour[]   = {{"0", "GREY"}, {"1", "BROWN"}, {"2", "RED"}, {"3", "PINK"},
                              {"4", "ORANGE"}, {"5", "YELLOW"}, {"6", "LIME"}, {"7", "GREEN"},
-@@ -132,7 +132,7 @@ const Setting kVideoSettings[] = {
+@@ -44,7 +44,7 @@ const Choice kLanguage[] = {{"0", "JAPANESE"}, {"1", "ENGLISH"}, {"2", "FRENCH"}
+ const Choice kCheck[]    = {{"false", "[ ]"}, {"true", "[X]"}};
+ const Choice kLayout[]   = {{"vertical", "VERTICAL"}, {"horizontal", "HORIZONTAL"}, {"single", "SINGLE"},
+                             {"pip", "PIP"}, {"dominant_v", "DOMINANT V"}, {"dominant_h", "DOMINANT H"}};
+-const Choice kCorner[]   = {{"tl", "TOP LEFT"}, {"tr", "TOP RIGHT"}, {"bl", "BOTTOM LEFT"}, {"br", "BOTTOM RIGHT"}};
++const Choice kCorner[]   = {{"tl", "TOP LEFT"}, {"tr", "TOP RIGHT"}, {"bl", "BOTTOM LEFT"}, {"br", "BOTTOM RIGHT"}, {"bc", "BELOW"}};
+ 
+ constexpr Setting boolean(const char* k, const char* l, const char* def, u8 f, Dep d, const char* n) {
+   return Setting{k, l, T::Bool, kOnOff, 2, 0, 0, 0, nullptr, nullptr, nullptr, def, f, d, n};
+@@ -132,11 +132,11 @@ const Setting kVideoSettings[] = {
  const Setting kLayoutSettings[] = {
    pick("video.layout", "LAYOUT", kLayout, 6, "vertical", FlagDeferred, Dep::OneWindow,
         "HOW THE TWO SCREENS SHARE THE WINDOW"),
@@ -2372,18 +2507,51 @@ index 8659268..30b5a30 100644
         "THE SCREEN SHOWN ALONE, LARGE OR FIRST"),
    number("video.screen_gap", "SCREEN GAP", 0, 128, 4, "0", FlagDeferred, Dep::OneWindow,
           "PANEL PIXELS BETWEEN THE TWO SCREENS WHEN THEY ARE STACKED OR SIDE BY SIDE. AUTO PUSHES THEM TO THE EDGES", "auto", "AUTO"),
+-  pick("video.pip_corner", "PIP CORNER", kCorner, 4, "br", FlagDeferred, Dep::Pip,
++  pick("video.pip_corner", "PIP CORNER", kCorner, 5, "br", FlagDeferred, Dep::Pip,
+        "WHERE THE SMALL SCREEN SITS"),
+   percent("video.pip_scale", "PIP SIZE", 10, 90, 5, "0.33", FlagDeferred, Dep::Pip,
+           "HOW BIG THE SMALL SCREEN IS AGAINST THE LARGE ONE"),
 diff --git a/src/frontend/video/layout.cpp b/src/frontend/video/layout.cpp
-index 7161f3e..e018a83 100644
+index 7161f3e..0091bf6 100644
 --- a/src/frontend/video/layout.cpp
 +++ b/src/frontend/video/layout.cpp
-@@ -122,9 +122,14 @@ void place(const Layout& l, int w, int h, View out[SCREENS], IntScale snap) {
+@@ -9,7 +9,8 @@ namespace ds::frontend {
+ 
+ namespace {
+ const char* const kModeNames[] = {"vertical", "horizontal", "single", "pip", "dominant_v", "dominant_h"};
+-const char* const kCornerNames[] = {"tl", "tr", "bl", "br"};
++constexpr int kBelowMin = 120;   // hbshape: room under the large screen worth a window of its own (160x120)
++const char* const kCornerNames[] = {"tl", "tr", "bl", "br", "bc"};
+ }
+ 
+ const char* mode_name(Mode m) { return kModeNames[static_cast<int>(m)]; }
+@@ -115,16 +116,31 @@ void place(const Layout& l, int w, int h, View out[SCREENS], IntScale snap) {
+     }
+     case Mode::Single: case Mode::Pip: {
+       const double s = fit(1, 1);
+-      const Rect big = rect((w - sw * s) / 2, (h - sh * s) / 2, s);
++      Rect big = rect((w - sw * s) / 2, (h - sh * s) / 2, s);
++      const int spare = h - big.h;
++      const bool below = l.corner == Corner::Below && l.mode == Mode::Pip && spare >= kBelowMin;   // hbshape
++      if (below) big.y = p == 0 ? 0 : spare;   // the DS's own order: the top screen is always the upper one
+       out[0] = View{p, big, true, true};
+       if (l.mode == Mode::Single) {
+         out[1] = View{q, Rect{0, 0, static_cast<int>(SCREEN_W), static_cast<int>(SCREEN_H)}, false, false};
        } else {
          const double s2 = s * l.pip;
          const int iw = static_cast<int>(sw * s2), ih = static_cast<int>(sh * s2);
 -        const bool right = l.corner == Corner::TopRight || l.corner == Corner::BottomRight;
 -        const bool bottom = l.corner == Corner::BottomLeft || l.corner == Corner::BottomRight;
 -        out[1] = View{q, Rect{right ? big.x + big.w - iw : big.x, bottom ? big.y + big.h - ih : big.y, iw, ih}, false, true};
-+        if (l.inset_pos >= 0) {   // hbpop: centred across, 8px from the top/bottom edge
++        if (below && l.inset_pos == 2) {   // hbshape: the popup from the panel's own bottom edge, over the small window's place
++          out[1] = View{q, Rect{big.x + (big.w - iw) / 2, h - ih - 8, iw, ih}, false, true};
++        } else if (below && l.inset_pos < 0) {
++          const int bh = std::min(spare, big.h), bw = std::min(static_cast<int>(bh * sw / sh), big.w);
++          out[1] = View{q, Rect{(w - bw) / 2, p == 0 ? h - bh : 0, bw, bh}, false, true};
++        } else if (l.corner == Corner::Below && l.inset_pos < 0) {
++          out[1] = View{q, Rect{0, 0, iw, ih}, false, true};
++        } else if (l.inset_pos >= 0) {   // hbpop: centred across, 8px from the top/bottom edge
 +          const int iy = l.inset_pos == 0 ? big.y + 8 : l.inset_pos == 1 ? big.y + (big.h - ih) / 2 : big.y + big.h - ih - 8;
 +          out[1] = View{q, Rect{big.x + (big.w - iw) / 2, iy, iw, ih}, false, true};
 +        } else {
@@ -2395,10 +2563,23 @@ index 7161f3e..e018a83 100644
        break;
      }
 diff --git a/src/frontend/video/layout.h b/src/frontend/video/layout.h
-index b5acc4d..d2b3e0a 100644
+index b5acc4d..e3ad43a 100644
 --- a/src/frontend/video/layout.h
 +++ b/src/frontend/video/layout.h
-@@ -28,6 +28,8 @@ struct Layout {
+@@ -18,7 +18,11 @@ struct Rect { int x = 0, y = 0, w = 0, h = 0; };   // same layout as SDL_Rect
+ // `dominant` times its size. With `dominant_auto`, the primary instead takes
+ // the largest whole scale leaving the secondary >= `dominant_min`.
+ enum class Mode : u8 { Vertical, Horizontal, Single, Pip, DominantV, DominantH, Count };
+-enum class Corner : u8 { TopLeft, TopRight, BottomLeft, BottomRight, Count };
++// Below (hbshape): the inset leaves the picture when the panel has room to spare under it -- the large screen
++// goes to one edge and the inset, as big as the spare room allows, is centred in the rest, the top screen
++// always the upper one as on the DS (a 1:1 panel). Without that room it is TopLeft at the panel's own edge, which on a
++// 3:2 panel puts part of it in the side margin.
++enum class Corner : u8 { TopLeft, TopRight, BottomLeft, BottomRight, Below, Count };
+ struct Layout {
+   Mode   mode = Mode::Vertical;
+   int    primary = 0;
+@@ -28,6 +32,8 @@ struct Layout {
    bool   dominant_auto = true; // pick the primary's whole scale instead (see above); a ratio when false
    double dominant_min = 0.25;  // auto: the smallest secondary the primary may leave
    double pip_alpha = 1.0;      // inset opacity at rest, 0..1
@@ -2407,6 +2588,15 @@ index b5acc4d..d2b3e0a 100644
    int    gap = 0;              // video.screen_gap: pixels between the two screens of a pair (negative overlaps)
    bool   gap_auto = false;     // video.screen_gap = auto: the pair is fitted with no gap, then the screens
                                 // are pushed to the output's edges along the pair, the spare room between them
+@@ -45,7 +51,7 @@ constexpr int SCREENS = 2;
+ 
+ const char* mode_name(Mode m);      // "vertical" ... "dominant_h"
+ bool parse_mode(const std::string& s, Mode& m);
+-const char* corner_name(Corner c);  // "tl" "tr" "bl" "br"
++const char* corner_name(Corner c);  // "tl" "tr" "bl" "br" "bc"
+ bool parse_corner(const std::string& s, Corner& c);
+ const char* int_scale_name(IntScale m);
+ bool parse_int_scale(const std::string& s, IntScale& m);
 diff --git a/src/net/lan_mp.cpp b/src/net/lan_mp.cpp
 index b500dcc..c6e0bbb 100644
 --- a/src/net/lan_mp.cpp

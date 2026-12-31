@@ -10,7 +10,7 @@
 #        pcsx_rearmed melondsds bluemsx fceumm dosbox_pure mame2003_plus mame2010 fbneo
 #
 # The published files were built with NDK 28.2.13676358 on macOS. With the same NDK there you get the same files, byte
-# for byte. Also needed: bash and make; cmake for mgba_dual and melondsds, ninja for melondsds, perl for fbneo.
+# for byte. Also needed: bash and make; cmake for mgba_dual and melondsds, ninja for melondsds, perl and xz for fbneo.
 # J=4 sets the number of parallel jobs.
 set -eo pipefail
 
@@ -40,6 +40,12 @@ export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-1798502400}
 # For the Makefiles that call gcc, g++, ld and so on by name
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
+# How often real games go through each function and branch (only fbneo has such a file). It makes the core faster
+PROFILE=${PROFILE:-$(dirname "$SRC")/patches/profile/$CORE.profdata.xz}
+if [ -f "$PROFILE" ]; then
+  xz -dc "$PROFILE" > "$T/core.profdata"
+  MAP="$MAP -fprofile-instr-use=$T/core.profdata -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date"
+fi
 tool() { printf '#!/bin/bash\nexec %s "$@"\n' "$2" > "$T/$1"; chmod +x "$T/$1"; }
 for x in gcc cc; do tool $x "$BIN/aarch64-linux-android$API-clang $PAGE $MAP"; done
 for x in g++ c++; do tool $x "$BIN/aarch64-linux-android$API-clang++ $PAGE $MAP -static-libstdc++"; done
@@ -63,7 +69,7 @@ cmake_() { cmake -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmak
 
 case $CORE in
 gambatte)
-  make -j"$J" platform=unix CC=gcc CXX=g++ 'GIT_VERSION="-4041d5a-hb-v5irh4"' STATIC_LINKING=0
+  make -j"$J" platform=unix CC=gcc CXX=g++ 'GIT_VERSION="-4041d5a-hb-v5irh5"' STATIC_LINKING=0
   done_ gambatte_libretro.so;;
 mgba_dual)
   cmake_ -S . -B build -DLIBMGBA_ONLY=ON -DBUILD_LIBRETRO=ON -DLIBRETRO_DUAL=ON -DM_CORE_GB=OFF \
@@ -114,7 +120,7 @@ bluemsx)
     CC="gcc -Wno-incompatible-function-pointer-types -Wno-int-conversion -Wno-implicit-function-declaration"
   done_ bluemsx_libretro.so;;
 fceumm)
-  make -j"$J" -f Makefile.libretro platform=unix CC=gcc GIT_VERSION="-63643ba-hb6"
+  make -j"$J" -f Makefile.libretro platform=unix CC=gcc GIT_VERSION="-63643ba-hb11"
   done_ fceumm_libretro.so;;
 dosbox_pure)
   cd jni

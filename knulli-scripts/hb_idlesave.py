@@ -513,6 +513,8 @@ def remember(game_path, files):
             rec.append(dict(p=p, m=st.st_mtime_ns, s=st.st_size))
         except OSError:
             pass
+    if not rec or not files or rec[0]['p'] != files[0] or rec[0]['s'] <= 0:
+        raise OSError('저장 본체가 없음')
     m[game_path] = rec
     save_made(m)
     for o in old:
@@ -607,6 +609,24 @@ def tap_pad(codes):
             time.sleep(0.05)
 
 
+def set_aside(keep, why):
+    """(12/30) 믿을 수 없는 지난 사본: 지우지 않고 keep-review-* 로 옮겨 둠(최근 3벌). 제자리에 두면 그 뒤 잠자기 저장이 계속 막힘."""
+    log(f'{why} → 사본을 따로 둠')
+    try:
+        root = os.path.dirname(keep)
+        dst = os.path.join(root, 'keep-review-' + time.strftime('%y%m%d-%H%M%S'))
+        while os.path.lexists(dst):
+            dst += '.1'
+        os.rename(keep, dst)
+        olds = sorted((q for q in glob.glob(os.path.join(root, 'keep-review-*')) if q != dst), key=os.path.getmtime)
+        for q in olds[:-2]:
+            shutil.rmtree(q, ignore_errors=True)
+        return True
+    except OSError as ex:
+        log(f'사본을 못 옮김: {ex}')
+        return False
+
+
 def put_back(skip=(), left=False):
     """keep 의 사본으로, 덮이거나 없어진 상태 저장을 되돌림(skip = 새 잠자기 저장으로 남길 것). 같은 카드 안 이름 바꾸기라 빈 자리가 없어도 됨.
     다 되면 keep 을 지우고 True. 하나라도 못 되돌리면 사본 · 목록을 그대로 두고 False → 다음 저장 · 다음 부팅 때 다시.
@@ -619,17 +639,49 @@ def put_back(skip=(), left=False):
             k = json.load(f)
         at = k['t']
         rows = [(o['p'], os.path.join(keep, o['c']), (o['m'], o['s'])) for o in k['files']]
-    except (FileNotFoundError, ValueError, KeyError, TypeError):
-        at, rows = 0, []                 # 목록을 적기 전에 끊김 = 저장 키를 아직 안 누름 → 사본만 치움
+        if not isinstance(at, (float, int)) or any(not isinstance(o['p'], str) or
+                not os.path.isabs(o['p']) or not o['c'].isdigit() or not isinstance(o['m'], int)
+                or not isinstance(o['s'], int) for o in k['files']):
+            raise ValueError('복구 목록 형식')
+    except FileNotFoundError:
+        # 사본만 남았으면 목록을 쓰기 전인지, 목록이 사라진 것인지 구분할 수 없음.
+        try:
+            if any(n.isdigit() for n in os.listdir(keep)):
+                return set_aside(keep, '목록 없는 사본')
+        except OSError as ex:
+            log(f'지난 사본 폴더를 못 읽음: {ex}')
+            return False
+        at, rows = 0, []
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return set_aside(keep, '깨진 사본 목록')
     except OSError as ex:
         log(f'지난 사본 목록을 못 읽음: {ex}')
         return False
     ok = True
+    uncertain = False
     for p, c, old in rows:
         now = stat_of(p)
-        if p in skip or now == old or not os.path.exists(c):
+        if p in skip:
+            continue
+        if now == old and not os.path.exists(c):
+            continue  # 지난 복구에서 이미 옮김
+        try:
+            if os.path.getsize(c) != old[1]:
+                log(f'사본 길이가 다름, 안 되돌림: {os.path.basename(p)}')
+                uncertain = True
+                continue
+            if now == old:
+                # 같은 시각 · 같은 크기의 덮어쓰기까지 구별
+                import filecmp
+                filecmp.clear_cache()
+                if filecmp.cmp(c, p, shallow=False):
+                    continue
+        except OSError as ex:
+            log(f'사본 확인 실패, 보존: {ex}')
+            ok = False
             continue
         if left and now and not at - 2 <= now[0] / 1e9 <= at + KEEP_WIN:
+            uncertain = True
             continue
         try:
             os.makedirs(os.path.dirname(p), exist_ok=True)
@@ -639,12 +691,18 @@ def put_back(skip=(), left=False):
                 if ex.errno != errno.EXDEV:
                     raise
                 shutil.copy2(c, p + '.hbtmp')    # 저장 폴더만 다른 곳(망 공유 등)에 둔 기기 — 옆에 다 쓴 뒤 바꿔치기
+                with open(p + '.hbtmp', 'rb') as tmp:
+                    os.fsync(tmp.fileno())
+                    if os.fstat(tmp.fileno()).st_size != old[1]:
+                        raise OSError('복구 사본이 모자람')
                 os.replace(p + '.hbtmp', p)
             if left:
                 log(f'지난번에 못 되돌린 상태 저장을 되돌림: {os.path.basename(p)}')
         except OSError as ex:
             log(f'상태 저장을 못 되돌림(사본은 둠): {ex}')
             ok = False
+    if ok and uncertain:
+        return set_aside(keep, '지금 저장과 시각이나 길이가 안 맞는 사본')
     if ok:
         try:
             os.remove(os.path.join(keep, 'list.json'))   # 목록부터 — 지우다 끊겨도 다시 되돌리지 않게
@@ -672,16 +730,20 @@ def slot_save(d, pat, press, alt_names, prefix):
         return None
     keep = os.path.join(HOME, 'keep')
     res = None
+    armed = False
     try:
         os.makedirs(keep, exist_ok=True)
         rows = []
         for i, q in enumerate(mine):
             c = os.path.join(keep, str(i))
             shutil.copy2(q, c)
+            with open(c, 'rb') as copy:
+                os.fsync(copy.fileno())
             if os.path.getsize(c) != before[q][1]:
                 raise OSError('사본이 모자람')
             rows.append(dict(p=q, c=str(i), m=before[q][0], s=before[q][1]))
         put_json(os.path.join(keep, 'list.json'), dict(t=time.time(), files=rows))   # 사본이 다 있어야 저장 키를 누름
+        armed = True
         press()
         p = wait_new(d, pat, before)
         if not p:
@@ -719,7 +781,11 @@ def slot_save(d, pat, press, alt_names, prefix):
                 os.remove(q)                 # 저장하며 새로 생긴 군것(되돌리기 파일 등)
         return res
     finally:
-        put_back(skip=res or ())             # 덮인 사용자 파일 되돌림 — 저장이 안 됐거나 도중에 끝나도(SIGTERM · 오류) 꼭 거침
+        if not armed:
+            # 이 호출에서 저장 키를 보내기 전의 실패만 자동 청소
+            shutil.rmtree(keep, ignore_errors=True)
+        else:
+            put_back(skip=res or ())         # 덮인 사용자 파일 되돌림 — 저장이 안 됐거나 도중에 끝나도(SIGTERM · 오류) 꼭 거침. 못 되돌리면 사본이 남아 다음에 다시
 
 
 def stat_of(p):

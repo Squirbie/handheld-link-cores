@@ -1,0 +1,189 @@
+The second pad works in games with one set of controls
+
+Base: libretro/FBNeo a559778bdc4566fe6fa6c27947a320200faf7778, after fixes/0027
+
+Many cabinets have one joystick, and two players take turns on it. The core did the same: when it was the second player's
+turn, pad 2 did nothing, so in netplay, or with a second pad, that player could only watch.
+
+- For 57 games (share_panel_table.h) the directions and buttons of pad 2 are added to those of pad 1, as if both stood
+  at the same cabinet. Coin and start stay apart. While pad 1 holds a direction, the opposite one of pad 2 is left out.
+- In The Return of Ishtar two people play at one set of controls, the left stick for one hero and the right stick for the
+  other. Pad 2 plays the right side there.
+- In Asteroids and Asteroids Deluxe the start button for two players was on R3 of pad 1 only. Start of pad 2 works too now.
+- Dream Shopper: button 1 of the second player had a name that the core did not recognise, so it was on no pad.
+
+Only the buttons that are pressed now count. Nothing is kept, so states, rewind and netplay need nothing more, but both
+devices of a netplay game need the same version. Games with a DIP switch for two sets of controls are not in the table.
+
+--- a/src/burn/drv/pre90s/d_pacman.cpp
++++ b/src/burn/drv/pre90s/d_pacman.cpp
+@@ -533,7 +533,7 @@
+ 	{"P2 Left",		  BIT_DIGITAL,	DrvJoy2 + 1, "p2 left"},
+ 	{"P2 Right",	  	  BIT_DIGITAL,	DrvJoy2 + 2, "p2 right"},
+ 	{"P2 Down",		  BIT_DIGITAL,	DrvJoy2 + 3, "p2 down"},
+-	{"P2 Button 1",		  BIT_DIGITAL,  DrvJoy2 + 4, "p2 fire "},
++	{"P2 Button 1",		  BIT_DIGITAL,  DrvJoy2 + 4, "p2 fire 1"},
+ 
+ 	{"Reset",		  BIT_DIGITAL,	&DrvReset,	"reset"},
+ 	{"Dip Switches 1",	BIT_DIPSWITCH,	DrvDips + 2,	"dip"},
+--- a/src/burner/libretro/retro_input.cpp
++++ b/src/burner/libretro/retro_input.cpp
+@@ -21,6 +21,14 @@
+ // libretro port logic
+ retro_input_state_t input_cb;
+ static retro_input_poll_t poll_cb;
++
++// Cabinets with one set of controls, on which two players take turns: pad 2 works too
++#include "share_panel.h"
++static retro_input_state_t frontend_input_cb;
++static int16_t SharedInputState(unsigned port, unsigned device, unsigned index, unsigned id)
++{
++	return share_panel_mix(frontend_input_cb, port, device, index, id, frontend_input_cb(port, device, index, id));
++}
+ static unsigned nDiagInputHoldFrameDelay = 0;
+ static unsigned nSwitchCode = 0;
+ static unsigned nAxisNum = 0;
+@@ -65,6 +73,8 @@
+ {
+ 	INT32 n = 0;
+ 
++	share_panel_find(BurnDrvGetTextA(DRV_NAME));
++
+ 	bLimitCoin = strncmp(BurnDrvGetTextA(DRV_NAME), "ironfort", 8) != 0; // looks at the coin switch less than once in 6 frames
+ 	memset(nCoinSlot, -1, sizeof(nCoinSlot));
+ 	memset(nCoinHoldCounter, 0, sizeof(nCoinHoldCounter));
+@@ -2821,7 +2831,8 @@
+ 
+ 		for (int combo_idx = 0; diag_input[combo_idx] != RETRO_DEVICE_ID_JOYPAD_EMPTY; combo_idx++)
+ 		{
+-			if (input_cb_wrapper(0, RETRO_DEVICE_JOYPAD, 0, diag_input[combo_idx]) == false)
++			// where pad 2 counts as pad 1, the combo is still meant for one pad
++			if ((share_panel_on ? (int)frontend_input_cb(0, RETRO_DEVICE_JOYPAD, 0, diag_input[combo_idx]) : input_cb_wrapper(0, RETRO_DEVICE_JOYPAD, 0, diag_input[combo_idx])) == 0)
+ 				bAllDiagInputPressed = false;
+ 			else
+ 				bOneDiagInputPressed = true;
+@@ -3411,7 +3422,7 @@
+ 	bLibretroSupportsBitmasks = false;
+ }
+ 
+-void retro_set_input_state(retro_input_state_t cb) { input_cb = cb; }
++void retro_set_input_state(retro_input_state_t cb) { frontend_input_cb = cb; input_cb = SharedInputState; }
+ void retro_set_input_poll(retro_input_poll_t cb) { poll_cb = cb; }
+ void retro_set_controller_port_device(unsigned port, unsigned device)
+ {
+--- /dev/null
++++ b/src/burner/libretro/share_panel.h
+@@ -0,0 +1,105 @@
++/* share_panel.h: a cabinet with one set of controls, on which two players take turns.
++ * Set up as an upright, such a game reads only the first set of controls, also when it is the second player's turn. On a
++ * handheld of one's own, or with a second pad, the second player could only watch. For the games in share_panel_table.h the
++ * directions and buttons of pad 2 are therefore added to those of pad 1, as if both stood at the same cabinet. Coin and
++ * start stay apart. (A game that has a switch for two sets of controls isn't in the table:
++ * set its DIP switch in the core options, for example "Upright Controls" to "Dual".)
++ * In The Return of Ishtar two people play together at one set: the left stick and button for one hero, the right stick and
++ * button for the other. There pad 2 plays the right side.
++ * Only the buttons pressed now count; nothing is kept, so states, rewind and netplay need nothing more. */
++#ifndef SHARE_PANEL_H
++#define SHARE_PANEL_H
++#include <stdint.h>
++#include <string.h>
++static const char *const share_panel_tab[] = {
++#include "share_panel_table.h"
++   0
++};
++static const char share_panel_right_side[] = "roishtar";
++static const char share_panel_start_r3[] = "asteroid astdelux";   /* start for two players is on R3 of pad 1 */
++static int share_panel_on;   /* 1 = pad 2 is a second pad 1, 2 = pad 2 is the right side of pad 1 */
++static int share_panel_r3;
++static int share_panel_has(const char *w, const char *set)
++{
++   const size_t n = strlen(set);
++   for (; *w; w += strcspn(w, " "), w += strspn(w, " "))
++      if (strcspn(w, " ") == n && !strncmp(w, set, n))
++         return 1;
++   return 0;
++}
++static void share_panel_find(const char *set)
++{
++   int i;
++   share_panel_on = share_panel_r3 = 0;
++   if (!set || !*set)
++      return;
++   if (share_panel_has(share_panel_right_side, set))
++      share_panel_on = 2;
++   for (i = 0; share_panel_tab[i] && !share_panel_on; i++)
++      share_panel_on = share_panel_has(share_panel_tab[i], set);
++   share_panel_r3 = share_panel_on && share_panel_has(share_panel_start_r3, set);
++}
++/* the right stick from the directions and sticks of pad 2 */
++static int16_t share_panel_stick(retro_input_state_t fe, unsigned id)
++{
++   const int x = id == RETRO_DEVICE_ID_ANALOG_X;
++   int16_t l = fe(1, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, id), r = fe(1, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_RIGHT, id);
++   if (fe(1, RETRO_DEVICE_JOYPAD, 0, x ? RETRO_DEVICE_ID_JOYPAD_LEFT : RETRO_DEVICE_ID_JOYPAD_UP))
++      return -0x7fff;
++   if (fe(1, RETRO_DEVICE_JOYPAD, 0, x ? RETRO_DEVICE_ID_JOYPAD_RIGHT : RETRO_DEVICE_ID_JOYPAD_DOWN))
++      return 0x7fff;
++   return (l < 0 ? -(int)l : l) > (r < 0 ? -(int)r : r) ? l : r;
++}
++static int share_panel_fire(retro_input_state_t fe)
++{
++   static const unsigned char b[] = { RETRO_DEVICE_ID_JOYPAD_B, RETRO_DEVICE_ID_JOYPAD_A, RETRO_DEVICE_ID_JOYPAD_Y, RETRO_DEVICE_ID_JOYPAD_X, RETRO_DEVICE_ID_JOYPAD_L, RETRO_DEVICE_ID_JOYPAD_R };
++   unsigned i;
++   for (i = 0; i < sizeof(b); i++)
++      if (fe(1, RETRO_DEVICE_JOYPAD, 0, b[i]))
++         return 1;
++   return 0;
++}
++/* v = what the frontend says for pad 1 */
++static int16_t share_panel_mix(retro_input_state_t fe, unsigned port, unsigned device, unsigned index, unsigned id, int16_t v)
++{
++   /* the second button of pad 1 is A, on a six-button panel X */
++   const int fire = 1 << RETRO_DEVICE_ID_JOYPAD_A | 1 << RETRO_DEVICE_ID_JOYPAD_X;
++   const int apart = 1 << RETRO_DEVICE_ID_JOYPAD_SELECT | 1 << RETRO_DEVICE_ID_JOYPAD_START;
++   int16_t w;
++   if (!share_panel_on || port)
++      return v;
++   if (share_panel_on == 2) {
++      if ((device & RETRO_DEVICE_MASK) == RETRO_DEVICE_ANALOG && index == RETRO_DEVICE_INDEX_ANALOG_RIGHT && id <= RETRO_DEVICE_ID_ANALOG_Y)
++      {
++         w = share_panel_stick(fe, id);
++         return (w < 0 ? -(int)w : w) > (v < 0 ? -(int)v : v) ? w : v;
++      }
++      if ((device & RETRO_DEVICE_MASK) == RETRO_DEVICE_JOYPAD && id == RETRO_DEVICE_ID_JOYPAD_MASK)
++         return (int16_t)(v | (share_panel_fire(fe) ? fire : 0));
++      if ((device & RETRO_DEVICE_MASK) == RETRO_DEVICE_JOYPAD && id < 16 && (fire >> id & 1))
++         return v ? v : share_panel_fire(fe);
++      return v;
++   }
++   switch (device & RETRO_DEVICE_MASK) {
++      case RETRO_DEVICE_JOYPAD:
++         if (id == RETRO_DEVICE_ID_JOYPAD_MASK) {
++            w = fe(1, RETRO_DEVICE_JOYPAD, index, id);
++            if (share_panel_r3 && (w & 1 << RETRO_DEVICE_ID_JOYPAD_START))
++               w |= (int16_t)(1 << RETRO_DEVICE_ID_JOYPAD_R3);
++            /* one stick can't point left and right at once: while pad 1 holds a direction, the opposite one of pad 2 is left out */
++            return (int16_t)(v | (w & ~apart & ~((v & 0x50) << 1 | (v & 0xa0) >> 1)));
++         }
++         if (id == RETRO_DEVICE_ID_JOYPAD_R3 && share_panel_r3 && fe(1, RETRO_DEVICE_JOYPAD, index, RETRO_DEVICE_ID_JOYPAD_START))
++            return 1;
++         if (id == RETRO_DEVICE_ID_JOYPAD_SELECT || id == RETRO_DEVICE_ID_JOYPAD_START)
++            return v;
++         if (v || (id >= RETRO_DEVICE_ID_JOYPAD_UP && id <= RETRO_DEVICE_ID_JOYPAD_RIGHT && fe(0, RETRO_DEVICE_JOYPAD, index, id ^ 1)))
++            return v;
++         return fe(1, RETRO_DEVICE_JOYPAD, index, id);
++      case RETRO_DEVICE_ANALOG:
++         w = fe(1, RETRO_DEVICE_ANALOG, index, id);
++         return (w < 0 ? -(int)w : w) > (v < 0 ? -(int)v : v) ? w : v;
++   }
++   return v;
++}
++#endif
+--- /dev/null
++++ b/src/burner/libretro/share_panel_table.h
+@@ -0,0 +1,5 @@
++/* one set of controls, players take turns (pictures of each game's second turn: 12/31) */
++"aliensec wpksocv2 androidp astdelux asteroid cclimbr2 crzrally drgnbstr drmicro deadang dynamski foodf fantland galaga88 gt3d puzlclub",
++"kchamp blkpnthr clubpacm hvyunit calipso donight holeland liblrabl kozure kazan lomakai matmania metrocrs mirax mrjong pacmania",
++"plusalph pturn shangkid skyrobo speakres stdragon sgmast spacfury arknoid2 chukatai fhawk kurikint tnk3 revngr84 angelkds tnzs",
++"tokio wyvernf0 wardner moonqsr kuniokun mofflott syvalion wcbowldx tempest",

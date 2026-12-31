@@ -8,10 +8,10 @@
 
 | | |
 |---|---|
-| Core file | `pcsx_rearmed_libretro.so` (linux aarch64, 1,637,032 bytes) |
-| Version | `r24l-9aefd42-hb5` as reported by the core (core name `PCSX-ReARMed`) |
-| md5 | `031153aaf452ed4b086530709fb26385` |
-| sha256 | `30f1a70746704c03f363240b541f1ec24ffd1066555f9da6aa7d450950408656` |
+| Core file | `pcsx_rearmed_libretro.so` (linux aarch64, 1,637,176 bytes) |
+| Version | `r24l-9aefd42-hb6` as reported by the core (core name `PCSX-ReARMed`) |
+| md5 | `0f799e00210e6bfcb999def03e54c705` |
+| sha256 | `efab103c715816c8b12c2ab2d70910dac9e3c82444d0a76cbd3f78f705cf523a` |
 | Upstream | [libretro/pcsx_rearmed](https://github.com/libretro/pcsx_rearmed) @ [`9aefd42`](https://github.com/libretro/pcsx_rearmed/commit/9aefd427e47e1cdf94578e1913054bc14a44bab6) (2024-02-14), the commit of KNULLI's stock core |
 | License | GPL-2.0-or-later |
 | Tested on | Anbernic RG35XX Pro · KNULLI |
@@ -22,7 +22,7 @@ This folder has patches for two versions of the upstream source.
 
 | | This page | [`newer-base/`](newer-base/README.md) |
 |---|---|---|
-| Upstream | `9aefd42` (2024-02) with four patches | `c881679` (2026-10) with three patches |
+| Upstream | `9aefd42` (2024-02) with five patches | `c881679` (2026-10) with three patches |
 | Ready-made file | aarch64 Linux | [Android arm64](../../android/README.md) |
 | Take it for | the RG35XX family with KNULLI | Android, or your own build on current source |
 
@@ -38,11 +38,12 @@ Both players need the same file. Don't mix the two bases.
 - **An older picture could flash by.** RetroArch does not show the frames it replays. When a game draws 30 new pictures a second, a new picture can fall into one of those hidden frames, and the core then said "same as before" for the next one, so the screen kept showing the older picture. When we rolled back four frames every three frames, Final Fantasy IX showed a different picture on the two sides in 43 of 900 frames. Now it is 0.
 - **Music no longer skips when a state is loaded.** A state now holds the CD and XA music that was waiting to be played, up to 14,838 queued 32-bit samples in total. Before, there was only room for a part of it. If more than that is waiting, the core saves it the old way.
 - **New on the evening of 2026-12-29 (hb5).** A reset that was asked for just before a state is loaded no longer runs after the load and throws the loaded state away. And the core now refuses a state buffer that is too small. We ran all 56 PlayStation games on our list with random buttons, once with hb4 and once with hb5, and the picture was the same in every frame. Tekken 3 between two RG35XX Pro over Wi-Fi showed the same fight on both screens.
+- **New on 2026-12-31 (hb6).** A sprite wider than the renderer's buffer could write past its end. That only happens with garbage commands, but it could crash the core or spoil the picture. The fix comes from upstream. We ran four games for 3,300 frames each in a virtual machine, next to hb5: picture and sound were the same in every frame.
 - **Playing alone.** The recompiler works as before; the change is only switched on during netplay. We ran all 50 PlayStation games on our list for 3,600 frames on the device, once with the stock core and once with this one. The picture was the same in every frame, and so was the speed.
 
 ## What we changed
 
-Four patches on top of `9aefd42`:
+Five patches on top of `9aefd42`:
 
 | Order | File | What it does |
 |---|---|---|
@@ -50,6 +51,7 @@ Four patches on top of `9aefd42`:
 | 2 | [`0002-complete-states.patch`](patches/0002-complete-states.patch) | Completes the save states: CD and XA music, what was left out of the sound channels, timers, the GPU registers and the size of the CD buffer. Older states still load. |
 | 3 | [`0003-picture-after-replays.patch`](patches/0003-picture-after-replays.patch) | Always hands over the picture during netplay, even when it is the same as the one before. |
 | 4 | [`0004-states-size-check-and-pending-reset.patch`](patches/0004-states-size-check-and-pending-reset.patch) | Checks the size of the state buffer, and a load cancels a reset that is still waiting (the second part is upstream [`67be4b2`](https://github.com/libretro/pcsx_rearmed/commit/67be4b2311a89a186d454fb5630f8f7b383b44b4)). |
+| 5 | [`0005-wide-sprites-stay-in-the-block-buffer.patch`](patches/0005-wide-sprites-stay-in-the-block-buffer.patch) | Draws very wide 16-bit sprites in columns, so a row stays inside the block buffer (upstream [`6abb64e`](https://github.com/libretro/pcsx_rearmed/commit/6abb64e)). |
 
 What the second patch does:
 
@@ -71,7 +73,7 @@ Download `ps1-pcsx-rearmed-linux-aarch64.zip` from [Releases](https://github.com
 ```sh
 HB=/userdata/system/hanbang_cores/pcsx_rearmed_libretro.so
 mkdir -p /userdata/system/hanbang_cores
-cat > $HB.new < pcsx_rearmed_libretro.so       # check that its md5 is 031153aa… first
+cat > $HB.new < pcsx_rearmed_libretro.so       # check that its md5 is 0f799e00… first
 chmod 755 $HB.new && mv -f $HB.new $HB && sync
 mount -o remount,rw /
 ln -sfn $HB /usr/lib/libretro/pcsx_rearmed_libretro.so
@@ -108,7 +110,7 @@ while read -r p; do
   git apply "$CORE/patches/$p" || exit 1
 done < "$CORE/patches/series" || exit 1
 
-make -f Makefile.libretro platform=unix CC="cc -mcpu=cortex-a53" GIT_VERSION="-9aefd42-hb5"      # Debian 12 aarch64, gcc 12
+make -f Makefile.libretro platform=unix CC="cc -mcpu=cortex-a53" GIT_VERSION="-9aefd42-hb6"      # Debian 12 aarch64, gcc 12
 ```
 
 ## Known limits
@@ -123,4 +125,4 @@ Not sent yet. Upstream's current code (`e18c574`, 2026-12-13) still moves health
 
 ## License
 
-PCSX ReARMed is under the GNU GPL, version 2 or (at your option) any later version ([`LICENSES/pcsx_rearmed_COPYING`](../../LICENSES/pcsx_rearmed_COPYING)), and so are these patches. The upstream commit above plus the four patches is the complete source of this file.
+PCSX ReARMed is under the GNU GPL, version 2 or (at your option) any later version ([`LICENSES/pcsx_rearmed_COPYING`](../../LICENSES/pcsx_rearmed_COPYING)), and so are these patches. The upstream commit above plus the five patches is the complete source of this file.

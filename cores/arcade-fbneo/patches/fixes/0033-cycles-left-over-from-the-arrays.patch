@@ -1,0 +1,39 @@
+Cycles left over: take the numbers, not the addresses of the arrays
+
+`nCyclesDone - nCyclesTotal` with two arrays is the distance between them on the stack: the same wrong number of cycles is added to
+every frame, and which number depends on the compiler (it differs in two builds of horekid). Two builds of the same source drift apart.
+In the drivers of terracre (horekid, amazon), bzone (redbaron) and akkaarrh.
+
+--- a/src/burn/drv/atari/d_akkaarrh.cpp
++++ b/src/burn/drv/atari/d_akkaarrh.cpp
+@@ -444,7 +444,7 @@
+ 
+ 	M6502Close();
+ 
+-	nExtraCycles = nCyclesDone - nCyclesTotal;
++	nExtraCycles = nCyclesDone[0] - nCyclesTotal[0];
+ 
+ 	// Make sure the buffer is entirely filled.
+ 	if (pBurnSoundOut) {
+--- a/src/burn/drv/pre90s/d_bzone.cpp
++++ b/src/burn/drv/pre90s/d_bzone.cpp
+@@ -1002,7 +1002,7 @@
+ 		}
+ 	}
+ 
+-	nExtraCycles = nCyclesDone - nCyclesTotal;
++	nExtraCycles = nCyclesDone[0] - nCyclesTotal[0];
+ 
+ 	// Make sure the buffer is entirely filled.
+ 	if (pBurnSoundOut) {
+--- a/src/burn/drv/pre90s/d_terracre.cpp
++++ b/src/burn/drv/pre90s/d_terracre.cpp
+@@ -803,7 +803,7 @@
+ 		ZetClose();
+ 	}
+ 
+-	nCyclesExtra = nCyclesDone - nCyclesTotal;
++	nCyclesExtra = nCyclesDone[0] - nCyclesTotal[0];
+ 
+ 	if (pBurnSoundOut) {
+ 		if (has_ym2203) {

@@ -1,0 +1,24 @@
+ARM64 JIT: an MSR that names no field does nothing
+
+E320F000 is MSR with no field to write. Later ARM processors call it NOP, and the assemblers used for fan
+translations put it into Nintendo DS code. The JIT asked ANDI2R for a mask that no immediate can hold, and what
+came out was an instruction that moved the emulator's own stack pointer by 4095 each time. The game froze, or the
+emulator crashed (Dragon Quest Monsters: Joker 2 Professional and Gouma Reifu Den Izuna, both translated).
+
+diff --git a/src/ARMJIT_A64/ARMJIT_Compiler.cpp b/src/ARMJIT_A64/ARMJIT_Compiler.cpp
+index ca0ea12..5c6aa73 100644
+--- a/src/ARMJIT_A64/ARMJIT_Compiler.cpp
++++ b/src/ARMJIT_A64/ARMJIT_Compiler.cpp
+@@ -105,6 +105,12 @@ void Compiler::A_Comp_MSR()
+     if (CurInstr.Instr & (1<<18)) mask |= 0x00FF0000;
+     if (CurInstr.Instr & (1<<19)) mask |= 0xFF000000;
+ 
++    // no field at all: nothing to write. E320F000 is the later ARMs' NOP, which the assemblers fan translations are
++    // made with put into ARMv5 code; ANDI2R can't encode "keep all" (~0) or "take none" (0), and what came out
++    // instead moved the host's stack pointer by 4095 every time it ran
++    if (mask == 0)
++        return;
++
+     if (CurInstr.Instr & (1 << 22))
+     {
+         ANDI2R(W5, RCPSR, 0x1F);

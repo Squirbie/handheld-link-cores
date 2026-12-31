@@ -1,0 +1,59 @@
+Older states of mapper 14 games still load
+
+state_checks.patch refuses a state that lacks a field. Mapper 14 games got their work RAM only with
+mapper14_wram.patch, so states made before it have no WRAM field and were refused, although they
+play on exactly as before. Mapper 14 now tells the check that this field may be missing.
+
+diff --git a/src/mappers/mapper014.c b/src/mappers/mapper014.c
+index 82a3ad5..b0ca6d4 100644
+--- a/src/mappers/mapper014.c
++++ b/src/mappers/mapper014.c
+@@ -110,4 +110,5 @@ void UNLSL1632_Init(CartInfo *info) {
+ 	info->Power = UNLSL1632Power;
+ 	GameStateRestore = StateRestore;
+ 	AddExState(&StateRegs, ~0, 0, 0);
++	FCEUSS_LaterField("WRAM");	/* states of versions without this work RAM still load */
+ }
+diff --git a/src/state.c b/src/state.c
+index a540ce9..5a830dc 100644
+--- a/src/state.c
++++ b/src/state.c
+@@ -260,9 +260,17 @@ endo:
+ }
+ 
+ /* fields that older versions of this core did not save; loading an older state leaves them as they are */
++static char LaterDesc[4];   /* one more for the game that is running: mapper 14 had no work RAM before */
++
++void FCEUSS_LaterField(const char *desc)
++{
++   memcpy(LaterDesc, desc, 4);
++}
++
+ static int IsLaterField(const char *desc)
+ {
+-   return !strncmp(desc, "IRQS", 4) || !strncmp(desc, "DBTN", 4) || !strncmp(desc, "CHRM", 4);
++   return !strncmp(desc, "IRQS", 4) || !strncmp(desc, "DBTN", 4) || !strncmp(desc, "CHRM", 4)
++      || (LaterDesc[0] && !strncmp(desc, LaterDesc, 4));
+ }
+ 
+ /* Is every field of sf in this chunk, with the size it has now? */
+@@ -453,6 +461,7 @@ void ResetExState(void (*PreSave)(void), void (*PostSave)(void))
+    SPostSave = PostSave;
+    SFEXINDEX = 0;
+    SFMDATA[0].s = 0;
++   LaterDesc[0] = 0;
+ }
+ 
+ void AddExState(void *v, uint32 s, int type, char *desc)
+diff --git a/src/state.h b/src/state.h
+index 4b56952..cd3c017 100644
+--- a/src/state.h
++++ b/src/state.h
+@@ -33,6 +33,7 @@
+ #define FCEUSTATE_RLSB      0x80000000
+ 
+ int FCEUSS_Check_Mem(const uint8 *data, uint32 size);
++void FCEUSS_LaterField(const char *desc);	/* a mapper calls this in its Init */
+ void FCEUSS_Load_Mem(void);
+ void FCEUSS_Save_Mem(void);
+ 

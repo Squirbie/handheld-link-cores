@@ -1,3 +1,4 @@
 # Apply on codeberg.org/schelling/dosbox-pure 6108e45e5f1c4ba7d66f32aa109027afa67d74a9 (tag 0.9.9) in this order (git apply)
 0001-hanbang-restart-DOS-instead-of-live-IPX-modem-switch.patch
 0002-do-not-hang-when-closed-right-after-a-state-size-query.patch
+0003-realmode-speed-by-year-goes-down-when-needed.patch

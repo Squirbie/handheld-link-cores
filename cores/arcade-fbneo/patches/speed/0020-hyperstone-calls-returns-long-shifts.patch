@@ -1,0 +1,349 @@
+Hyperstone games: calls, returns, 64 bit shifts and idle loops without leaving the fast path
+
+Base: libretro/FBNeo a559778bdc4566fe6fa6c27947a320200faf7778, after speed/0019
+
+The fast path of the E1-32 interpreter handed every FRAME and RET back to the normal interpreter, and also the 64 bit
+shifts, XM, SETcc, NEG, the divisions and stores of zero (SR as the source register). It also stopped at every read that a
+driver answers by taking cycles away, which is what idle loops do, and at every interrupt check while an interrupt was
+pending but locked out. In Crazy War that was 27,600 instructions per frame, in Dynabomb 23,500. Now it is 3,100 and 250.
+
+When a handler has taken cycles away, the cycles of the run so far are added up first, so that a timer event reads the
+same time as in the normal interpreter.
+
+Eight of the 39 Hyperstone games that were compared take 14 to 29% less time per frame, the others are the same as before.
+Picture and sound are identical, side by side and after loading each other's save states.
+
+--- a/src/cpu/e132xs/e132xsfast.inc
++++ b/src/cpu/e132xs/e132xsfast.inc
+@@ -1,9 +1,8 @@
+ // Fast path for the E1-32XS interpreter.
+ //
+ // Runs the common instructions with PC, SR and the cycle counter held in local
+-// variables. Anything unusual (PC/SR as an operand, the H flag, I/O space, traps,
+-// FRAME, RET, ...) leaves the loop untouched, so the normal interpreter executes
+-// it. The state after every instruction is the same as in the normal interpreter.
++// variables. Anything unusual (PC/SR as an operand, the H flag, I/O space, traps, ...)
++// leaves the loop untouched, so the normal interpreter executes it. The state after every instruction is the same as in the normal interpreter.
+ //
+ // The loop also stops shortly before the end of the timeslice or the next timer
+ // event, so both are always handled by the normal interpreter.
+@@ -117,10 +116,18 @@
+ 	if (!(DL) && F_D == 15) BAIL;                                           \
+ 	UINT32 *rdf = (DL) ? &F_L(F_D + 1) : &G[F_D + 1];
+ 
++// value to store: SR as the source register stands for zero
++#define F_SV(SL)                                                            \
++	if (!(SL) && F_S == 0) BAIL;                                            \
++	const UINT32 v = (SL) ? F_L(F_S) : (F_S == 1) ? 0 : G[F_S];
++#define F_SVF(SL)                                                           \
++	if (!(SL) && F_S == 15) BAIL;                                           \
++	const UINT32 vf = (SL) ? F_L(F_S + 1) : (F_S == 1) ? 0 : G[F_S + 1];
++
+ // memory: direct access if the page is mapped, or else the driver's handler, which
+ // may look at PC, take cycles away or end the timeslice
+ static INT32 fast_start; // cycle counter at the last time the cycles were accounted
+-static INT32 fast_stop;  // a handler has touched the cycle counter
++static INT32 fast_stop;  // a handler has ended the timeslice
+ 
+ #define FAST_COLD __attribute__((noinline, cold))
+ 
+@@ -159,6 +166,16 @@
+ 		fast_start = icount;
+ 		fast_stop = 1;
+ 	}
++	return m_icount;
++}
++
++// A handler has taken cycles away. If they reach the next timer event, the timer callback runs
++// before the cycles of this run are added up, so add up what came before this instruction here.
++static FAST_COLD INT32 fast_burn(INT32 icount)
++{
++	itotal_cycles += fast_start - icount;
++	if (timer_time > 0) timer_time -= fast_start - icount;
++	fast_start = icount;
+ 	return m_icount;
+ }
+ 
+@@ -168,8 +185,10 @@
+ 		m_icount = icount;                                                  \
+ 		call;                                                               \
+ 		if (FAST_UNLIKELY(m_icount != icount || end_run)) {                 \
+-			icount = fast_break(icount);                                    \
+-			if (!delayed) limit = 0x7fffffff;                               \
++			if (end_run) {                                                  \
++				icount = fast_break(icount);                                \
++				if (!delayed) limit = 0x7fffffff;                           \
++			} else icount = fast_burn(icount);                              \
+ 		}                                                                   \
+ 	} while (0)
+ 
+@@ -269,6 +288,56 @@
+ #define B_SARI(DL, NB) F_RD(DL) const UINT32 n = F_N; F_SHR(n, 1)
+ #define B_SHLI(DL, NB) F_RD(DL) const UINT32 n = F_N; F_SHL(n)
+ 
++// 64 bit shifts of a pair of local registers
++#define F_PAIR() UINT32 *rd = &F_L(F_D), *rdf = &F_L(F_D + 1);
++#define F_PAIRN() F_PAIR() const UINT32 n = F_L(F_S) & 0x1f; if (F_S == F_D || F_S == F_D + 1) BAIL;
++#define F_SHRD(n, SIGNED)                                                   \
++	{ const UINT64 d = CONCAT_64(*rd, *rdf); const UINT64 r = SIGNED ? (UINT64)((INT64)d >> (n)) : d >> (n); \
++	*rd = r >> 32; *rdf = (UINT32)r;                                        \
++	FLAGS(7, ((n) ? ((d >> ((n) - 1)) & 1) : 0) | (r == 0 ? 2 : 0) | ((UINT32)(r >> 63) << 2)); NEXT(1, c2); }
++#define F_SHLD(n)                                                           \
++	{ const UINT64 d = CONCAT_64(*rd, *rdf); const UINT64 r = d << (n); const UINT32 h = *rd, m = (n) ? ~(0xffffffffU >> (n)) : 0; \
++	const UINT32 v = (r >> 63) ? ((h & m) != m) : ((h & m) != 0);           \
++	*rd = r >> 32; *rdf = (UINT32)r;                                        \
++	FLAGS(15, ((n) ? ((h >> (32 - (n))) & 1) : 0) | (r == 0 ? 2 : 0) | ((UINT32)(r >> 63) << 2) | (v ? 8 : 0)); NEXT(1, c2); }
++
++#define B_NEG(DL, SL) F_RS(SL) F_RD(DL) { const UINT32 s = *rs, r = 0 - s; *rd = r; \
++	FLAGS(15, (s ? 1 : 0) | F_ZN(r) | (((r & s) >> 31) << 3)); NEXT(1, c1); }
++
++// SETcc: 1 (or -1 with the n bit) or 0; the remaining codes are left to the normal interpreter
++#define B_SET(DL, NB) F_RD(DL) { UINT32 r;                                  \
++	switch (F_S) {                                                          \
++		case 2:  r = 1; break;                                              \
++		case 3:  if (NB) BAIL; r = 0; break;                                \
++		case 4:  r = (sr & 6) ? 1 : 0; break;                               \
++		case 5:  r = (sr & 6) ? 0 : 1; break;                               \
++		case 6:  r = (sr & 4) ? 1 : 0; break;                               \
++		case 7:  r = (sr & 4) ? 0 : 1; break;                               \
++		case 8:  r = (sr & 3) ? 1 : 0; break;                               \
++		case 9:  r = (sr & 3) ? 0 : 1; break;                               \
++		case 10: r = (sr & 1) ? 1 : 0; break;                               \
++		case 11: r = (sr & 1) ? 0 : 1; break;                               \
++		case 12: r = (sr & 2) ? 1 : 0; break;                               \
++		case 13: r = (sr & 2) ? 0 : 1; break;                               \
++		case 14: r = (sr & 8) ? 1 : 0; break;                               \
++		case 15: r = (sr & 8) ? 0 : 1; break;                               \
++		default: BAIL;                                                      \
++	}                                                                       \
++	*rd = (NB) ? 0 - r : r; NEXT(1, c1); }
++
++// the divisions take longer than any other instruction in here
++#define F_DIV(QUOT, REM) { const INT32 cyc = 36 << m_clock_scale; if (icount - cyc <= limit && !delayed) BAIL; \
++	const UINT32 q = QUOT, r = REM; *rd = r; *rdf = q; FLAGS(14, F_ZN(q)); NEXT(1, cyc); }
++#define B_DIVU(DL, SL) F_RS(SL) F_RD(DL) F_RDF(DL) { const UINT32 s = *rs; if (s == 0 || delayed || rs == rd || rs == rdf) BAIL; \
++	const UINT64 d = CONCAT_64(*rd, *rdf); F_DIV((UINT32)(d / s), (UINT32)(d % s)) }
++#define B_DIVS(DL, SL) F_RS(SL) F_RD(DL) F_RDF(DL) { const INT32 s = *rs; if (s == 0 || (*rd & 0x80000000) || delayed || rs == rd || rs == rdf) BAIL; \
++	const INT64 d = (INT64)CONCAT_64(*rd, *rdf); F_DIV((UINT32)(INT32)(d / s), (UINT32)(INT32)(d % s)) }
++
++// index move: shift with an optional range check
++#define B_XM(DL, SL) INT32 len = 2; UINT32 lim, x;                          \
++	{ F_WORD(w1) x = (w1 >> 12) & 7; lim = w1 & 0xfff; if (w1 & 0x8000) { F_WORD(w2) lim = (lim << 16) | w2; len = 3; } } \
++	F_RS(SL) F_RD(DL) { const UINT32 s = *rs; if (x < 4 && s > lim) BAIL; *rd = s << (x & 3); NEXT(len, c1); }
++
+ #define B_MUL(DL, SL) F_RS(SL) F_RD(DL) { const UINT32 s = *rs, d = *rd, r = s * d; *rd = r; FLAGS(6, F_ZN(r)); NEXT(1, 5 << m_clock_scale); }
+ #define B_MULW(DL, SL, TYPE, CYC) F_RS(SL) F_RD(DL) F_RDF(DL) { const UINT32 s = *rs, d = *rd; const UINT64 r = TYPE; const UINT32 hi = r >> 32; \
+ 	*rd = hi; *rdf = (UINT32)r; FLAGS(6, (r == 0 ? 2 : 0) | ((hi >> 31) << 2)); NEXT(1, CYC); }
+@@ -293,13 +362,12 @@
+ 	else if (sub == 2) { F_RH(v, base); if (imm & 1) v = (INT32)(INT16)v; } \
+ 	else { F_RB(v, base); if (sub == 0) v = (INT32)(INT8)v; }               \
+ 	*rs = v; NEXT(len, c1); }
+-#define B_STXX1(DL, SL) F_DIS() F_RS(SL)                                    \
++#define B_STXX1(DL, SL) F_DIS() F_SV(SL)                                    \
+ 	if (sub == 3 && (imm & 2)) BAIL;                                        \
+ 	{ F_BASE(DL)                                                            \
+-	const UINT32 v = *rs;                                                   \
+ 	if (sub == 3) {                                                         \
+ 		if (imm & 1) {                                                      \
+-			F_RSF(SL) const UINT32 vf = *rsf;                               \
++			F_SVF(SL)                                                       \
+ 			F_WW(base, v); F_WW(base + 4, vf);                              \
+ 			NEXT(len, c1 + c1);                                             \
+ 		}                                                                   \
+@@ -335,8 +403,8 @@
+ 	*rs = v;                                                                \
+ 	if (!F_SAME(DL, SL)) *rd = base + imm;                                  \
+ 	NEXT(len, c1); }
+-#define B_STXX2(DL, SL) F_DIS() F_RS(SL) F_RD(DL)                           \
+-	{ const UINT32 base = *rd, v = *rs;                                     \
++#define B_STXX2(DL, SL) F_DIS() F_SV(SL) F_RD(DL)                           \
++	{ const UINT32 base = *rd;                                              \
+ 	if (sub == 3) {                                                         \
+ 		if (imm & 2) {                                                      \
+ 			if (!(imm & 1)) BAIL;                                           \
+@@ -345,7 +413,7 @@
+ 			NEXT(len, c1 + c2);                                             \
+ 		}                                                                   \
+ 		if (imm & 1) {                                                      \
+-			F_RSF(SL) const UINT32 vf = *rsf;                               \
++			F_SVF(SL)                                                       \
+ 			F_WW(base, v);                                                  \
+ 			*rd = base + (imm & ~1);                                        \
+ 			F_WW(base + 4, F_SAMEF(DL, SL) ? vf + (imm & ~1) : vf);         \
+@@ -694,29 +762,29 @@
+ 	delay_pc = pc + rel; delayed = 1; intblock = 3; ilc = len; icount -= (cyc); --intblock; \
+ 	if (icount <= limit) goto out; FETCH(); real_limit = limit; limit = 0x7fffffff; goto *table[op >> 8]; } NEXT(len, cyc); }
+ 
+-// returns 1 if a memory handler ended the timeslice
++// returns 1 if a memory handler ended the timeslice or took away what was left of it
+ static INT32 fast_run()
+ {
+ 	static const void *const table[256] = {
+ #define X8 &&bail, &&bail, &&bail, &&bail, &&bail, &&bail, &&bail, &&bail
+ #define T4(a, b, c, d) &&op_##a, &&op_##b, &&op_##c, &&op_##d
+ #define TB &&bail, &&bail, &&bail, &&bail
+-		TB, &&bail, &&bail, &&op_06, &&op_07, X8,
+-		TB, T4(14,15,16,17), T4(18,19,1a,1b), TB,
++		TB, T4(04,05,06,07), T4(08,09,0a,0b), T4(0c,0d,0e,0f),
++		T4(10,11,12,13), T4(14,15,16,17), T4(18,19,1a,1b), TB,
+ 		T4(20,21,22,23), T4(24,25,26,27), T4(28,29,2a,2b), TB,
+ 		T4(30,31,32,33), T4(34,35,36,37), T4(38,39,3a,3b), T4(3c,3d,3e,3f),
+ 		TB, T4(44,45,46,47), T4(48,49,4a,4b), TB,
+-		TB, T4(54,55,56,57), TB, TB,
++		TB, T4(54,55,56,57), T4(58,59,5a,5b), TB,
+ 		T4(60,61,62,63), T4(64,65,66,67), T4(68,69,6a,6b), TB,
+ 		T4(70,71,72,73), T4(74,75,76,77), T4(78,79,7a,7b), T4(7c,7d,7e,7f),
+-		&&bail, &&bail, &&bail, &&op_83, &&bail, &&bail, &&bail, &&op_87, &&bail, &&bail, &&bail, &&op_8b, TB,
++		T4(80,81,82,83), T4(84,85,86,87), T4(88,89,8a,8b), TB,
+ 		T4(90,91,92,93), T4(94,95,96,97), T4(98,99,9a,9b), T4(9c,9d,9e,9f),
+ 		T4(a0,a1,a2,a3), T4(a4,a5,a6,a7), T4(a8,a9,aa,ab), TB,
+-		T4(b0,b1,b2,b3), T4(b4,b5,b6,b7), TB, T4(bc,bd,be,bf),
++		T4(b0,b1,b2,b3), T4(b4,b5,b6,b7), T4(b8,b9,ba,bb), T4(bc,bd,be,bf),
+ 		X8, &&bail, &&bail, &&bail, &&bail, &&bail, &&bail, &&op_ce, &&bail,
+ 		&&op_d0, &&op_d1, &&op_d2, &&op_d3, &&op_d4, &&op_d5, &&op_d6, &&op_d7,
+ 		&&op_d8, &&op_d9, &&op_da, &&op_db, &&op_dc, &&op_dd, &&op_de, &&op_df,
+-		T4(e0,e1,e2,e3), T4(e4,e5,e6,e7), T4(e8,e9,ea,eb), &&op_ec, &&bail, &&op_ee, &&op_ef,
++		T4(e0,e1,e2,e3), T4(e4,e5,e6,e7), T4(e8,e9,ea,eb), &&op_ec, &&op_ed, &&op_ee, &&op_ef,
+ 		T4(f0,f1,f2,f3), T4(f4,f5,f6,f7), T4(f8,f9,fa,fb), &&op_fc, &&bail, &&bail, &&bail
+ #undef X8
+ #undef T4
+@@ -752,11 +820,44 @@
+ 	FETCH();
+ 	goto *table[op >> 8];
+ 
+-	#define B_MOVD(SL) if (!(SL) && F_S == 15) BAIL; F_RS(SL) F_RSF(SL) { const UINT32 v = *rs, vf = *rsf; F_L(F_D) = v; F_L(F_D + 1) = vf; \
++	#define B_MOVD(DL, SL) F_RS(SL) F_RSF(SL) F_RD(DL) F_RDF(DL) { const UINT32 v = *rs, vf = *rsf; *rd = v; *rdf = vf; \
+ 		FLAGS(6, ((v | vf) == 0 ? 2 : 0) | ((v >> 31) << 2)); NEXT(1, c2); }
+-	op_06: { B_MOVD(0) }
+-	op_07: { B_MOVD(1) }
++	op_04: { B_MOVD(0, 0) }
++	op_05: { if (F_D == 0) goto op_ret; B_MOVD(0, 1) }
++	op_06: { B_MOVD(1, 0) }
++	op_07: { B_MOVD(1, 1) }
+ 
++	// return: take PC, SR and the frame of the caller from a pair of local registers and fetch
++	// what is missing of the frame from the stack
++	op_ret: {
++		if (delayed) BAIL;
++		const UINT32 r = F_L(F_S), rf = F_L(F_S + 1);
++		const UINT32 n = (rf & 0xffe00000) | ((r & 1) << 18) | (rf & 0x3ffff);
++		if ((n & 0x20) || (n & 0x30000) == 0x30000) BAIL;
++		if (!(sr & 0x40000) && (n & 0x40000)) BAIL;
++		if (!(n & 0x40000) && !(sr & 0x8000) && (n & 0x8000)) BAIL;
++
++		INT32 diff = ((n >> 25) - (SP >> 2)) & 0x7f;
++		if (diff & 0x40) {
++			UINT32 sp = SP;
++			diff = 0x80 - diff;
++			if (mem[0][((sp - 4) & ~3) >> 12] == NULL || mem[0][((sp - diff * 4) & ~3) >> 12] == NULL) BAIL;
++			do {
++				sp -= 4;
++				const UINT32 a = sp & ~3, v = *((UINT32*)(mem[0][a >> 12] + (a & 0xffe)));
++				L[(sp & 0xfc) >> 2] = BURN_ENDIAN_SWAP_INT32((v << 16) | (v >> 16));
++			} while (--diff);
++			SP = sp;
++		}
++		pc = r & 0xfffffffe;
++		sr = n;
++		if (intblock < 1) intblock = 1;
++		NEXT(0, c1);
++	}
++
++	OP4(08,09,0a,0b, B_DIVU)
++	OP4(0c,0d,0e,0f, B_DIVS)
++	OP4(10,11,12,13, B_XM)
+ 	OP4(14,15,16,17, B_MASK)
+ 	OP4(18,19,1a,1b, B_SUM)
+ 	OP4(20,21,22,23, B_CMP)
+@@ -769,6 +870,7 @@
+ 	OP4(44,45,46,47, B_NOT)
+ 	OP4(48,49,4a,4b, B_SUB)
+ 	OP4(54,55,56,57, B_AND)
++	OP4(58,59,5a,5b, B_NEG)
+ 	OP4(60,61,62,63, B_CMPI)
+ 	OP4(64,65,66,67, B_MOVI)
+ 	OP4(68,69,6a,6b, B_ADDI)
+@@ -777,6 +879,15 @@
+ 	OP4(78,79,7a,7b, B_ORI)
+ 	OP4(7c,7d,7e,7f, B_XORI)
+ 
++	op_80:
++	op_81: { F_PAIR() const UINT32 n = F_N; F_SHRD(n, 0) }
++	op_82: { F_PAIRN() F_SHRD(n, 0) }
++	op_84:
++	op_85: { F_PAIR() const UINT32 n = F_N; F_SHRD(n, 1) }
++	op_86: { F_PAIRN() F_SHRD(n, 1) }
++	op_88:
++	op_89: { F_PAIR() const UINT32 n = F_N; F_SHLD(n) }
++	op_8a: { F_PAIRN() F_SHLD(n) }
+ 	op_83: { F_RS(1) F_RD(1) const UINT32 n = *rs & 0x1f; F_SHR(n, 0) }
+ 	op_87: { F_RS(1) F_RD(1) const UINT32 n = *rs & 0x1f; F_SHR(n, 1) }
+ 	op_8b: { F_RS(1) F_RD(1) const UINT32 n = *rs & 0x1f; F_SHL(n) }
+@@ -790,6 +901,7 @@
+ 	OP4(a8,a9,aa,ab, B_SHLI)
+ 	OP4(b0,b1,b2,b3, B_MULU)
+ 	OP4(b4,b5,b6,b7, B_MULS)
++	OP4(b8,b9,ba,bb, B_SET)
+ 	OP4(bc,bd,be,bf, B_MUL)
+ 
+ 	// load and store through a local register
+@@ -798,10 +910,10 @@
+ 	#define B_LDWP(SL) F_RS(SL) { UINT32 *rd = &F_L(F_D); const UINT32 base = *rd; UINT32 v; F_RW(v, base); *rs = v; if (!F_SAME(1, SL)) *rd = base + 4; NEXT(1, c1); }
+ 	#define B_LDDP(SL) F_RS(SL) F_RSF(SL) { UINT32 *rd = &F_L(F_D); const UINT32 base = *rd; UINT32 v; F_RW(v, base); *rs = v; F_RW(v, base + 4); *rsf = v; \
+ 		if (!F_SAME(1, SL) && !F_SAMEF(1, SL)) *rd = base + 8; NEXT(1, c2); }
+-	#define B_STWR(SL) F_RS(SL) { F_WW(F_L(F_D), *rs); NEXT(1, c1); }
+-	#define B_STDR(SL) F_RS(SL) F_RSF(SL) { const UINT32 base = F_L(F_D), v = *rs, vf = *rsf; F_WW(base, v); F_WW(base + 4, vf); NEXT(1, c2); }
+-	#define B_STWP(SL) F_RS(SL) { UINT32 *rd = &F_L(F_D); const UINT32 base = *rd; F_WW(base, *rs); *rd = base + 4; NEXT(1, c1); }
+-	#define B_STDP(SL) F_RS(SL) F_RSF(SL) { UINT32 *rd = &F_L(F_D); const UINT32 base = *rd, v = *rs, vf = *rsf; F_WW(base, v); *rd = base + 8; \
++	#define B_STWR(SL) F_SV(SL) { F_WW(F_L(F_D), v); NEXT(1, c1); }
++	#define B_STDR(SL) F_SV(SL) F_SVF(SL) { const UINT32 base = F_L(F_D); F_WW(base, v); F_WW(base + 4, vf); NEXT(1, c2); }
++	#define B_STWP(SL) F_SV(SL) { UINT32 *rd = &F_L(F_D); const UINT32 base = *rd; F_WW(base, v); *rd = base + 4; NEXT(1, c1); }
++	#define B_STDP(SL) F_SV(SL) F_SVF(SL) { UINT32 *rd = &F_L(F_D); const UINT32 base = *rd; F_WW(base, v); *rd = base + 8; \
+ 		F_WW(base + 4, F_SAMEF(1, SL) ? vf + 8 : vf); NEXT(1, c2); }
+ 	op_d0: { B_LDWR(0) } op_d1: { B_LDWR(1) }
+ 	op_d2: { B_LDDR(0) } op_d3: { B_LDDR(1) }
+@@ -843,6 +955,26 @@
+ 	op_eb: F_DBCC(!(sr & 6), c1)
+ 	op_ec: F_DBCC(1, 0)
+ 
++	// new frame: registers that no longer fit into the register stack go to the memory stack
++	op_ed: {
++		if (delayed) BAIL;
++		const UINT32 fp = ((sr >> 25) - F_S) & 0xff, fl = F_D ? F_D : 16;
++		INT32 diff = (INT32)((((SP >> 2) & 0x7f) + 54) - (fp + fl)) & 0x7f;
++		if (diff & 0x40) {
++			UINT32 sp = SP;
++			diff = 0x80 - diff;
++			if (sp >= UB || mem[1][(sp & ~3) >> 12] == NULL || mem[1][((sp + (diff - 1) * 4) & ~3) >> 12] == NULL) BAIL;
++			do {
++				const UINT32 a = sp & ~3, v = L[(sp & 0xfc) >> 2];
++				*((UINT32*)(mem[1][a >> 12] + (a & 0xffe))) = BURN_ENDIAN_SWAP_INT32((v << 16) | (v >> 16));
++				sp += 4;
++			} while (--diff);
++			SP = sp;
++		}
++		sr = (sr & 0x001fffef) | (fp << 25) | (F_D << 21);
++		NEXT(1, c1);
++	}
++
+ 	#define B_CALL(SL) { F_CONST() if (delayed) BAIL;                      \
+ 		const UINT32 target = (imm & ~1) + ((SL) ? F_L(F_S) : (F_S == 1) ? 0 : (F_S == 0) ? pc : G[F_S]); \
+ 		const UINT32 d = F_D ? F_D : 16;                                    \
+@@ -869,8 +1001,8 @@
+ 	op_fc: F_BCC(1)
+ 
+ intcheck:
+-	if (m_timer_int_pending || (ISR & 0x7f)) {
+-		// an interrupt may be taken here
++	if ((m_timer_int_pending || (ISR & 0x7f)) && !(sr & 0x8000) && interrupt_waiting()) {
++		// an interrupt is taken here
+ 		if (delayed) { pc = delay_pc; delayed = 0; }
+ 		goto out_check;
+ 	}
+@@ -928,5 +1060,5 @@
+ 	}
+ 	itotal_cycles += fast_start - icount;
+ 
+-	return fast_stop;
++	return fast_stop || icount <= 0;
+ }

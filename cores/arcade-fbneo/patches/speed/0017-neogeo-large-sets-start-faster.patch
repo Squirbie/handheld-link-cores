@@ -1,0 +1,282 @@
+Neo Geo: large sets start faster
+
+Base: libretro/FBNeo a559778bdc4566fe6fa6c27947a320200faf7778, after fixes/0024
+
+Up to 64 MB of sprite data was turned into tiles bit by bit, on one core. Now a table does it, and up to four cores share
+the work (the CMC decryption too). Two ROMs that go into every other byte are interleaved with NEON where there is any.
+The loaded data is the same to the byte.
+
+diff --git a/src/burn/drv/neogeo/neo_decrypt.cpp b/src/burn/drv/neogeo/neo_decrypt.cpp
+index cac32e4..441f501 100644
+--- a/src/burn/drv/neogeo/neo_decrypt.cpp
++++ b/src/burn/drv/neogeo/neo_decrypt.cpp
+@@ -504,29 +504,28 @@ inline static void cmc_xor(UINT8 *r0, UINT8 *r1,
+ 	}
+ }
+ 
+-void NeoCMCDecrypt(UINT8 extra_xor, UINT8* rom, UINT8* buf, INT32 offset, INT32 block_size, INT32 rom_size)
+-{
+-	INT32 clamp_size, rpos;
+-
+-	if (rom_size > 0x04000000) rom_size = 0x04000000;
+-
+-	// Adjust variables for addressing 32bit words
+-	rom_size   >>= 2;
+-	block_size >>= 2;
+-	offset     >>= 2;
++struct NeoCMCWork { UINT8 extra_xor; UINT8* rom; UINT8* buf; INT32 offset; INT32 clamp_size; };
+ 
+-	// special handling for games with 6 C ROMs
+-	for (clamp_size = 1 << 30; clamp_size > rom_size; clamp_size >>= 1) { }
++// Every word of the block has its own place in the ROM, so any part of it can be done on its own
++static void NeoCMCDecryptPart(void* pArg, INT32 nFrom, INT32 nTo)
++{
++	const NeoCMCWork* pWork = (const NeoCMCWork*)pArg;
++	UINT8* rom = pWork->rom;
++	UINT8* buf = pWork->buf;
++	const UINT8 extra_xor = pWork->extra_xor;
++	const INT32 offset = pWork->offset;
++	const INT32 clamp_size = pWork->clamp_size;
++	INT32 rpos;
+ 
+ 	// Data xor
+-	for (rpos = 0; rpos < block_size; rpos++)
++	for (rpos = nFrom; rpos < nTo; rpos++)
+ 	{
+ 		cmc_xor(buf+4*rpos+0, buf+4*rpos+3, type0_t03, type0_t12, type1_t03, rpos, (rpos>>8) & 1);
+ 		cmc_xor(buf+4*rpos+1, buf+4*rpos+2, type0_t12, type0_t03, type1_t12, rpos, (((rpos + offset)>>16) ^ address_16_23_xor2[(rpos>>8) & 0xff]) & 1);
+ 	}
+ 
+ 	// Address xor
+-	for (rpos = 0; rpos < block_size; rpos++)
++	for (rpos = nFrom; rpos < nTo; rpos++)
+ 	{
+ 		INT32 baser = rpos + offset;
+ 
+@@ -548,6 +547,24 @@ void NeoCMCDecrypt(UINT8 extra_xor, UINT8* rom, UINT8* buf, INT32 offset, INT32
+ 	}
+ }
+ 
++void NeoCMCDecrypt(UINT8 extra_xor, UINT8* rom, UINT8* buf, INT32 offset, INT32 block_size, INT32 rom_size)
++{
++	INT32 clamp_size;
++
++	if (rom_size > 0x04000000) rom_size = 0x04000000;
++
++	// Adjust variables for addressing 32bit words
++	rom_size   >>= 2;
++	block_size >>= 2;
++	offset     >>= 2;
++
++	// special handling for games with 6 C ROMs
++	for (clamp_size = 1 << 30; clamp_size > rom_size; clamp_size >>= 1) { }
++
++	NeoCMCWork Work = { extra_xor, rom, buf, offset, clamp_size };
++	NeoShareWork(NeoCMCDecryptPart, &Work, block_size);
++}
++
+ static UINT8 NeoCMCGetXorData(UINT8 *src, UINT8 address_bits, UINT8 address_xor)
+ {
+ 	UINT16 address;
+diff --git a/src/burn/drv/neogeo/neogeo.cpp b/src/burn/drv/neogeo/neogeo.cpp
+--- a/src/burn/drv/neogeo/neogeo.cpp
++++ b/src/burn/drv/neogeo/neogeo.cpp
+@@ -3,7 +3,56 @@
+ #include "neogeo.h"
+ #include "bitswap.h"
+ 
++#if defined(__LIBRETRO__) && defined(__linux__)
++ #include <pthread.h>
++ #include <unistd.h>
++ #define NEO_SHARE_WORK
++#endif
++
+ INT32 nNeoProtectionXor = -1;
++
++// ----------------------------------------------------------------------------
++// Getting 64MB of graphics ready takes seconds on a slow CPU, so the cores share it while a game loads.
++// pWork is called for parts of 0..nCount that don't overlap; all of them are done on return.
++
++#ifdef NEO_SHARE_WORK
++struct NeoWorkPart { void (*pWork)(void*, INT32, INT32); void* pArg; INT32 nFrom, nTo; pthread_t hThread; bool bStarted; };
++
++static void* NeoWorkThread(void* p)
++{
++	NeoWorkPart* pPart = (NeoWorkPart*)p;
++	pPart->pWork(pPart->pArg, pPart->nFrom, pPart->nTo);
++	return NULL;
++}
++#endif
++
++void NeoShareWork(void (*pWork)(void* pArg, INT32 nFrom, INT32 nTo), void* pArg, INT32 nCount)
++{
++#ifdef NEO_SHARE_WORK
++	NeoWorkPart Part[4];
++	INT32 nParts = (INT32)sysconf(_SC_NPROCESSORS_ONLN);
++	if (nParts > 4) nParts = 4;
++
++	if (nParts > 1 && nCount >= nParts) {
++		for (INT32 i = 0; i < nParts; i++) {
++			Part[i].pWork = pWork;
++			Part[i].pArg = pArg;
++			Part[i].nFrom = (INT32)((INT64)nCount * i / nParts);
++			Part[i].nTo = (INT32)((INT64)nCount * (i + 1) / nParts);
++			// the last part, and any part that gets no thread, is done here
++			Part[i].bStarted = (i < nParts - 1) && pthread_create(&Part[i].hThread, NULL, NeoWorkThread, &Part[i]) == 0;
++		}
++		for (INT32 i = 0; i < nParts; i++) {
++			if (!Part[i].bStarted) NeoWorkThread(&Part[i]);
++		}
++		for (INT32 i = 0; i < nParts; i++) {
++			if (Part[i].bStarted) pthread_join(Part[i].hThread, NULL);
++		}
++		return;
++	}
++#endif
++	pWork(pArg, 0, nCount);
++}
+ 
+ // This function loads the 68K ROMs
+ INT32 NeoLoadCode(INT32 nOffset, INT32 nNum, UINT8* pDest)
+@@ -252,6 +301,24 @@
+ // ----------------------------------------------------------------------------
+ // Graphics decoding for MVS/AES
+ 
++static UINT32 NeoSpreadBits[256];	// bit x of a byte at bit x * 4
++
++static void NeoDecodeSpriteTiles(void* pArg, INT32 nFrom, INT32 nTo)
++{
++	UINT8* pTile = (UINT8*)pArg + (size_t)nFrom * 128;
++
++	for (INT32 i = nFrom; i < nTo; i++, pTile += 128) {
++		UINT32 data[32];
++
++		for (INT32 y = 0; y < 16; y++) {
++			const UINT8* p = pTile + (y << 2);
++			data[(y << 1) + 0] = (NeoSpreadBits[p[67]] << 3) | (NeoSpreadBits[p[65]] << 2) | (NeoSpreadBits[p[66]] << 1) | NeoSpreadBits[p[64]];
++			data[(y << 1) + 1] = (NeoSpreadBits[p[ 3]] << 3) | (NeoSpreadBits[p[ 1]] << 2) | (NeoSpreadBits[p[ 2]] << 1) | NeoSpreadBits[p[ 0]];
++		}
++		memcpy(pTile, data, sizeof(data));
++	}
++}
++
+ void NeoDecodeSprites(UINT8* pDest, INT32 nSize)
+ {
+ //	double dProgress = 0.0;
+@@ -268,10 +335,20 @@
+ 		dProgress = 1.0 /  8.0;
+ 	}*/
+ 
++	for (INT32 i = 0; i < 256; i++) {
++		NeoSpreadBits[i] = 0;
++		for (INT32 x = 0; x < 8; x++) {
++			NeoSpreadBits[i] |= ((i >> x) & 1) << (x << 2);
++		}
++	}
++
+ 	for (INT32 i = 0; i < 8; i++) {
+ 
+-		UINT8* pStart = pDest + i * (nSize >> 3);
+-		UINT8* pEnd = pStart + (nSize >> 3);
++		// Split on whole tiles even when the ROM has fewer than eight
++		// tiles or its tile count is not a multiple of eight.
++		const INT32 tiles = nSize / 128;
++		const INT32 first = tiles * i / 8;
++		const INT32 count = tiles * (i + 1) / 8 - first;
+ 
+ //		BurnUpdateProgress(dProgress, i ? NULL : _T("Preprocessing graphics...")/*, BST_PROCESS_GRA*/, 0);
+ 
+@@ -282,36 +359,7 @@
+ 		BurnUpdateProgress(1.0 / nStep, i ? NULL : _T("Preprocessing graphics..."), 0);
+ 
+ 		// Pre-process the sprite graphics
+-		for (UINT8* pTile = pStart; pTile < pEnd; pTile += 128) {
+-			UINT32 data[32];
+-
+-			for (INT32 y = 0; y < 16; y++) {
+-				UINT32 n = 0;
+-				for (INT32 x = 0; x < 8; x++) {
+-					UINT32 m = ((pTile[67 + (y << 2)] >> x) & 1) << 3;
+-					m |= ((pTile[65 + (y << 2)] >> x) & 1) << 2;
+-					m |= ((pTile[66 + (y << 2)] >> x) & 1) << 1;
+-					m |= ((pTile[64 + (y << 2)] >> x) & 1) << 0;
+-
+-					n |= m << (x << 2);
+-				}
+-				data[(y << 1) + 0] = n;
+-
+-				n = 0;
+-				for (INT32 x = 0; x < 8; x++) {
+-					UINT32 m = ((pTile[3 + (y << 2)] >> x) & 1) << 3;
+-					m |= ((pTile[1 + (y << 2)] >> x) & 1) << 2;
+-					m |= ((pTile[2 + (y << 2)] >> x) & 1) << 1;
+-					m |= ((pTile[0 + (y << 2)] >> x) & 1) << 0;
+-
+-					n |= m << (x << 2);
+-				}
+-				data[(y << 1) + 1] = n;
+-			}
+-			for (INT32 n = 0; n < 32; n++) {
+-				((UINT32*)pTile)[n] = data[n];
+-			}
+-		}
++		if (count > 0) NeoShareWork(NeoDecodeSpriteTiles, pDest + first * 128, count);
+ 	}
+ }
+ 
+diff --git a/src/burn/drv/neogeo/neogeo.h b/src/burn/drv/neogeo/neogeo.h
+index 12d8ba8..411814a 100644
+--- a/src/burn/drv/neogeo/neogeo.h
++++ b/src/burn/drv/neogeo/neogeo.h
+@@ -55,6 +55,7 @@ INT32 NeoLoadSprites(INT32 nOffset, INT32 nNum, UINT8* pDest, UINT32 nSpriteSize
+ INT32 NeoLoadADPCM(INT32 nOffset, INT32 nNum, UINT8* pDest);
+ 
+ void NeoDecodeSprites(UINT8* pDest, INT32 nSize);
++void NeoShareWork(void (*pWork)(void* pArg, INT32 nFrom, INT32 nTo), void* pArg, INT32 nCount);
+ void NeoDecodeSpritesCD(UINT8* pData, UINT8* pDest, INT32 nSize);
+ 
+ // neo_run.cpp
+diff --git a/src/burn/load.cpp b/src/burn/load.cpp
+index ea6288e..c9c3486 100644
+--- a/src/burn/load.cpp
++++ b/src/burn/load.cpp
+@@ -1,5 +1,27 @@
+ // Burn - Rom Loading module
+ #include "burnint.h"
++#ifdef __ARM_NEON
++ #include <arm_neon.h>
++#endif
++
++// Dest[0], Dest[nGap], Dest[nGap * 2]... = Src[0], Src[1], Src[2]...
++static void BurnSpreadBytes(UINT8 *Dest, const UINT8 *Src, INT32 nLen, INT32 nGap)
++{
++	INT32 n = 0;
++#ifdef __ARM_NEON
++	if (nGap == 2) {
++		// (the byte after the last one isn't ours to touch: the last few go below)
++		for (; n + 16 < nLen; n += 16) {
++			uint8x16x2_t d = vld2q_u8(Dest + (size_t)n * 2);
++			d.val[0] = vld1q_u8(Src + n);
++			vst2q_u8(Dest + (size_t)n * 2, d);
++		}
++	}
++#endif
++	for (; n < nLen; n++) {
++		Dest[(size_t)n * nGap] = Src[n];
++	}
++}
+ 
+ // Load a rom and separate out the bytes by nGap
+ // Dest is the memory block to insert the rom into
+@@ -62,6 +84,11 @@ INT32 BurnLoadRomExt(UINT8 *Dest, INT32 i, INT32 nGap, INT32 nFlags)
+ 
+ 		if (nNibbles) { nGroup = 1; nGap = 2; }
+ 
++		if (nFlags == 0) {	// by far the most common, and tens of MB in the larger sets
++			BurnSpreadBytes(Dest, Load, nLoadLen, nGap);
++			nLoadLen = 0;
++		}
++
+ 		for (INT32 n = 0, z = 0; n < nLoadLen; n += nGroup, z += nGap) {
+ 			if (nNibbles)
+ 			{

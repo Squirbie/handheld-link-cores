@@ -1,0 +1,22 @@
+States of newer versions can be loaded
+
+Newer FCEUmm versions save two more fields, so their states are 32 bytes larger and were refused.
+The fields are looked up by name, so the ones this version does not know are skipped.
+
+diff --git a/libretro/libretro.c b/libretro/libretro.c
+--- a/libretro/libretro.c
++++ b/libretro/libretro.c
+@@ -2910,11 +2910,8 @@
+    if (geniestage == 1)
+       return false;
+ 
+-   /* states of older versions can be a little smaller */
+-   if (size > retro_serialize_size())
+-      return false;
+-
+-   /* a state that was cut off or damaged is refused before anything changes */
++   /* states of older versions can be a little smaller, those of newer ones a little larger: the fields are
++    * looked up by name, and a state that was cut off or damaged is refused before anything changes */
+    if (!FCEUSS_Check_Mem((const uint8 *)data, (uint32)size))
+       return false;
+ 

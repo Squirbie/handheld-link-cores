@@ -5,3 +5,7 @@ mapper176_fs005_wram.patch
 vrc4_512k_prg.patch
 netplay_states.patch
 state_checks.patch
+state_checks_mapper14.patch
+states_of_newer_versions.patch
+states_of_the_sound.patch
+state_sizes_and_extra_fields.patch

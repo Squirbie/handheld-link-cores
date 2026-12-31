@@ -9,11 +9,11 @@
 | | |
 |---|---|
 | 코어 파일 | `dsperate` (단독 실행형 에뮬레이터, 레트로아크 코어 아님; 리눅스 aarch64, 4,923,120 바이트). 받는 파일에는 [`glue/`](glue/) 실행 스크립트도 들어 있어요. |
-| 판 | `v3.0.3-hbipc` — `--version` 은 `DSperate v3.0.3-hbipc (f5fa35e-dirty)` 로 나와요 |
-| md5 | `d1d7a7321f4ca6c1b977f2f1aacc2c4f` |
+| 판 | `v3.0.3-hbshape` — `--version` 은 `DSperate v3.0.3-hbshape (f5fa35e-dirty)` 로 나와요 |
+| md5 | `ddfef4817afab8506a605a77800aa356` |
 | 원본 | [beebono/DSperate](https://github.com/beebono/DSperate) v3.0.3 (`f5fa35e`) |
 | 라이선스 | GPL-3.0 (원본과 같아요) |
-| 시험한 기기 | Anbernic RG35XX Pro (H700) 두 대 · KNULLI |
+| 시험한 기기 | Anbernic RG35XX Pro (H700) 두 대 · KNULLI. 다른 H700 화면(720×480 · 720×720 · 480×640)은 RG35XX Pro 의 화면 크기와 버튼을 그 기종처럼 바꿔서 시험했고, 그 기종으로 직접 켜 보지는 못했어요. |
 
 ## 이제 원본에도 대부분 들어 있어요 (2026-12)
 
@@ -38,6 +38,7 @@ DSperate 는 레트로아크 코어가 아니라 **따로 도는(standalone) DS 
 - **`screen = auto`.** DS 디스플레이 엔진 A(3D 를 그리는 주 화면용 엔진)가 보여 주는 화면을 따라 큰 화면이 자동으로 바뀌어요(장면마다 보는 화면이 다른 게임용).
 - **세 명 같이하기.** 손님끼리도 서로 보이고(손님도 7064 포트로 들어요), 다른 방 프레임이 손님의 시계를 붙잡지 않아요.
 - **다운로드 플레이(받기).** 받는 쪽은 절대 방장이 되지 않고 기다렸다 붙어요. 받기가 끝나고 게임이 새로 켜질 때 손님 연결이 끊기던 것도 고쳤어요. 손님이 화면 줄 번호(VCOUNT)를 방장에 맞추는 쓰기를 받게 했어요. 슈퍼 마리오 64 DS 대전에서 게임 시간이 실제의 1/3 이하로 흐르던 것이 95% 로 정상이 됐어요(기기 두 대 시험, 2026-10-20).
+- **다른 화면 · 스틱 없는 기기에서도 돼요.** 1:1 화면에서는 큰 화면 아래 남는 자리에 작은 화면을 놓아서(`pip_corner = bc`) 진짜 DS 처럼 볼 수 있어요. 스틱이 없으면 L2 를 누르는 동안 다른 화면이 뜨면서 십자키가 펜이 되고 R2 로 눌러요. 세로 패널(RG28XX)은 돌려서 그려요. 화면이 다른 두 기기끼리도 같이 할 수 있어요. 720×480 과 720×720 으로 마리오 카트 DS 경주를 했고, 720×480 의 하트골드 방에 480×640 의 소울실버가 들어갔어요(2026-12-30).
 - **펌웨어 파일 없이도 흰 화면이 안 나요.** 한국판 피크로스 DS 가 DS 펌웨어 덤프 없이 켜질 때 부팅 직후 하얀 화면에서 멈추던 것을 고쳤어요(슈퍼 마리오 64 DS 한국판의 흰 화면도 같은 박자 문제였어요). ARM9 가 ARM7 에 보낸 IPC FIFO 말을 ARM7 이 한 조각 일찍 보던 것이 원인이고, 순정 v3.0.3 에도 있어요.
 
 ## 무엇을 고쳤나
@@ -61,6 +62,7 @@ DSperate 는 레트로아크 코어가 아니라 **따로 도는(standalone) DS 
 15. **`hblink` — 붙어 있을 때만 몰아 세기.** 무선 타이머 몰아 돌기는 같이하기 상대가 붙어 있을 때(`LanMp::linked()`)만 해요.
 16. **`hbguest` · `hbguest2` — 받기(다운로드 플레이).** 받기(펌웨어 부팅)는 `--netplay` 여도 방장이 되지 않고 기다렸다 붙어요. "무선 끔"을 알린 상대에게는 MP 프레임을 보내지 않고, ENet 에 쌓인 MP 프레임은 한 번에 꺼내요.
 17. **`hbipc` — IPC FIFO 박자.** ARM9 가 `IPCFIFOSEND` 에 쓴 말을 `ipc9_pending` 에 잡아 두고, ARM9 조각을 거기서 끝내요(`yield`). ARM7 이 따라온 시각에 `Scheduler::fire_due()` 가 FIFO 에 넣고 IRQ 를 걸어요(`ipc_deliver`).
+18. **`hbshape` — 다른 화면 · 오른쪽 스틱 없는 기기.** `video.pip_corner = bc` 는 큰 화면 위나 아래에 120줄 넘게 자리가 남으면 작은 화면을 그 자리 가운데에 놓아요. 버튼 하나가 `screen_swap_hold` 와 `stylus_dpad` 를 같이 맡을 수 있고, 큰 터치 화면에서 펜을 움직이면 창이 비켜요. `pad.stylus_tap = pen` 이면 누르기 버튼은 펜을 쓰는 동안에만 누르기가 되고, 다른 때는 원래 하던 일을 해요.
 
 그 밖에: 시험 파일 2개 추가(`tests/lan_group_test.cpp`, `tests/lan_live_test.cpp`), `tests/input_test.cpp` 늘림(`ctest` 32개 통과), `configs/default.ini` 설명 줄.
 
@@ -100,6 +102,16 @@ cache = session
 modifier = guide
 screen_swap = +righttrigger          # R2
 screen_swap_hold = +lefttrigger      # L2 (hb_popup.cfg 에 mode=popup 이 없을 때)
+```
+
+스틱이 없는 기기는 `[pad]` 에 아래 줄을 넣어요(L2 를 누르는 동안 십자키 = 펜 · 그때 R2 = 누르기 · 평소 R2 = 화면 바꾸기). 1:1 화면이면 `[video]` 에 `pip_corner = bc` 도 넣어요.
+
+```ini
+[pad]
+stylus_axis = none
+stylus_dpad = +lefttrigger
+stylus_button = +righttrigger
+stylus_tap = pen
 ```
 
 `mac_suffix` 는 직접 적을 필요가 없어요. `hb_dsperate.py` 가 켤 때마다 그 기기 무선랜(`wlan0`) 주소의 끝 3바이트를 적어 줘서, 기기마다 다른 DS 무선 주소가 돼요.
@@ -193,7 +205,7 @@ apt-get install --no-install-recommends cmake ninja-build g++ gcc pkg-config lib
 #   (실행 파일 안에 소스 경로가 들어가서, 다른 경로에서 빌드하면 크기는 같아도
 #    23만 바이트쯤 달라져요)
 cd /home/runner/work/DSperate/DSperate
-cmake --preset host -DDSPERATE_PGO=use -DDSPERATE_PGO_STRICT=ON -DDSPERATE_VERSION=v3.0.3-hbipc
+cmake --preset host -DDSPERATE_PGO=use -DDSPERATE_PGO_STRICT=ON -DDSPERATE_VERSION=v3.0.3-hbshape
 cmake --build --preset host -j 2
 ctest --preset host                                   # 32개 통과
 strip build/host/src/frontend/sdl/dsperate build/host/src/frontend/headless/dsperate-headless
@@ -208,40 +220,39 @@ strip build/host/src/frontend/sdl/dsperate build/host/src/frontend/headless/dspe
 
 | 순서 | 파일 | 하는 일 |
 |---|---|---|
-| 1 | [`patches/dsperate-v3.0.3-hbipc-full.patch`](patches/dsperate-v3.0.3-hbipc-full.patch) | 원본 v3.0.3 에서 곧바로 걸리는 "전체" 패치 한 장이에요. 위에 적은 층이 모두 들어 있어요(28개 파일, +2619 −103줄, 새 파일 3개) |
+| 1 | [`patches/dsperate-v3.0.3-hbshape-full.patch`](patches/dsperate-v3.0.3-hbshape-full.patch) | 원본 v3.0.3 에서 곧바로 걸리는 "전체" 패치 한 장이에요. 위에 적은 층이 모두 들어 있어요(28개 파일, +2675 −116줄, 새 파일 3개) |
 
 ```sh
 git clone --depth 1 --branch v3.0.3 https://github.com/beebono/DSperate.git     # 태그 v3.0.3 = 커밋 f5fa35ea19f966543feae086798701f134d89619
 cd DSperate
-git apply /path/to/patches/dsperate-v3.0.3-hbipc-full.patch     # 새 파일 3개 포함
+git apply /path/to/patches/dsperate-v3.0.3-hbshape-full.patch     # 새 파일 3개 포함
 ```
 
 **최종 패치가 이것인 근거**
 
-- 이 패치는 원본 v3.0.3 위에 모든 층을 쌓은 가상 머신 소스에서 `git diff HEAD` 로 뽑은 4,098줄짜리예요. 바로 앞 판(`hbguest2`, 그 `git diff HEAD` 결과의 md5 앞 8자리 `eca75cbe`) 위에 `hbipc` 를 얹은 결과이고, 이 패치로 빌드한 실행 파일이 `d1d7a732…`(위 md5)이에요.
-- 실행 파일 안 글자와 맞아요. `v3.0.3-hbipc` · `f5fa35e-dirty` · `DS_IPC_DEFER` · `hbipc: ARM9 IPC FIFO words …`(hbipc), `hbguest: firmware boot…`(hbguest), `hblink: another console joined…`(hblink), `hbvc: VCOUNT write…`(hbvc), `hbfix18/19` 줄, `hbmesh` · `hbauto` · `hbaud` · `hbstick` 줄이 있고 `hbfix20` 은 없어요(그 갈래는 최종판에 안 들어갔어요). GLIBC 2.38 · GLIBCXX 3.4.30 이 요구돼요.
-- 이 판이 시험 기기 두 대에 들어간 날은 2026-10-25 이고, 마리오 카트 DS 같이하기 제목 화면은 58.7/58.5프레임이었어요.
+- 이 패치는 원본 v3.0.3 위에 모든 층을 쌓은 가상 머신 소스에서 `git diff HEAD` 로 뽑은 4,288줄짜리예요. 바로 앞 판(`hbipc`) 위에 `hbshape` 를 얹은 결과이고, 이 패치로 빌드한 실행 파일이 `ddfef481…`(위 md5)이에요.
+- 실행 파일 안 글자와 맞아요. `v3.0.3-hbshape` · `f5fa35e-dirty` · `DS_IPC_DEFER` · `hbipc: ARM9 IPC FIFO words …`(hbipc), `hbguest: firmware boot…`(hbguest), `hblink: another console joined…`(hblink), `hbvc: VCOUNT write…`(hbvc), `hbfix18/19` 줄, `hbmesh` · `hbauto` · `hbaud` · `hbstick` 줄이 있고 `hbfix20` 은 없어요(그 갈래는 최종판에 안 들어갔어요). GLIBC 2.38 · GLIBCXX 3.4.30 이 요구돼요.
+- 이 판이 시험 기기 두 대에 들어간 날은 2026-12-30 이에요. 통신 부분은 바로 앞 판(`hbipc`, 2026-10-25 부터 씀)과 같고, 그 판에서 마리오 카트 DS 같이하기 제목 화면은 58.7/58.5프레임이었어요.
 - 단계별(층별) 패치가 따로 여럿 있었지만 모두 이 패치 안에 들어 있으니 이 한 장이면 돼요.
 
 **확인한 것과 못 한 것**
 
-- 확인함: 패치의 시작 파일 지문 25개가 모두 v3.0.3 트리의 같은 파일 지문과 같고, 나머지 3개는 새 파일이에요(2026-10-29, 저장소 정보만 읽어 대조). 패치 형식(`git apply --numstat`: 28개 파일, +2619 −103)이 깨지지 않았고, 실행 파일 안 글자가 패치 층과 맞고, 필요 라이브러리를 확인했어요.
-- 못 함: 이번 정리에서 원본 소스를 새로 받아 `git apply --check` 와 빌드를 다시 돌려 보지는 않았어요(빌드는 기록에 남은 그대로예요). 최신 `main` 과의 비교도 안 했어요.
+- 확인함: 패치의 시작 파일 지문 25개가 모두 v3.0.3 트리의 같은 파일 지문과 같고, 나머지 3개는 새 파일이에요(2026-12-30 에 다시 확인). 패치 형식(`git apply --numstat`: 28개 파일, +2675 −116)이 깨지지 않았고, 실행 파일 안 글자가 패치 층과 맞고, 필요 라이브러리를 확인했어요. 2026-12-30 에 v3.0.3 커밋을 새로 받아 `git apply` 로 패치가 깨끗이 얹히는 것도 확인했어요.
+- 못 함: 새로 받은 그 소스로 다시 빌드해 보지는 않았어요. 실행 파일은 가상 머신에 있던 v3.0.3 소스에 같은 고침을 얹어 빌드한 거예요(`ctest` 32개 모두 통과).
 
-**빌드에 쓴 패치와 다른 점.** 공개한 패치는 빌드에 쓴 패치(md5 `112bee98ee256be64f963249219c4333`)에서 공개용으로 글자 몇 곳을 손본 거예요. 새 시험 파일 `tests/lan_group_test.cpp` 의 `test_names` 함수에서 시험 입력으로 쓰던 **기기 이름표 글자 4자 13곳**을 같은 길이의 `DevA` 로 바꿨어요. 글자 수가 같아서 패치의 줄 수 표시는 그대로이고, 시험이 보는 값(63바이트 자르기 등)도 그대로예요. 패치에 보이는 `127.0.0.1` 은 자기 자신 주소(시험용)예요.
+**빌드에 쓴 패치와 다른 점.** 공개한 패치는 빌드에 쓴 패치(md5 `27a6dca74ced18fd85b90ef685909f6b`)에서 공개용으로 글자 몇 곳을 손본 거예요. 새 시험 파일 `tests/lan_group_test.cpp` 의 `test_names` 함수에서 시험 입력으로 쓰던 **기기 이름표 글자 4자 13곳**을 같은 길이의 `DevA` 로 바꿨어요. 글자 수가 같아서 패치의 줄 수 표시는 그대로이고, 시험이 보는 값(63바이트 자르기 등)도 그대로예요. 패치에 보이는 `127.0.0.1` 은 자기 자신 주소(시험용)예요.
 
 ## 원본에 보내기
 
-가장 분명한 것은 **`hbipc`**(IPC FIFO 박자)예요. ARM9 가 IPC FIFO 에 쓴 말을 ARM7 이 최대 한 조각(2048 사이클) 일찍 봐요. 순정 v3.0.3 에서도 그대로 일어나고(우리 포크로 한 48가지 조건 시험에서 고치기 전 흰 화면 8곳, 고친 뒤 0), 한국판 피크로스 DS 가 펌웨어 덤프 없이 켜질 때 흰 화면이던 원인이에요. 전체 패치 안에서 `io.cpp` · `io.h` · `scheduler.cpp` 의 `ipc9_pending` · `ipc_deliver` 부분만 따로 뽑아 `main` 에 맞춰야 해요.
+**`hbipc`**(IPC FIFO 박자)는 [beebono/DSperate#34](https://github.com/beebono/DSperate/pull/34) 로 2026-10-29 에 원본에 들어갔어요. LAN 박자와 패킷 버림 고침(`lanfix`)도 이 글 위쪽에 적은 다른 통신 층과 함께 v4.3.0 부터 원본에 있어요.
 
-따로 보낼 수 있는 작은 후보도 있어요.
+아직 안 보낸 것은 셋이에요.
 
-- `hbvc` — VCOUNT 쓰기를 받게 하는 것(다운로드 플레이 대전 게임 시간이 실제의 1/3 이하로 흐르던 것).
-- `lanfix` — LAN 답 기다림 25ms, 묵은 패킷 창 64ms, ENet throttle 이 패킷을 무작위로 버리던 것.
-- `hbguest2` — 받기가 끝난 뒤 손님의 ENet 연결이 끊기던 것.
+- `hbvc`: VCOUNT 쓰기를 받게 하는 것(다운로드 플레이 대전 게임 시간이 실제의 1/3 이하로 흐르던 것).
+- `hbguest2`: 받기가 끝난 뒤 손님의 ENet 연결이 끊기던 것.
 - `hbfam` 의 `fsync` 저장.
 
-팝업 · 작은 창 · 그룹 · 자동 화면 · 스틱 창은 우리 취향이라 보내지 않아요. 웹은 원본 주소와 커밋 확인에만 썼고 최신 `main` 과는 비교하지 않았으니, 보내기 전에 이미 고쳐졌는지 확인해야 해요. 제목과 글 초안은 [`UPSTREAM.md`](../../UPSTREAM.md) 와 [`cores/MANIFEST.ds.jsonl`](../MANIFEST.ds.jsonl) 의 `upstream_pr_candidate` 에 있어요.
+이 셋이 지금 `main` 에 이미 있는지는 확인하지 않았어요. 팝업 · 작은 창 · 그룹 · 자동 화면 · 스틱 창은 우리 취향이라 보내지 않아요. `hbipc` 를 보낼 때 쓴 글은 [`UPSTREAM.md`](../../UPSTREAM.md) 에 남겨 뒀어요.
 
 ## 라이선스
 

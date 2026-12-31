@@ -1,0 +1,119 @@
+Save states: loading one after a reset
+
+- avspirit, bigrun, f1gpstar, peekaboo and rodland refused every state once the game had been reset. Their driver
+  makes its tilemaps while the game runs, so after a reset the core counted more of them and took the states for those
+  of another version. It counts them once, when the machine starts.
+- knckhead (Knuckle Heads) crashed at a reset. The start address is read from RAM that the game uses for
+  something else later, and it was read through the memory window of the ROM. The vectors are written again now.
+
+267 sets were saved, reset and loaded again: in the 200 frames after the load the pictures are those of a load without
+a reset. (In nstocker and undrfire the crosshair is hidden after a reset until the gun moves, as it is meant to be.)
+
+diff --git a/src/drivers/namcona1.c b/src/drivers/namcona1.c
+index 39b0e77..0db66f5 100644
+--- a/src/drivers/namcona1.c
++++ b/src/drivers/namcona1.c
+@@ -984,6 +984,38 @@ INTERRUPT_GEN( namcona1_interrupt )
+ 	}
+ }
+ 
++/* the vectors are read from the RAM of the MCU. Its handler gives no opcode base,
++   and the one of the program in ROM would still be in use when the game is reset */
++static OPBASE_HANDLER( namcona1_opbase )
++{
++	if( address < 0x1000 )
++	{
++		OP_ROM = OP_RAM = memory_region( REGION_CPU1 );
++		OP_MEM_MIN = 0;
++		OP_MEM_MAX = 0xfff;
++		return ~0;
++	}
++	return address;
++}
++
++static void
++write_vectors( void )
++{
++	data16_t *pMem = (data16_t *)memory_region( REGION_CPU1 );
++	pMem[0] = 0x0007; pMem[1] = 0xfffc; /* (?) stack */
++	pMem[2] = 0x00c0; pMem[3] = 0x0000; /* reset vector */
++
++	mCoinCount[0] = mCoinCount[1] = mCoinCount[2] = mCoinCount[3] = 0;
++	mCoinState = 0;
++	mEnableInterrupts = 0;
++}
++
++static MACHINE_INIT( namcona1 )
++{
++	write_vectors(); /* the game has used this RAM */
++	memory_set_opbase_handler( 0, namcona1_opbase );
++}
++
+ static struct NAMCONAinterface NAMCONA_interface =
+ {
+ 	4*8000,
+@@ -1001,6 +1033,7 @@ static MACHINE_DRIVER_START( namcona1 )
+ 	MDRV_FRAMES_PER_SECOND(60)
+ 	MDRV_VBLANK_DURATION(DEFAULT_REAL_60HZ_VBLANK_DURATION)
+ 
++	MDRV_MACHINE_INIT(namcona1)
+ 	MDRV_NVRAM_HANDLER(namcosna1)
+ 
+ 	/* video hardware */
+@@ -1033,18 +1066,14 @@ static void
+ init_namcona1( void )
+ {
+ 	data16_t *pMem = (data16_t *)memory_region( REGION_CPU1 );
+-	pMem[0] = 0x0007; pMem[1] = 0xfffc; /* (?) stack */
+-	pMem[2] = 0x00c0; pMem[3] = 0x0000; /* reset vector */
++
++	write_vectors();
+ 
+ 	mpBank0 = &pMem[0x80000/2];
+ 	mpBank1 = mpBank0 +  0x200000/2;
+ 
+ 	cpu_setbank( 1, mpBank0 ); /* code */
+ 	cpu_setbank( 2, mpBank1 ); /* data */
+-
+-	mCoinCount[0] = mCoinCount[1] = mCoinCount[2] = mCoinCount[3] = 0;
+-	mCoinState = 0;
+-	mEnableInterrupts = 0;
+ }
+ 
+ DRIVER_INIT( bkrtmaq ){		init_namcona1(); namcona1_gametype = NAMCO_BKRTMAQ; }
+diff --git a/src/tilemap.c b/src/tilemap.c
+index cef069d..6e8c31d 100644
+--- a/src/tilemap.c
++++ b/src/tilemap.c
+@@ -1587,6 +1587,8 @@ static INLINE tilemap_draw_func pick_draw_func( struct mame_bitmap *dest )
+ 
+ /***********************************************************************************/
+ 
++static int state_tilemaps = -1;	/* the number of tilemaps in the state, -1 = not counted yet */
++
+ static void tilemap_reset(void)
+ {
+ 	tilemap_mark_all_tiles_dirty(ALL_TILEMAPS);
+@@ -1597,6 +1599,7 @@ int tilemap_init( void )
+ 	screen_width	= Machine->scrbitmap->width;
+ 	screen_height	= Machine->scrbitmap->height;
+ 	first_tilemap	= NULL;
++	state_tilemaps	= -1;
+ 
+ 	state_save_register_func_postload(tilemap_reset);
+ 	priority_bitmap = bitmap_alloc_depth( screen_width, screen_height, -8 );
+@@ -2560,7 +2563,13 @@ void tilemap_state_register(void)
+ 	struct tilemap *tilemap;
+ 	int number = 0;
+ 
+-	for (tilemap = first_tilemap; tilemap && number < 16; tilemap = tilemap->next, number++)
++	/* only the tilemaps that were there when the machine started: a driver that makes them later (megasys1, ygv608) also
++	   disposes of them, and this runs again at a reset */
++	if (state_tilemaps < 0)
++		for (state_tilemaps = 0, tilemap = first_tilemap; tilemap && state_tilemaps < 16; tilemap = tilemap->next)
++			state_tilemaps++;
++
++	for (tilemap = first_tilemap; tilemap && number < state_tilemaps; tilemap = tilemap->next, number++)
+ 	{
+ 		state_save_register_INT32("x:tilemap", number, "enable", &tilemap->enable, 1);
+ 		state_save_register_INT32("x:tilemap", number, "attributes", &tilemap->attributes, 1);

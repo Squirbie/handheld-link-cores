@@ -12,7 +12,7 @@
   <a href="https://github.com/Squirbie/handheld-link-cores/releases/latest"><img alt="최신 릴리즈" src="https://img.shields.io/github/v/release/Squirbie/handheld-link-cores?sort=date&display_name=tag&style=flat-square&label=release&color=2f81f7"></a>
   <img alt="리눅스 aarch64" src="https://img.shields.io/badge/platform-Linux%20aarch64%20%C2%B7%20Android%20arm64-475569?style=flat-square">
   <img alt="RG35XX Pro · KNULLI 에서 시험" src="https://img.shields.io/badge/tested%20on-RG35XX%20Pro%20%C2%B7%20KNULLI-475569?style=flat-square">
-  <img alt="코어 19개 + DSperate" src="https://img.shields.io/badge/cores-19%20%2B%20DSperate-3fb950?style=flat-square">
+  <img alt="코어 20개 + DSperate" src="https://img.shields.io/badge/cores-20%20%2B%20DSperate-3fb950?style=flat-square">
   <a href="#라이선스"><img alt="라이선스: 코어마다" src="https://img.shields.io/badge/license-per%20core-f0883e?style=flat-square"></a>
 </p>
 
@@ -117,7 +117,7 @@ MAME 2003-Plus 상태 저장에 스케줄러 · 타이머 · IRQ 대기줄 · �
 | 닌텐도 DS | [`ds-dsperate`](cores/ds-dsperate/README.ko.md) | 와이파이로 두 기기 무선 통신을 끊김 없이 해요. 손님 없는 방장은 혼자 하기, fsync 세이브, 같은 게임끼리 자동으로 붙는 그룹, 세 명 같이하기, 다운로드 플레이 고침, 펌웨어 덤프가 없을 때 흰 화면이던 IPC FIFO 박자 고침이 들었어요. | [DSperate](https://github.com/beebono/DSperate) v3.0.3 |
 | 닌텐도 DS | [`ds-melonds-lan`](cores/ds-melonds-lan/README.ko.md) | melonDS 본체의 LAN 같이하기를 고친 소스 패치예요. 집 와이파이에서 패킷이 늦거나 빠져도 연결이 안 끊기고, 나중에 켠 쪽도 들어올 수 있고, 잘못된 패킷은 버려요. 미리 지은 파일은 없어요. | [melonDS](https://github.com/melonDS-emu/melonDS) `906e9eb` |
 | 닌텐도 DS | [`ds-bananads-wireless`](cores/ds-bananads-wireless/README.ko.md) | 바나나OS 의 DS 에뮬레이터 BananaDS 에 거는 소스 패치예요. 두 기기가 주소를 적지 않아도 서로 찾고, 같은 집에서 닌텐도 WFC 의 "친구와" 가 되고, 같이하는 동안 공유기를 거치지 않고 바로 이어져요. 미리 지은 파일은 없어요. | [SuperDrastic](https://github.com/Bananalinux/SuperDrastic) `b735f96` |
-| 게임보이 · 컬러 | [`gb-gambatte-link`](cores/gb-gambatte-link/README.ko.md) | 레트로아크 넷플레이 방을 통신 케이블과 GBC 적외선으로 써요. 바이트 사이 시간을 맞춰 게임마다 정한 시간 제한을 넘기고, 감바테의 직렬 바이트 밀림과 부트롬 중 리셋 버그를 고쳤어요. | [gambatte-libretro](https://github.com/libretro/gambatte-libretro) `4041d5a` |
+| 게임보이 · 컬러 | [`gb-gambatte-link`](cores/gb-gambatte-link/README.ko.md) | 레트로아크 넷플레이 방을 통신 케이블과 GBC 적외선으로 써요. 바이트 사이 시간을 맞춰 게임마다 정한 시간 제한을 넘기고, 감바테의 직렬 바이트 밀림과 부트롬 중 리셋 버그를 고쳤어요. 2026-12-30 판부터는 테트리스 DX 처럼 매 장 바이트를 주고받는 게임도 제 속도로 돌아요. | [gambatte-libretro](https://github.com/libretro/gambatte-libretro) `4041d5a` |
 | 게임보이 어드밴스 | [`gba-mgba-dual`](cores/gba-mgba-dual/README.ko.md) | 한 코어 안에서 GBA 두 대를 같은 박자의 케이블로 이어, 통신 케이블 게임을 넷플레이로 해요. 누가 먼저 들어가도 붙고, 각자 자기 세이브, 짝 게임, 팩 하나로 여럿이 하는 싱글팩(2P 를 팩 없이 바이오스로)까지 돼요. | [mgba](https://github.com/libretro/mgba) `7a12d6d` + [tangobattle/mgba](https://github.com/tangobattle/mgba) |
 | 게임보이 어드밴스 | [`gba-gpsp-rfu`](cores/gba-gpsp-rfu/README.ko.md) | GBA 무선 어댑터(RFU)가 와이파이 지연 · 몰아 오기에도 버텨요: 패킷 줄 128칸, 1.2초 끊김 판단, 늦은 답 보존, 기다림 줄이기. 포켓몬 파이어레드 · 리프그린 · 에메랄드 교환 · 대전용이에요. 루비 · 사파이어는 통신 케이블로 교환돼요. | [gpsp](https://github.com/libretro/gpsp) `6d362f6` |
 | 원더스완 | [`wswan-mednafen-dual`](cores/wswan-mednafen-dual/README.ko.md) | 한 코어에 원더스완 두 대와 다시 쓴 직렬 포트를 넣고, 두 기기에서 똑같은 상태 저장을 만들어요. 각자 세이브 · 세로 화면 · 게임별 박자 · 상해 포켓 모드 · 짝 게임을 더했어요. | [beetle-wswan-libretro](https://github.com/libretro/beetle-wswan-libretro) `4b01295` |
@@ -129,10 +129,10 @@ MAME 2003-Plus 상태 저장에 스케줄러 · 타이머 · IRQ 대기줄 · �
 | MSX | [`msx-bluemsx`](cores/msx-bluemsx/README.ko.md) | 게임 안 저장(카트리지 SRAM · 플래시)이 파일로 남고, 디스크 바꾸기가 먹고, 상태 저장이 빠짐없고 늘 같아서 두 기기 넷플레이가 갈라지지 않아요. 패드 버튼으로 MSX 키도 누를 수 있고 화면 키보드도 있어요. | [blueMSX-libretro](https://github.com/libretro/blueMSX-libretro) `572c918` |
 | 패미컴 | [`nes-fceumm-mapper14`](cores/nes-fceumm-mapper14/README.ko.md) | 매퍼 14(SL1632)에 작업용 램 8KB 를 붙이고 $6000~$7FFF 쓰기를 그 램으로 보내, Downtown Special 한글화 롬의 검은 화면을 고쳤어요. 매퍼 176 서브매퍼 2(FS005)의 $5000~$5FFF 작업용 램도 읽어서, Chaos World 한글화 롬을 메센 없이 켜요. 매퍼 21 · 25(VRC4)에서 512KB 프로그램도 받아서, Ganbare Goemon Gaiden 두 편의 한글화 롬이 켜져요. | [libretro-fceumm](https://github.com/libretro/libretro-fceumm) `63643ba` |
 | DOS | [`dos-dosbox-pure-ipx`](cores/dos-dosbox-pure-ipx/README.ko.md) | 넷플레이가 시작되면 DOS 를 한 번 다시 켜서 IPX · 모뎀이 처음부터 켜지게 했어요. 헤러틱 · 헥센 IPX 방을 열 때 레트로아크가 꺼지지 않아요. 게임을 끌 때 멈추던 것도 고쳤어요. | [DOSBox Pure](https://codeberg.org/schelling/dosbox-pure) 0.9.9 |
-| 오락실 | [`arcade-mame2003-plus`](cores/arcade-mame2003-plus/README.ko.md) | 상태 저장에 스케줄러 · 타이머 · IRQ 대기줄 · CPU · 기판별 비디오 메모리를 담아 넷플레이 손님 화면이 비거나 어긋나지 않아요. '소리 불완전 · 색 틀림' 표시 게임도 다시 상태 저장이 되고, 읽기 전용 큰 롬 뱅크는 상태에서 빠져요. 2026-12-26 판부터는 작은 CPU 에서 더 빨라요. 2026-12-27 판부터는 동전 버튼을 조금 길게 눌러도 동전이 들어가고, 다른 장면에서 상태를 불러와도 화면과 소리가 제대로 돌아와요. 더 새로운 원본에 맞춘 패치([newer-base](cores/arcade-mame2003-plus/newer-base/README.ko.md))도 있어요. 플레이스테이션 계열 기판이 더 빠르고, 안드로이드 파일은 이 바탕으로 지었어요. | [mame2003-plus-libretro](https://github.com/libretro/mame2003-plus-libretro) `61305d6` |
+| 오락실 | [`arcade-mame2003-plus`](cores/arcade-mame2003-plus/README.ko.md) | 상태 저장에 스케줄러 · 타이머 · IRQ 대기줄 · CPU · 기판별 비디오 메모리를 담아 넷플레이 손님 화면이 비거나 어긋나지 않아요. '소리 불완전 · 색 틀림' 표시 게임도 다시 상태 저장이 되고, 읽기 전용 큰 롬 뱅크는 상태에서 빠져요. 2026-12-26 판부터는 작은 CPU 에서 더 빨라요. 2026-12-27 판부터는 동전 버튼을 조금 길게 눌러도 동전이 들어가고, 다른 장면에서 상태를 불러와도 화면과 소리가 제대로 돌아와요. 2026-12-30 판부터는 `robocop` 의 배경이 돌아오고, 288세트가 더 상태를 불러온 뒤에도 똑같이 이어져요. 더 새로운 원본에 맞춘 패치([newer-base](cores/arcade-mame2003-plus/newer-base/README.ko.md))도 있어요. 플레이스테이션 계열 기판이 더 빠르고, 안드로이드 파일은 이 바탕으로 지었어요. | [mame2003-plus-libretro](https://github.com/libretro/mame2003-plus-libretro) `61305d6` |
 | 오락실 | [`arcade-mame2010`](cores/arcade-mame2010/README.ko.md) | 상태 저장에 빠진 값을 채운 MAME 2010 이에요. 순정 정보 파일이 막아 둔 상태 저장 · 되감기 · 넷플레이가 돼요. 작은 CPU 에서 더 빨라요. | [MAME 2010](https://github.com/libretro/mame2010-libretro) `16a9093` |
-| 오락실 | [`arcade-fbneo`](cores/arcade-fbneo/README.ko.md) | 두 가지 판이 있어요. 새 판은 2026년 12월 소스에 패치 41개를 걸어 빌드했어요. 넷플레이 상태에 게임이 필요한 값을 모두 담고, 동전과 상태 저장을 고치고, 타이토 F3 · 카네코 · 세가 · 남코 · 하이퍼스톤 게임을 빠르게 했어요. 옛 판은 순정 코어에서 9바이트만 고친 것이고, 그 판으로 만든 상태 저장이 아직 필요하면 그대로 쓰세요. | [FBNeo](https://github.com/libretro/FBNeo) v1.0.0.03 |
-| 오락실 | [`arcade-mahjong-pad`](cores/arcade-mahjong-pad/README.ko.md) | 키보드로만 받는 오락실 마작 키(A~N · 깡 · 퐁 · 치 · 리치 · 론)를 패드로 답하는 감싸개 코어예요. 화면 아래에 A~N 줄을 그려요. 고른 칸도 상태 저장에 담겨서 넷플레이나 되감기 뒤에도 그대로예요. | FBNeo · MAME 2003-Plus 를 감쌈 |
+| 오락실 | [`arcade-fbneo`](cores/arcade-fbneo/README.ko.md) | 두 가지 판이 있어요. 새 판은 2026년 12월 소스에 패치 62개를 걸어 빌드했어요. 넷플레이와 되감기에 빠졌던 값을 더 담고, 동전과 상태 저장을 고치고, 타이토 F3 · 카네코 · 세가 · 남코 · 하이퍼스톤 게임을 빠르게 했어요. 옛 판은 순정 코어에서 9바이트만 고친 것이고, 그 판으로 만든 상태 저장이 아직 필요하면 그대로 쓰세요. | [FBNeo](https://github.com/libretro/FBNeo) v1.0.0.03 |
+| 오락실 | [`arcade-mahjong-pad`](cores/arcade-mahjong-pad/README.ko.md) | 키보드로만 받는 오락실 마작 키(A~N · 깡 · 퐁 · 치 · 리치 · 론)를 패드로 답하는 감싸개 코어예요. 화면 아래에 A~N 줄을 그려요. 고른 칸도 상태 저장에 담겨서 넷플레이나 되감기 뒤에도 그대로예요. 화면이 두 개인 닌텐도 VS. 게임 넷의 두 사람 대전도 되게 해 줘요. | FBNeo · MAME 2003-Plus 를 감쌈 |
 | 레트로아크 | [`retroarch-netplay`](frontend/retroarch-netplay/README.ko.md) | 넷플레이 자체를 고치는 소스 패치 네 장이에요. 상태가 큰 게임에서 메모리를 덜 쓰고(상태가 4.25MiB 일 때 방장 537 → 196MiB), 손님이 한 장 뒤처진 채로 남지 않고, 방장이 저장해 둔 상태를 불러와도 손님이 끊기지 않고, 메뉴로 방에 들어갈 때 지금 돌고 있는 코어를 그대로 써요. 미리 지은 파일은 없어요. | [RetroArch](https://github.com/libretro/RetroArch) v1.22.2 |
 | 안드로이드 | [`android`](android/README.ko.md) | 이 가운데 16개 코어를 안드로이드용 레트로아크(arm64)에 맞춰 지은 것이에요. 넣는 법, 시험 결과, 빌드 스크립트가 있어요. | 위의 폴더들 |
 
@@ -145,28 +145,28 @@ KNULLI 에 붙이는 것(같이하기 창 · 각자 세이브 · DS 직접 연�
 
 | 꾸러미 | 들어 있는 것 | 크기 |
 |---|---|---|
-| [**전부**](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/handheld-link-cores-all-linux-aarch64.zip) | 아래 꾸러미 모두를 한 zip 으로 | 87.9 MB |
+| [**전부**](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/handheld-link-cores-all-linux-aarch64.zip) | 아래 꾸러미 모두를 한 zip 으로 | 87.5 MB |
 | [ds-melonds-ds](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/ds-melonds-ds-linux-aarch64.zip) | `melondsds_libretro.so` | 2.0 MB |
 | [ds-dsperate](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/ds-dsperate-linux-aarch64.zip) | `dsperate` + 켜기 파일 | 3.2 MB |
-| [gb-gambatte-link](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/gb-gambatte-link-linux-aarch64.zip) | `gambatte_libretro.so` | 474 KB |
-| [gba-mgba-dual](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/gba-mgba-dual-linux-aarch64.zip) | `mgba_dual_libretro.so` + `.info` | 387 KB |
-| [gba-gpsp-rfu](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/gba-gpsp-rfu-linux-aarch64.zip) | `gpsp_libretro.so` | 262 KB |
-| [wswan-mednafen-dual](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/wswan-mednafen-dual-linux-aarch64.zip) | `mednafen_wswan_dual_libretro.so` + `.info` | 215 KB |
-| [ngp-mednafen-dual](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/ngp-mednafen-dual-linux-aarch64.zip) | `mednafen_ngp_dual_libretro.so` + `.info` | 216 KB |
+| [gb-gambatte-link](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/gb-gambatte-link-linux-aarch64.zip) | `gambatte_libretro.so` | 478 KB |
+| [gba-mgba-dual](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/gba-mgba-dual-linux-aarch64.zip) | `mgba_dual_libretro.so` + `.info` | 392 KB |
+| [gba-gpsp-rfu](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/gba-gpsp-rfu-linux-aarch64.zip) | `gpsp_libretro.so` | 266 KB |
+| [wswan-mednafen-dual](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/wswan-mednafen-dual-linux-aarch64.zip) | `mednafen_wswan_dual_libretro.so` + `.info` | 218 KB |
+| [ngp-mednafen-dual](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/ngp-mednafen-dual-linux-aarch64.zip) | `mednafen_ngp_dual_libretro.so` + `.info` | 219 KB |
 | [gg-genesisplusgx-dual](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/gg-genesisplusgx-dual-linux-aarch64.zip) | `genesisplusgx_gg_dual_libretro.so` + `.info` | 1.7 MB |
-| [md-genesisplusgx](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/md-genesisplusgx-linux-aarch64.zip) | `genesisplusgx_libretro.so` | 859 KB |
-| [md32x-picodrive](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/md32x-picodrive-linux-aarch64.zip) | `picodrive_libretro.so` | 929 KB |
-| [ps1-pcsx-rearmed](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/ps1-pcsx-rearmed-linux-aarch64.zip) | `pcsx_rearmed_libretro.so` | 550 KB |
-| [msx-bluemsx](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/msx-bluemsx-linux-aarch64.zip) | `bluemsx_libretro.so` | 759 KB |
-| [nes-fceumm-mapper14](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/nes-fceumm-mapper14-linux-aarch64.zip) | `fceumm_libretro.so` | 521 KB |
+| [md-genesisplusgx](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/md-genesisplusgx-linux-aarch64.zip) | `genesisplusgx_libretro.so` | 860 KB |
+| [md32x-picodrive](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/md32x-picodrive-linux-aarch64.zip) | `picodrive_libretro.so` | 930 KB |
+| [ps1-pcsx-rearmed](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/ps1-pcsx-rearmed-linux-aarch64.zip) | `pcsx_rearmed_libretro.so` | 552 KB |
+| [msx-bluemsx](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/msx-bluemsx-linux-aarch64.zip) | `bluemsx_libretro.so` | 761 KB |
+| [nes-fceumm-mapper14](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/nes-fceumm-mapper14-linux-aarch64.zip) | `fceumm_libretro.so` | 525 KB |
 | [dos-dosbox-pure-ipx](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/dos-dosbox-pure-ipx-linux-aarch64.zip) | `dosbox_pure_hb_ipx_libretro.so` | 1.2 MB |
-| [arcade-mame2003-plus](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/arcade-mame2003-plus-linux-aarch64.zip) | `mame2003_plus_libretro.so` | 11.0 MB |
+| [arcade-mame2003-plus](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/arcade-mame2003-plus-linux-aarch64.zip) | `mame2003_plus_libretro.so` | 11.1 MB |
 | [arcade-mame2010](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/arcade-mame2010-linux-aarch64.zip) | `mame2010_libretro.so` + `.info` | 19.7 MB |
-| [arcade-fbneo2026](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/arcade-fbneo2026-linux-aarch64.zip) | `fbneo2026_libretro.so` + `.info` | 20.7 MB |
+| [arcade-fbneo2026](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/arcade-fbneo2026-linux-aarch64.zip) | `fbneo2026_libretro.so` + `.info` | 20.1 MB |
 | [arcade-fbneo](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/arcade-fbneo-linux-aarch64.zip) | `fbneo_libretro.so` | 21.0 MB |
-| [arcade-mahjong-pad](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/arcade-mahjong-pad-linux-aarch64.zip) | `fbneo_mj_libretro.so` + `mame2003_plus_mj_libretro.so` + `.info` | 21 KB |
+| [arcade-mahjong-pad](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/arcade-mahjong-pad-linux-aarch64.zip) | `fbneo_mj_libretro.so` + `fbneo2026_mj_libretro.so` + `mame2003_plus_mj_libretro.so` + `.info` | 41 KB |
 | [knulli-scripts](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/knulli-scripts.zip) | 붙이는 스크립트 · 실행기 패치 · 갈무리 픽셀 글꼴 | 2.2 MB |
-| [**안드로이드(arm64)**](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/handheld-link-cores-android-arm64.zip) | 안드로이드용 레트로아크 코어 16개. [`android/`](android/README.ko.md)를 보세요 | 56.3 MB |
+| [**안드로이드(arm64)**](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/handheld-link-cores-android-arm64.zip) | 안드로이드용 레트로아크 코어 16개. [`android/`](android/README.ko.md)를 보세요 | 56.6 MB |
 
 안드로이드 파일은 에뮬레이터에서만 돌려 봤고 실제 기기에서는 켜 보지 않았어요. 넣는 법과 시험 결과는 [`android/`](android/README.ko.md)에 있어요.
 
@@ -205,7 +205,7 @@ sh install.sh --list     # 꾸러미 이름과 이미 넣은 것
 | 큰 DS 롬 · 더 안정적인 DS 넷플레이 (RetroArch) | `ds-melonds-ds` |
 | 안 어긋나는 오락실 넷플레이 (비상업 라이선스) | `arcade-mame2003-plus` · `arcade-fbneo2026` · `arcade-fbneo` 가운데 하나 |
 | MAME 0.139 오락실 게임의 상태 저장과 넷플레이 (비상업 라이선스) | `arcade-mame2010` |
-| 오락실 마작 게임을 게임패드로 (비상업 라이선스) | `arcade-mahjong-pad` (필요한 오락실 꾸러미 둘도 같이 넣어요) |
+| 오락실 마작 게임을 게임패드로 (비상업 라이선스) | `arcade-mahjong-pad` (기존 FBNeo와 MAME 2003-Plus도 같이 넣어요. `fbneo2026_mj`를 쓰려면 `arcade-fbneo2026`도 고르세요) |
 | 안 어긋나는 32X 넷플레이 (비상업 라이선스) | `md32x-picodrive` |
 | 안 어긋나는 플레이스테이션 넷플레이 | `ps1-pcsx-rearmed` |
 | 저장이 되는 MSX · 안 어긋나는 MSX 넷플레이 | `msx-bluemsx` |
@@ -246,7 +246,7 @@ knulli-save-overlay                                    # 옛 KNULLI 빌드는 ba
 ```
 
 3. 게임에 코어를 정해요: `/userdata/system/knulli.conf`(옛 빌드는 `batocera.conf`)에 `gba["내 게임.gba"].core=mgba_dual` 같은 줄을 넣거나, ES 의 게임별 고급 설정에서 골라요.
-4. 둘째 기기에도 똑같이 해요. **두 기기는 같은 코어 파일 · 같은 게임 파일이어야 해요.**
+4. 둘째 기기에도 똑같이 해요. **두 기기에 같은 코어와 같은 게임 파일을 쓰는 게 가장 안전해요.** 짝 게임은 해당 코어의 안내를 따르세요.
 5. 한 기기에서 넷플레이 방을 열고 다른 기기에서 들어가요 — [`knulli-scripts/`](knulli-scripts/README.ko.md) 를 넣으면 버튼 하나로 고르는 **같이하기 창**이 떠요.
 
 > [!NOTE]
@@ -337,7 +337,7 @@ make platform=unix
 <details>
 <summary><b>두 기기 파일이 똑같아야 하나요?</b></summary>
 
-네. 넷플레이는 두 쪽 코어가 같고 게임 파일이 같아야 해요(CRC 로 견줘요). 몇몇 두 대 코어는 다른 판이나 다른 롬으로 만든 상태를 거절해서, 몰래 어긋나지 않고 '불러오기 실패' 알림이 떠요.
+같은 빌드와 같은 롬을 권해요. 판이 달라도 접속되는 조합이 있지만, 저장 형식이 다르면 접속 뒤 어긋날 수 있어요. mGBA Dual은 짝 게임 설정에서 서로 다른 롬도 지원해요. [호환 조건](cores/gba-mgba-dual/README.ko.md)을 확인하세요.
 </details>
 
 <details>

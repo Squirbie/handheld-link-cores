@@ -1,0 +1,119 @@
+Konami games with line scrolling stay at full speed
+
+Base: libretro/FBNeo a559778bdc4566fe6fa6c27947a320200faf7778, after fixes/0026
+
+When a layer scrolls every line on its own, draw_layer_internal() in k056832.cpp runs once per line, and each time it went
+through all 2048 tiles of the page. The columns that can be seen and the lines of a row that are inside the clip are worked
+out first now, and a row with nothing to see is skipped as a whole.
+
+In a fight in Martial Champion (mtlchamp) an RG35XX Pro went down to 29 fps on some stages. It stays at 59 now.
+The picture is the same. 14 games that use this chip were compared over 5000 frames, 9 of them over another 10500.
+
+diff --git a/src/burn/drv/konami/k056832.cpp b/src/burn/drv/konami/k056832.cpp
+--- a/src/burn/drv/konami/k056832.cpp
++++ b/src/burn/drv/konami/k056832.cpp
+@@ -534,17 +534,28 @@
+ 	}
+ 
+ 
+-	for (INT32 offs = 0; offs < 64 * 32; offs++)
+-	{
+-		INT32 sx = (offs & 0x3f) * 8;
+-		INT32 sy = (offs / 0x40) * 8; // sy handling in blitter (down below...)
++	// which columns can be seen is the same for every row, no need to figure it out 32 times
++	INT32 col_sx[64];
+ 
+-		sx -= scrollx;
++	for (INT32 col = 0; col < 64; col++)
++	{
++		INT32 sx = (col * 8) - scrollx;
+ 		if (sx < -7) sx += 512;
+ 		if (tilemap_flip & 1) sx = (512 - 8) - sx;
+-		if (sx < (minx-7) || sx > maxx) continue;
++		if (sx < (minx-7) || sx > maxx) sx = 0x7fff; // off-screen
+ 
+-		{ // speed-up
++		col_sx[col] = sx;
++	}
++
++	INT32 row_iy[8], row_yy[8], rows = 0; // the lines of a row (of tiles) inside of the clip
++
++	for (INT32 offs = 0; offs < 64 * 32; offs++)
++	{
++		if ((offs & 0x3f) == 0) // new row
++		{
++			INT32 sy = (offs / 0x40) * 8;
++
++			// speed-up
+ 			// y is calculated in the tile blitter (see "// blitter" below)
+ 			// but we need to check clipping here in order to not need 8ghz to
+ 			// do linescrolling. (see: martial champ., 2nd attract game)
+@@ -568,9 +579,33 @@
+ 				syyl = ((sy + 0) - scrolly) & 0xff;
+ 			}
+ 
+-			if ( (syyh < (miny-7) || syyh > (maxy+7)) && (syyl < (miny-7) || syyl > (maxy+7)) ) continue;
++			if ( (syyh < (miny-7) || syyh > (maxy+7)) && (syyl < (miny-7) || syyl > (maxy+7)) ) {
++				offs += 63; // nothing to see in this row
++				continue;
++			}
++
++			rows = 0;
++			for (INT32 iy = 0; iy < 8; iy++)
++			{
++				INT32 yy;
++
++				if (tilemap_flip & 2) {
++					yy = (256 - 8) - (sy - iy);
++					yy = (yy + scrolly) & 0xff;
++				} else {
++					yy = (sy + iy - scrolly) & 0xff;
++				}
++
++				if (yy < miny || yy > maxy) continue;
++
++				row_iy[rows] = iy;
++				row_yy[rows++] = yy;
++			}
+ 		}
+ 
++		INT32 sx = col_sx[offs & 0x3f];
++		if (sx == 0x7fff) continue;
++
+ 		UINT16 *pMem = &K056832VideoRAM[(pageIndex << 12) + (offs << 1)];
+ 
+ 		INT32 attr  = BURN_ENDIAN_SWAP_INT16(pMem[0]);
+@@ -601,6 +636,8 @@
+ 			alpha = (g_flags >> 16) & 0xff;
+ 		}
+ 
++		if (rows == 0) continue;
++
+ 	//	code &= K056832RomExpMask; // mask in callback if necessary
+ 
+ 		if (!opaque) {
+@@ -622,21 +659,13 @@
+ 				const INT32 ix0 = (sx < minx) ? (minx - sx) : 0;
+ 				const INT32 ix1 = (sx + 7 > maxx) ? (maxx - sx + 1) : 8;
+ 
+-				for (INT32 iy = 0; iy < 8; iy++) {
+-					INT32 yy = sy + iy;
+-
+-					if (tilemap_flip & 2) {
+-						yy = (256 - 8) - (sy - iy);
+-						yy = (yy + scrolly) & 0xff;
+-					} else {
+-						yy = (yy - scrolly) & 0xff;
+-					}
++				for (INT32 r = 0; r < rows; r++) {
++					const INT32 iy = row_iy[r];
++					const INT32 yy = row_yy[r];
+ 
+ 					UINT32 *dst = konami_bitmap32 + ((yy - CLIP_MINY) * nScreenWidth) - CLIP_MINX;
+ 					UINT8 *pri = konami_priority_bitmap + ((yy - CLIP_MINY) * nScreenWidth) - CLIP_MINX;
+ 
+-					if (yy < miny || yy > maxy) continue;
+-
+ 					if (!alpha_enable && !opaque) { // the usual case
+ 						const UINT8 *src = rom + ((iy * 8) ^ (flip_tile & 0x38));
+ 						const INT32 xflip = flip_tile & 0x07;

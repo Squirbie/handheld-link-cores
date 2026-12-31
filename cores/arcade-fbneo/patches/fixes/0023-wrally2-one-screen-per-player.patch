@@ -1,0 +1,179 @@
+World Rally 2 (wrally2): new DIP switch "Shown Screens" to show only one of the two screens, for netplay
+
+Base: libretro/FBNeo a559778bdc4566fe6fa6c27947a320200faf7778, after 0022
+
+The twin cabinet has two monitors. With "Monitors" at "Two" both were drawn side by side, which leaves every player with
+half of a small screen. "Left" or "Right" draws that one alone, at its full size and with the sound of that side. The game
+runs the same with every setting, so in netplay each player can pick their own side.
+
+diff --git a/src/burn/drv/pst90s/d_gaelco2.cpp b/src/burn/drv/pst90s/d_gaelco2.cpp
+--- a/src/burn/drv/pst90s/d_gaelco2.cpp
++++ b/src/burn/drv/pst90s/d_gaelco2.cpp
+@@ -50,6 +50,35 @@
+ static UINT8 DrvJoy3[16];
+ static UINT8 DrvJoy4[16];
+ static UINT8 DrvDips[3];
++
++// The screens to draw (bit 0: left, bit 1: right). With "Monitors" at "Two" it is possible to show only one,
++// that makes no difference to the game: in netplay every player can have the screen of their side.
++static INT32 wrally2_shown_screens()
++{
++	if (wrally2_single) return 1;
++
++	switch (DrvDips[2] & 3) {
++		case 1: return 1;
++#ifdef __LIBRETRO__
++		// when the others have left, our buttons are those of the left side
++		case 2: return (kNetGame && nNetIdleFrames > 120) ? 1 : 2;
++#else
++		case 2: return 2;
++#endif
++	}
++
++	return 3;
++}
++
++static void wrally2_set_size(INT32 width)
++{
++	BurnDrvSetVisibleSize(width, 240);
++	if (width > 512) {
++		BurnDrvSetAspect(8, 3);
++	} else {
++		BurnDrvSetAspect(4, 3);
++	}
++}
+ static UINT8 DrvReset;
+ static UINT16 DrvInputs[4];
+ 
+@@ -248,6 +277,7 @@
+ 	{"Service Mode",	BIT_DIGITAL,	DrvJoy4 + 9,	"diag"		},
+ 	{"Dip A",			BIT_DIPSWITCH,	DrvDips + 0,	"dip"		},
+ 	{"Dip B",			BIT_DIPSWITCH,	DrvDips + 1,	"dip"		},
++	{"Dip C",			BIT_DIPSWITCH,	DrvDips + 2,	"dip"		},
+ };
+ #undef A
+ STDINPUTINFO(Wrally2)
+@@ -445,7 +475,13 @@
+ {
+ 	{0x16, 0xff, 0xff, 0xfd, NULL				},
+ 	{0x17, 0xff, 0xff, 0xff, NULL				},
++	{0x18, 0xff, 0xff, 0x00, NULL				},
+ 
++	{0   , 0xfe, 0   ,    3, "Shown Screens"		},
++	{0x18, 0x01, 0x03, 0x00, "Both"				},
++	{0x18, 0x01, 0x03, 0x01, "Left"				},
++	{0x18, 0x01, 0x03, 0x02, "Right"			},
++
+ 	{0   , 0xfe, 0   ,    2, "Service Mode"			},
+ 	{0x16, 0x01, 0x01, 0x01, "Off"				},
+ 	{0x16, 0x01, 0x01, 0x00, "On"				},
+@@ -1358,8 +1394,7 @@
+ 			// Q: Why is this needed when the BurnDriver struct is set to 384*2, 240?
+ 			// A: BurnDrvSetVis* actually changes the value in the BurnDriver Struct.
+ 			bprintf(0, _T("wrally2: double screen mode.\n"));
+-			BurnDrvSetVisibleSize(384*2, 240);
+-			BurnDrvSetAspect(8, 3);
++			wrally2_set_size((wrally2_shown_screens() == 3) ? (384 * 2) : (384 - 16));
+ 			Reinitialise();
+ 			GenericTilesExit();
+ 			GenericTilesInit();
+@@ -1432,7 +1467,7 @@
+ 
+ 	INT32 xoffset = 0;
+ 
+-	if (layer && bDualMonitor) xoffset = 384;
++	if (layer && bDualMonitor && nScreenWidth > 512) xoffset = 384;
+ 
+ 	if ((DrvVidRegs[layer] & 0x8000) == 0)
+ 	{
+@@ -1532,8 +1567,10 @@
+ 
+ 	INT32 width = (nScreenWidth > 512) ? (nScreenWidth/2) : nScreenWidth;
+ 
+-	if (wrally2_single) width = 384;
++	const INT32 shown = (game_select == 7 || game_select == 8) ? wrally2_shown_screens() : 3;
+ 
++	if (shown != 3) width = 384;
++
+ 	INT32 spr_x_adjust = ((width-1) - 320 + 1) - (511 - 320 - 1) - ((DrvVidRegs[0] >> 4) & 0x01) + xoffs;
+ 
+ 	for (j = start_offset; j < end_offset; j += 8)
+@@ -1553,10 +1590,8 @@
+ 		int ysize = ((data2 >> 12) & 0x0f) + 1;
+ 
+ 		INT32 screen = data >> 15;
+-		if (screen && bDualMonitor) {
+-			if (wrally2_single) continue;
+-			sx += 384;
+-		}
++		if (bDualMonitor && !(shown & (screen ? 2 : 1))) continue;
++		if (screen && bDualMonitor && shown == 3) sx += 384;
+ 
+ 		if ((data2 & 0x0200) != 0)
+ 		{
+@@ -1577,7 +1612,7 @@
+ 					// clip
+ 						INT32 xx = ((sx + ex*16) & 0x3ff) + spr_x_adjust;
+ 
+-						if (bDualMonitor && !wrally2_single) {
++						if (bDualMonitor && shown == 3) {
+ 							if (screen) {
+ 								if (xx < ((nScreenWidth/2)-15) || xx >= nScreenWidth) continue;
+ 								GenericTilesSetClip(nScreenWidth/2, nScreenWidth, 0, nScreenHeight);
+@@ -1606,7 +1641,8 @@
+ 							for (px = 0; px < 16; px++)
+ 							{
+ 								int xpos = (((sx + ex*16 + px) & 0x3ff) + spr_x_adjust) & 0x3ff;
+-								if (bDualMonitor && !wrally2_single) {
++								if (xpos >= nScreenWidth) continue;
++								if (bDualMonitor && shown == 3) {
+ 									if (screen) {
+ 										if (xpos < (nScreenWidth/2) || xpos >= nScreenWidth) continue;
+ 									} else {
+@@ -1641,12 +1677,29 @@
+ 			palette_update(i);
+ 		}
+ 		DrvRecalc = 0;
++	}
++
++	INT32 shown = 3;
++
++	if (game_select == 7 || game_select == 8) {
++		shown = wrally2_shown_screens();
++
++		const INT32 width = (shown == 3) ? (384 * 2) : (384 - 16);
++		if (width != nScreenWidth) {
++			BurnTransferSetDimensions(width, 240);
++			GenericTilesSetClipRaw(0, width, 0, 240);
++			wrally2_set_size(width);
++			ReinitialiseVideo(); // re-inits video subsystem (pBurnDraw)
++			BurnTransferRealloc(); // re-inits pTransDraw
++
++			return 1; // don't draw this time around
++		}
+ 	}
+ 
+ 	BurnTransferClear();
+ 
+-	if (wrally2_single) {
+-		if (nBurnLayer & 1) draw_layer(0);
++	if (shown != 3) {
++		if (nBurnLayer & 1) draw_layer(shown - 1);
+ 	} else {
+ 		if (nBurnLayer & 1) draw_layer(1);
+ 
+@@ -1739,6 +1792,14 @@
+ 
+ 	if (pBurnSoundOut) {
+ 		gaelcosnd_update(pBurnSoundOut, nBurnSoundLen);
++
++		if ((game_select == 7 || game_select == 8) && !wrally2_single && wrally2_shown_screens() != 3) {
++			// each side has its own mono speaker (left / right)
++			const INT32 side = wrally2_shown_screens() - 1;
++			for (INT32 i = 0; i < nBurnSoundLen; i++) {
++				pBurnSoundOut[i * 2 + (side ^ 1)] = pBurnSoundOut[i * 2 + side];
++			}
++		}
+ 	}
+ 
+ 	SekClose();

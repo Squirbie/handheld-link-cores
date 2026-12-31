@@ -11,16 +11,16 @@
 | 프로젝트 | 무엇인가 | 이 폴더와의 관계 |
 |---|---|---|
 | [JesseTG/melonds-ds](https://github.com/JesseTG/melonds-ds) | 레트로아크 코어 "melonDS DS"(`melondsds_libretro`) | **이 폴더의 원본** |
-| [melonDS-emu/melonDS](https://github.com/melonDS-emu/melonDS) | 에뮬레이터 본체. PC 용 프로그램이 따로 있어요 | melonDS DS 는 이 엔진으로 만들어져요. 빌드할 때 엔진을 [JesseTG/melonDS](https://github.com/JesseTG/melonDS) 에서 받아 오는데, melonDS-emu 의 `906e9eb` 에 커밋 하나를 더한 것이에요. 엔진은 고치지 않았어요. 이 프로젝트의 LAN 같이하기에 얹는 패치는 [`ds-melonds-lan`](../ds-melonds-lan/README.ko.md) 에 있어요 |
+| [melonDS-emu/melonDS](https://github.com/melonDS-emu/melonDS) | 에뮬레이터 본체. PC 용 프로그램이 따로 있어요 | melonDS DS 는 이 엔진으로 만들어져요. 빌드할 때 엔진을 [JesseTG/melonDS](https://github.com/JesseTG/melonDS) 에서 받아 오는데, melonDS-emu 의 `906e9eb` 에 커밋 하나를 더한 것이에요. 저희는 이 엔진의 실수 네 군데를 고쳐서 써요. 이 프로젝트의 LAN 같이하기에 얹는 패치는 [`ds-melonds-lan`](../ds-melonds-lan/README.ko.md) 에 있어요 |
 | [libretro/melonDS](https://github.com/libretro/melonDS) | 더 오래된 레트로아크 코어 "melonDS"(`melonds_libretro`) | 다른 코어예요. 이 패치는 여기에 맞지 않아요 |
 | [rafaelvcaetano/melonDS-android](https://github.com/rafaelvcaetano/melonDS-android) | 안드로이드 앱 | 별개의 프로그램이에요. 이 파일도 이 패치도 쓸 수 없어요 |
 
 | | |
 |---|---|
 | 코어 파일 | `melondsds_libretro.so` (리눅스 aarch64, 5,546,496 바이트) |
-| 판 | 원본 v1.4.0 + 패치 6장 (이 최종 빌드를 "v2"라고 불러요) |
-| md5 | `e0f45595139d4c81ce8b442498c4f6ad`(릴리즈 사본 · 기기 판은 `5443e0001602467348f4df9ea42c5849` — 코어 안 빌드 경로 글줄 8개만 중립 경로로 바꿔 달라요) |
-| 원본 | [JesseTG/melonds-ds](https://github.com/JesseTG/melonds-ds) v1.4.0 (`f394adb`)<br>엔진(원본 빌드가 받아 오는 것, **고치지 않았어요**): [JesseTG/melonDS](https://github.com/JesseTG/melonDS) 가지 `jtg/fix-uninitialized-opengl` (`16f127d`) |
+| 판 | 원본 v1.4.0 + 패치 6장("v2"), 2026-12-31 부터는 엔진 패치 4장도 |
+| md5 | `4aa1e6c8b4dc3c6f6b209f855fd1e167` |
+| 원본 | [JesseTG/melonds-ds](https://github.com/JesseTG/melonds-ds) v1.4.0 (`f394adb`)<br>엔진(원본 빌드가 받아 오는 것, 작은 고침 네 장을 얹어요): [JesseTG/melonDS](https://github.com/JesseTG/melonDS) 가지 `jtg/fix-uninitialized-opengl` (`16f127d`) |
 | 라이선스 | GPL-3.0 (원본과 같아요) |
 | 시험한 기기 | Anbernic RG35XX Pro (H700, Cortex-A53, RAM 1GB) · KNULLI |
 
@@ -34,13 +34,14 @@
 - **조작이 DraStic 과 같아요.** R2 는 위/아래 큰 화면 바꾸기, R3 은 펜 누르기(펜은 오른쪽 스틱으로 움직여요), SELECT + ←/→ 는 화면 배치 돌리기예요. L2 를 누르면 펜이 두 배 빨라지던 것은 껐고, L2 + Y 로 DS 덮개가 닫혀 게임이 잠들던 것도 껐어요(L2 가 팝업 키라 실수로 눌리기 쉬워서요).
 - **왼쪽 위 작은 화면.** 한쪽 화면을 크게 보는 동안 다른 화면이 왼쪽 위에 1/4 크기, 초록 테두리로 늘 보여요. DraStic 기본 모양과 같아요.
 - **(v2) 스틱만 밀어도 창이 저절로 떠요.** 위 화면이 클 때 오른쪽 스틱을 밀면 '누르는 창'(아래 화면)이 저절로 뜨고, 아래 화면이 클 때 스틱을 쓰면 L2 창이 흐려져서 밑의 펜이 보여요. 창 모서리에 작은 그림(손가락 = 누르는 창, 눈 = 보기 창, 핀 = 고정)이 떠요. 작은 화면 글자가 뭉개지지 않게 하는 선택지(`pip=`)도 있어요.
+- **멈추던 번역 게임이 돌아가요.** 엔진이 명령 하나를 잘못 처리해서, ARM 기기에서 멈추거나 꺼지는 팬 번역 게임이 있었어요(드래곤 퀘스트 몬스터즈 조커 2 프로페셔널 등). 이제 돌아가요.
 - **작은 버그도 고쳤어요.** 스틱을 같은 힘으로 밀고 있으면 3초 뒤 펜이 꺼지던 것, 몇몇 변수가 초기화되지 않던 것을 고쳤어요.
 
 이 기기(H700)에서는 DraStic 보다 느려서(게임에 따라 초당 25~60프레임), DS 게임은 대부분 DraStic 이나 [DSperate](../ds-dsperate/) 로 하고 게임별로 이 코어를 골라 써요.
 
 ## 무엇을 고쳤나
 
-패치는 모두 원본 저장소의 `src/libretro/` 안 파일만 건드려요. 원본 빌드가 받아 오는 melonDS 엔진은 고치지 않았어요. 패치 안의 `hb_` · `hanbang` 같은 이름(`hanbang.hpp`, `hb_popup.cfg`, 기록 앞머리 `[hanbang]`)은 '우리가 고친 곳' 표시일 뿐이에요. 패치 · 파일 · 스크립트가 서로 맞도록 이름은 그대로 뒀어요.
+1 ~ 6번 패치는 원본 저장소의 `src/libretro/` 안 파일만 건드려요. `patches/engine/` 의 네 장은 원본 빌드가 받아 오는 melonDS 엔진에 얹어요. 패치 안의 `hb_` · `hanbang` 같은 이름(`hanbang.hpp`, `hb_popup.cfg`, 기록 앞머리 `[hanbang]`)은 '우리가 고친 곳' 표시일 뿐이에요. 패치 · 파일 · 스크립트가 서로 맞도록 이름은 그대로 뒀어요.
 
 1. **롬 파일 메모리 매핑** (`retro/info.{cpp,hpp}`, `info.cpp`, `core/core.cpp`, `config/console.cpp`). NDS 내용 설정을 `need_fullpath=true`, `persistent_data=false` 로 바꿨어요(GBA 는 그대로). 프런트엔드가 경로만 주면 `GameInfo` 가 파일을 읽기 전용 `mmap` 으로 열어요. 32MiB 이상 롬은 `posix_memalign` 으로 2의 거듭제곱 크기 칸을 잡고 그 위에 롬 파일을 `MAP_PRIVATE|MAP_FIXED` 로 덮어 카트 버퍼로 써요. 그래서 복사 두 번(`CopyToUnique`, `PadToPowerOf2`)이 없어져요. 어느 단계든 실패하면 예전처럼 복사해요.
 2. **넷플레이 기다림** (`net/mp.{cpp,hpp}`, `libretro.cpp`, `core/core.hpp`). 답 기다림을 `std::clock`(프로세스 CPU 시간) 25ms 로 재던 것을 `steady_clock` 150ms 로 바꿨어요(`MELONDSDS_MP_TIMEOUT_MS` 로 5~2000ms 까지 바꿀 수 있어요). 기다리는 동안에는 `yield` 해요. 받은 패킷마다 보낸 클라이언트 번호를 달고, `MpState::ReplyAid()` 가 빈 답(AID 0)을 그 클라이언트에 이어 줘요. 그래서 `MP_RecvReplies` 가 빈 답도 "답함"으로 세지만 데이터는 복사하지 않아요.
@@ -48,6 +49,7 @@
 4. **덮개 닫기 단축키 끄기** (`input/{joypad,input}.cpp`). L2 + Y 덮개 닫기를 늘 끄고, 조작 이름표 `Y / Close Lid` 를 `Y` 로 바꿨어요.
 5. **DraStic 같은 조작과 작은 화면** (`input/{joypad,input}.{cpp,hpp}`, `screenlayout.{cpp,hpp}`, `render/software.{cpp,hpp}`, `core/tasks.cpp`). R2 = `SwapScreens`(배치 번호 `^1`), R3 = 터치예요. SELECT + →/← 는 다음/이전 배치(작은 화면 켜고 끄기 포함)이고, SELECT 를 누르는 동안 ←/→ 는 DS 로 보내지 않아요. L2 를 350ms 안에 두 번 누르면 팝업이 고정돼요(`steady_clock`). `DrawPictureInPicture()` 는 다른 화면을 1/4 크기, 불투명 초록 테두리(`0xFF03CF03`), 터치 커서와 함께 그려요. 배치 안내 글자는 껐고, `_layoutIndex` 와 `_layouts` 는 초기화해요.
 6. **UI v2** (위 파일들 + 새 `hanbang.hpp`, `input/cursor.cpp`, `platform/mp.cpp`, `libretro.cpp`, `net/mp.cpp`, `core/core.cpp`). 그리는 차례를 정리했어요(큰 화면 → 작은 화면 → 펜 → 창 → 모서리 그림 → 창 안 펜). 자동 누르는 창(D), 흐리기(C), 모서리 그림(11×11 점), 작은 화면 넓이 평균(`pip=0/1/2`, 2 는 512×384 로 내보내고 같이하기 중엔 자동으로 1), 창 가로 표본 표를 더했고, L2 펜 가속을 껐고, 스틱 펜 숨김 시계를 고쳤어요. `hb_popup.cfg` 읽기와 같이하기 재는 기록도 들어 있어요.
+7. **엔진의 실수 네 군데** (`patches/engine/`). `E320F000` 은 쓸 자리를 하나도 고르지 않은 `MSR` 이에요. 나중에 나온 ARM 은 이것을 NOP 이라고 부르고, 팬 번역에 쓰는 도구가 DS 코드에도 이 명령을 넣어요. ARM64 JIT 은 이것을 에뮬레이터 자신의 스택 포인터를 옮기는 명령으로 바꿔 놓았어요. JIT 의 다른 두 곳도 결과가 틀렸어요. 큰 상수를 쓰는 `RSC`, 그리고 값을 쓴 적이 있는 상수 모음에서 읽는 Thumb 명령이에요. 제곱근 장치는 아주 큰 값에서 1 이 어긋났어요. 앞의 둘은 저희가 찾았고, 셋째는 melonDS #2816 으로 알려진 것, 넷째는 원본에서 이미 고친 것이에요.
 
 세부는 패치 안 주석(한국어 · 영어 섞임)에 있어요.
 
@@ -155,15 +157,15 @@ git clone https://github.com/JesseTG/melonds-ds.git
 cd melonds-ds
 git checkout f394adbacb5722ee97c1b37c8064da9a25818310        # v1.4.0
 
-# 패치를 차례대로 얹기
-while read -r p; do
-  case "$p" in ''|'#'*) continue ;; esac
-  git apply "$CORE/patches/$p" || exit 1
-done < "$CORE/patches/series" || exit 1
-
 # 엔진. 그냥 두면 CMake 가 가지 끝을 받아 오므로, 우리가 쓴 커밋으로 고정해요
 git clone https://github.com/JesseTG/melonDS.git ../melonDS
 git -C ../melonDS checkout 16f127dbb587a73371827ce79689c5d237c4b59b
+
+# 패치를 차례대로 얹기: engine/ 의 것은 엔진에, 나머지는 여기에
+while read -r p; do
+  case "$p" in ''|'#'*) continue ;; engine/*) d=../melonDS ;; *) d=. ;; esac
+  git -C "$d" apply "$CORE/patches/$p" || exit 1
+done < "$CORE/patches/series" || exit 1
 
 cmake -S . -B build -G Ninja \
   -DFETCHCONTENT_SOURCE_DIR_MELONDS="$PWD/../melonDS" \
@@ -196,8 +198,12 @@ readelf -d build/src/libretro/melondsds_libretro.so | grep FLAGS_1     # NODELET
 | 4 | [`0004-lid-close-hotkey-off.patch`](patches/0004-lid-close-hotkey-off.patch) | L2 + Y 덮개 닫기 단축키를 꺼요 |
 | 5 | [`0005-drastic-style-controls-and-pip.patch`](patches/0005-drastic-style-controls-and-pip.patch) | DraStic 같은 조작(R2 바꾸기, R3 터치, SELECT + ←/→ 배치)과 왼쪽 위 작은 화면을 더해요 |
 | 6 | [`0006-ui-v2-auto-popup-badges-pip-quality-mp-stats.patch`](patches/0006-ui-v2-auto-popup-badges-pip-quality-mp-stats.patch) | UI v2: 스틱으로 뜨는 팝업, 모서리 그림, 더 또렷한 작은 화면, `hb_popup.cfg`, 같이하기 재는 기록 |
+| 7 | [`engine/0001-arm64-jit-msr-with-no-field.patch`](patches/engine/0001-arm64-jit-msr-with-no-field.patch) | `MSR` 에 쓸 자리가 하나도 없으면 아무것도 하지 않아요. 전에는 팬 번역판이 NOP 으로 쓰는 `E320F000` 이 에뮬레이터 자신의 스택 포인터를 옮겼어요 |
+| 8 | [`engine/0002-arm64-jit-rsc-immediate.patch`](patches/engine/0002-arm64-jit-rsc-immediate.patch) | 12비트에 안 들어가는 상수를 쓰는 `RSC` 의 결과가 맞아요 |
+| 9 | [`engine/0003-jit-thumb-pc-relative-load.patch`](patches/engine/0003-jit-thumb-pc-relative-load.patch) | 상수 모음에 값을 쓴 뒤에도 Thumb 명령이 맞는 주소에서 읽어요([melonDS #2816](https://github.com/melonDS-emu/melonDS/issues/2816)) |
+| 10 | [`engine/0004-square-root-of-large-64-bit-values.patch`](patches/engine/0004-square-root-of-large-64-bit-values.patch) | 2^31 보다 큰 제곱근이 1 크게 나오지 않아요(원본 커밋 [`497aa6c`](https://github.com/melonDS-emu/melonDS/commit/497aa6cdd26f45f8064b78916b00a773eab4ded7)) |
 
-**최종 패치가 이 여섯 장인 근거**
+**앞의 여섯 장이 최종 패치인 근거**
 
 - 하나로 된 "전체" 패치는 없어요. 코어는 패치를 차례로 쌓아 만들었어요. 마지막 판(`5443e000`, "v2")과 바로 앞 판(`aa068ff8`, 패치 0001~0005 까지)의 소스 차이가 `0006` 이고, `0006` 의 시작 지문이 `0001`~`0005` 를 거친 파일 지문과 이어져요.
 - `0006` 은 작업용 가상 머신 안 비공개 저장소의 한 가지에 있는 커밋 2개(`1c90e0b`, `688ed5a`, 기준 `88bf8ab`)의 차이예요. `88bf8ab` 는 바로 앞 판이에요. 이 커밋들은 공개 저장소에 없어서 diff 를 패치로 둬요.
@@ -207,6 +213,7 @@ readelf -d build/src/libretro/melondsds_libretro.so | grep FLAGS_1     # NODELET
 **확인한 것과 못 한 것**
 
 - 확인함: 패치 6장의 시작 파일 지문 20개가 모두 v1.4.0 트리의 같은 파일 지문과 같아요(2026-10-29, 저장소 정보만 읽어 대조). 패치 사이 지문 사슬 끊김은 0 이에요. 코어 파일 안 글자가 마지막 판과 맞고, `NODELETE` 와 필요 라이브러리도 확인했고, 패치 형식(`git apply --numstat`)이 깨지지 않았어요.
+- 2026-12-31 에 확인함: 엔진 패치 네 장을 뺀 것과 얹은 것으로 21게임을 가상 머신에서 같은 버튼으로 3,000장씩, JIT 을 켜고 돌렸어요. 20게임은 모든 장의 화면과 소리가 같았어요. 드래곤 퀘스트 몬스터즈 조커 2 프로페셔널(한글판)은 패치가 없으면 검은 화면으로 멈추고, 얹으면 이름 입력까지 가요. 패치 열 장은 새로 받은 두 원본에 모두 얹히고, 올린 파일은 그 소스로 지었어요.
 - 2026-12-29 에 확인함: 새로 받은 v1.4.0 에 패치 6장이 `git apply` 로 차례대로 얹혀요. 아래 파일 21개 가운데 19개가 적힌 최종 지문과 같아요. 나머지 둘, `hanbang.hpp`(`34cd441`)와 `input/joypad.cpp`(`75adf57`)는 공개하면서 주석을 고쳐서 달라요.
 - 못 함: 공개한 이 패치로 릴리즈 파일을 다시 빌드해 보지는 않았어요. 최신 `main` 과의 비교도 안 했어요.
 

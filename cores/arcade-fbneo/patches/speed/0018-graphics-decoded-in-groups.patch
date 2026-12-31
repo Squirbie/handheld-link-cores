@@ -1,0 +1,360 @@
+Games with a lot of graphics start faster
+
+Base: libretro/FBNeo a559778bdc4566fe6fa6c27947a320200faf7778, after 0017
+
+GfxDecode() read the graphics one bit per plane and pixel. For most layouts it does eight or four pixels in one go now, or
+all the planes of a pixel when they sit in one byte. Every other layout still goes through the old loop. From two million
+pixels on, up to four cores share the work. 465 source files use this function.
+
+The decryption of the Seibu SPI boards (Raiden Fighters, Viper Phase 1 and others) added two numbers bit by bit, because
+only some of the bits may pass on a carry. That is one ordinary addition now, and values that stay the same for 256 words
+are worked out once.
+
+The SSV boards (Twin Eagle II, Storm Blade, Change Air Blade and others) have their own loop for the graphics, which also
+went bit by bit. It does eight pixels at a time now.
+
+The loaded data is the same to the byte in all three cases.
+
+diff --git a/src/burn/drv/pst90s/d_seibuspi.cpp b/src/burn/drv/pst90s/d_seibuspi.cpp
+index c313081..01ec993 100644
+--- a/src/burn/drv/pst90s/d_seibuspi.cpp
++++ b/src/burn/drv/pst90s/d_seibuspi.cpp
+@@ -1093,24 +1093,14 @@ static INT32 MemIndex()
+ 	return 0;
+ }
+ 
+-static UINT32 partial_carry_sum(UINT32 add1,UINT32 add2,UINT32 carry_mask,INT32 bits)
++// add1 + add2, but a carry only leaves the bits that are set in carry_mask. The last carry goes into bit 0.
++static inline UINT32 partial_carry_sum(UINT32 add1,UINT32 add2,UINT32 carry_mask,INT32 bits)
+ {
+-	INT32 res = 0, carry = 0;
+-	for (INT32 i = 0; i < bits; i++)
+-	{
+-		INT32 bit = BIT(add1,i) + BIT(add2,i) + carry;
+-
+-		res += (bit & 1) << i;
+-
+-		if (BIT(carry_mask,i))
+-			carry = bit >> 1;
+-		else
+-			carry = 0;
+-	}
+-
+-	if (carry) res ^=1;
++	const UINT32 all = 0xffffffff >> (32 - bits);
++	const UINT32 mask = carry_mask & all;
++	const UINT64 sum = (UINT64)(add1 & mask) + (add2 & mask);
+ 
+-	return res;
++	return (((UINT32)sum ^ ((add1 ^ add2) & ~mask)) & all) ^ (UINT32)((sum >> bits) & 1);
+ }
+ 
+ static inline UINT32 decrypt_tile(UINT32 val, int tileno, UINT32 key1, UINT32 key2, UINT32 key3)
+@@ -1271,33 +1261,39 @@ static inline INT32 key(INT32 table, INT32 addr)
+ 
+ void seibuspi_sprite_decrypt(UINT8 *src, int rom_size)
+ {
++	const UINT8 *bs = NULL;
++	UINT32 add1 = 0, add2 = 0;
++
+ 	for (int i = 0; i < rom_size/2; i++)
+ 	{
+-		const INT32 addr = i >> 8;
++		if ((i & 0xff) == 0)
++		{
++			const INT32 addr = i >> 8;
++
++			bs = spi_bitswap[key_table[addr & 0xff] & 0xf];
++			add1 = (BIT(addr,11) <<  0) | (BIT(addr,10) <<  1) | (key(10,addr) <<  2) | (key( 5,addr) <<  3) | (key( 4,addr) <<  4) | (BIT(addr,11) <<  5) | (BIT(addr,11) <<  6) | (key( 7,addr) <<  7) |
++				   	  (key( 6,addr) <<  8) | (key( 1,addr) <<  9) | (key( 0,addr) << 10) | (BIT(addr,11) << 11) | (key( 9,addr) << 12) | (key( 8,addr) << 13) | (key( 3,addr) << 14) | (key( 2,addr) << 15);
++			add2 = (key( 0,addr) <<  0) | (key( 1,addr) <<  1) | (key( 2,addr) <<  2) | (key( 3,addr) <<  3) | (key( 4,addr) <<  4) | (key( 5,addr) <<  5) | (key( 6,addr) <<  6) | (key( 7,addr) <<  7) |
++				      (key( 8,addr) <<  8) | (key( 9,addr) <<  9) | (key(10,addr) << 10) | (BIT(addr,10) << 11) | (BIT(addr,11) << 12) | (BIT(addr,11) << 13) | (BIT(addr,11) << 14) | (BIT(addr,11) << 15) |
++				      (BIT(addr,11) << 16) | (key( 7,addr) << 17) | (BIT(addr,11) << 18) | (key( 6,addr) << 19) | (BIT(addr,11) << 20) | (key( 5,addr) << 21) | (BIT(addr,11) << 22) | (key( 4,addr) << 23) |
++				      (BIT(addr,10) << 24) | (key( 3,addr) << 25) | (key(10,addr) << 26) | (key( 2,addr) << 27) | (key( 9,addr) << 28) | (key( 1,addr) << 29) | (key( 8,addr) << 30) | (key( 0,addr) << 31);
++		}
++
+ 		const UINT16 y1 = src[2 * i + 0 * rom_size + 0] + (src[2 * i + 0 * rom_size + 1] << 8);
+ 		const UINT16 y2 = src[2 * i + 1 * rom_size + 0] + (src[2 * i + 1 * rom_size + 1] << 8);
+ 		UINT16 y3       = src[2 * i + 2 * rom_size + 0] + (src[2 * i + 2 * rom_size + 1] << 8);
+ 
+-		const UINT8 *bs = spi_bitswap[key_table[addr & 0xff] & 0xf];
+ 		y3 = BITSWAP16(y3, bs[0],bs[1],bs[2],bs[3],bs[4],bs[5],bs[6],bs[7],
+ 							bs[8],bs[9],bs[10],bs[11],bs[12],bs[13],bs[14],bs[15]);
+ 
+ 		UINT32 s1 = (BIT(y1, 4) <<  0) | (BIT(y3, 7) <<  1) | (BIT(y3, 6) <<  2) | (BIT(y2,12) <<  3) | (BIT(y2, 3) <<  4) | (BIT(y1,10) <<  5) | (BIT(y1, 1) <<  6) | (BIT(y3,14) <<  7) |
+ 					(BIT(y3, 2) <<  8) | (BIT(y2, 9) <<  9) | (BIT(y2, 0) << 10) | (BIT(y1, 7) << 11) | (BIT(y3,12) << 12) | (BIT(y2,15) << 13) | (BIT(y2, 6) << 14) | (BIT(y1,13) << 15);
+ 
+-		UINT32 add1 = (BIT(addr,11) <<  0) | (BIT(addr,10) <<  1) | (key(10,addr) <<  2) | (key( 5,addr) <<  3) | (key( 4,addr) <<  4) | (BIT(addr,11) <<  5) | (BIT(addr,11) <<  6) | (key( 7,addr) <<  7) |
+-				   	  (key( 6,addr) <<  8) | (key( 1,addr) <<  9) | (key( 0,addr) << 10) | (BIT(addr,11) << 11) | (key( 9,addr) << 12) | (key( 8,addr) << 13) | (key( 3,addr) << 14) | (key( 2,addr) << 15);
+-
+ 		UINT32 s2 = (BIT(y1, 5) <<  0) | (BIT(y3, 0) <<  1) | (BIT(y3, 5) <<  2) | (BIT(y2,13) <<  3) | (BIT(y2, 4) <<  4) | (BIT(y1,11) <<  5) | (BIT(y1, 2) <<  6) | (BIT(y3, 9) <<  7) |
+ 				    (BIT(y3, 3) <<  8) | (BIT(y2, 8) <<  9) | (BIT(y1,15) << 10) | (BIT(y1, 6) << 11) | (BIT(y3,11) << 12) | (BIT(y2,14) << 13) | (BIT(y2, 5) << 14) | (BIT(y1,12) << 15) |
+ 				    (BIT(y1, 3) << 16) | (BIT(y3, 8) << 17) | (BIT(y3,15) << 18) | (BIT(y2,11) << 19) | (BIT(y2, 2) << 20) | (BIT(y1, 9) << 21) | (BIT(y1, 0) << 22) | (BIT(y3,10) << 23) |
+ 					(BIT(y3, 1) << 24) | (BIT(y2,10) << 25) | (BIT(y2, 1) << 26) | (BIT(y1, 8) << 27) | (BIT(y3,13) << 28) | (BIT(y3, 4) << 29) | (BIT(y2, 7) << 30) | (BIT(y1,14) << 31);
+ 
+-		UINT32 add2 = (key( 0,addr) <<  0) | (key( 1,addr) <<  1) | (key( 2,addr) <<  2) | (key( 3,addr) <<  3) | (key( 4,addr) <<  4) | (key( 5,addr) <<  5) | (key( 6,addr) <<  6) | (key( 7,addr) <<  7) |
+-				      (key( 8,addr) <<  8) | (key( 9,addr) <<  9) | (key(10,addr) << 10) | (BIT(addr,10) << 11) | (BIT(addr,11) << 12) | (BIT(addr,11) << 13) | (BIT(addr,11) << 14) | (BIT(addr,11) << 15) |
+-				      (BIT(addr,11) << 16) | (key( 7,addr) << 17) | (BIT(addr,11) << 18) | (key( 6,addr) << 19) | (BIT(addr,11) << 20) | (key( 5,addr) << 21) | (BIT(addr,11) << 22) | (key( 4,addr) << 23) |
+-				      (BIT(addr,10) << 24) | (key( 3,addr) << 25) | (key(10,addr) << 26) | (key( 2,addr) << 27) | (key( 9,addr) << 28) | (key( 1,addr) << 29) | (key( 8,addr) << 30) | (key( 0,addr) << 31);
+-
+ 		s1 = partial_carry_sum( s1, add1, 0x3a59, 16 ) ^ 0x843a;
+ 		s2 = partial_carry_sum( s2, add2, 0x28d49cac, 32 ) ^ 0xc8e29f84;
+ 
+diff --git a/src/burn/drv/pst90s/d_ssv.cpp b/src/burn/drv/pst90s/d_ssv.cpp
+index 10e8497..af0239f 100644
+--- a/src/burn/drv/pst90s/d_ssv.cpp
++++ b/src/burn/drv/pst90s/d_ssv.cpp
+@@ -3113,12 +3113,23 @@
+ 	INT32 plane  = ofst / (nDrvGfxROMLen / 4);
+ 	INT32 offset = ofst % (nDrvGfxROMLen / 4);
+ 
+-	for (INT32 i = offset * 8; i < (offset + len) * 8; i++)
+-	{
+-		INT32 d = (src[(i / 8) - offset] >> (i & 7)) & 1;
++	// one byte holds the same bit of eight pixels, the highest bit is the first pixel
++	UINT64 spread[256];
+ 
+-		dst[(7 - (i & 7)) | ((i & ~0xf) >> 1)] |= d << (((i & 8) >> 3) | (plane << 1));
++	for (INT32 i = 0; i < 256; i++) {
++		UINT8 pixel[8];
++		for (INT32 x = 0; x < 8; x++) pixel[x] = (i >> (7 - x)) & 1;
++		memcpy(&spread[i], pixel, 8);
+ 	}
++
++	for (INT32 i = 0; i < len; i++) {
++		UINT8 *out = dst + ((offset + i) >> 1) * 8;
++		UINT64 pixels;
++
++		memcpy(&pixels, out, 8);
++		pixels |= spread[src[i]] << (((offset + i) & 1) | (plane << 1));
++		memcpy(out, &pixels, 8);
++	}
+ }
+ 
+ static INT32 DrvGetRoms(bool bLoad)
+diff --git a/src/burn/tiles_generic.cpp b/src/burn/tiles_generic.cpp
+index 1df20b5..05e538f 100644
+--- a/src/burn/tiles_generic.cpp
++++ b/src/burn/tiles_generic.cpp
+@@ -410,10 +410,212 @@ inline static INT32 readbit(const UINT8 *src, INT32 bitnum)
+ 	return src[bitnum / 8] & (0x80 >> (bitnum % 8));
+ }
+ 
++#if defined(__LIBRETRO__) && defined(__linux__)
++ #include <pthread.h>
++ #include <unistd.h>
++ #define GFX_SHARE_WORK
++#endif
++
++// Most layouts store 8 (or 4) neighbouring pixels in neighbouring bits, or the planes of a
++// pixel next to each other in one byte. Those can be decoded many pixels at a time, with the
++// same result as reading one bit after the other. Returns false if the layout is none of these.
++static UINT64 GfxSpread8[2][256];	// [1]: pixels stored right to left
++static UINT32 GfxSpread4[2][16];
++
++static void GfxSpreadInit()
++{
++	UINT8 p[8];
++
++	for (INT32 back = 0; back < 2; back++) {
++		for (INT32 i = 0; i < 256; i++) {
++			for (INT32 x = 0; x < 8; x++) p[back ? 7 - x : x] = (i >> (7 - x)) & 1;
++			memcpy(&GfxSpread8[back][i], p, 8);
++		}
++		for (INT32 i = 0; i < 16; i++) {
++			for (INT32 x = 0; x < 4; x++) p[back ? 3 - x : x] = (i >> (3 - x)) & 1;
++			memcpy(&GfxSpread4[back][i], p, 4);
++		}
++	}
++}
++
++static INT32 GfxRowRun(const INT32 *xoffsets, INT32 xSize, INT32 step)
++{
++	INT32 run = (xSize & 7) ? 4 : 8;
++
++	if (xSize & 3) return 0;
++	for (INT32 x = 0; x < xSize; x++) {
++		if ((x & 3) && xoffsets[x] != xoffsets[x - 1] + step) return 0;
++		if ((x & 7) == 4 && xoffsets[x] != xoffsets[x - 1] + step) run = 4;
++	}
++	return run;
++}
++
++template <INT32 run>
++static void GfxDecodeRuns(INT32 first, INT32 num, INT32 numPlanes, INT32 xSize, INT32 ySize, const INT32 *planeoffsets, const INT32 *xoffsets, const INT32 *yoffsets, INT32 modulo, const UINT8 *pSrc, UINT8 *pDest, INT32 back)
++{
++	UINT8 *dp = pDest + (first * xSize * ySize);
++
++	for (INT32 c = first; c < first + num; c++) {
++		for (INT32 y = 0; y < ySize; y++, dp += xSize) {
++			const UINT32 yoffs = (c * modulo) + yoffsets[y];
++
++			for (INT32 x = 0; x < xSize; x += run) {
++				const UINT32 xoffs = yoffs + xoffsets[back ? x + run - 1 : x];
++				UINT64 pix8 = 0;
++				UINT32 pix4 = 0;
++
++				for (INT32 plane = 0; plane < numPlanes; plane++) {
++					const UINT32 bit = xoffs + planeoffsets[plane];
++					const INT32 in = bit & 7;
++					INT32 data = pSrc[bit >> 3] << 8;
++
++					if (in + run > 8) data |= pSrc[(bit >> 3) + 1];
++					if (run == 8) pix8 = (pix8 << 1) | GfxSpread8[back][(data >> (8 - in)) & 0xff];
++					else          pix4 = (pix4 << 1) | GfxSpread4[back][(data >> (12 - in)) & 0x0f];
++				}
++				if (run == 8) memcpy(dp + x, &pix8, 8);
++				else          memcpy(dp + x, &pix4, 4);
++			}
++		}
++	}
++}
++
++struct GfxDecodeWork {
++	INT32 numPlanes, xSize, ySize;
++	const INT32 *planeoffsets, *xoffsets, *yoffsets;
++	INT32 modulo;
++	const UINT8 *pSrc;
++	UINT8 *pDest;
++	INT32 run, back;				// run: 8 or 4 pixels, or 1 for groups of planes
++	INT32 groups, *group, *count;
++};
++
++static void GfxDecodePart(const GfxDecodeWork *w, INT32 first, INT32 num)
++{
++	const INT32 numPlanes = w->numPlanes, xSize = w->xSize, ySize = w->ySize, modulo = w->modulo;
++	const INT32 *planeoffsets = w->planeoffsets, *xoffsets = w->xoffsets, *yoffsets = w->yoffsets;
++	const UINT8 *pSrc = w->pSrc;
++	UINT8 *pDest = w->pDest;
++
++	if (w->run == 8) {
++		GfxDecodeRuns<8>(first, num, numPlanes, xSize, ySize, planeoffsets, xoffsets, yoffsets, modulo, pSrc, pDest, w->back);
++		return;
++	}
++	if (w->run == 4) {
++		GfxDecodeRuns<4>(first, num, numPlanes, xSize, ySize, planeoffsets, xoffsets, yoffsets, modulo, pSrc, pDest, w->back);
++		return;
++	}
++
++	for (INT32 c = first; c < first + num; c++) {
++		for (INT32 g = 0; g < w->groups; g++) {
++			const INT32 group = w->group[g], count = w->count[g];
++			const INT32 left = numPlanes - group - count, mask = (1 << count) - 1;
++			UINT8 *dp = pDest + (c * xSize * ySize);
++
++			for (INT32 y = 0; y < ySize; y++, dp += xSize) {
++				const UINT32 yoffs = (c * modulo) + planeoffsets[group] + yoffsets[y];
++
++				for (INT32 x = 0; x < xSize; x++) {
++					const UINT32 bit = yoffs + xoffsets[x];
++					const UINT8 pix = ((pSrc[bit >> 3] >> (8 - count - (bit & 7))) & mask) << left;
++					dp[x] = g ? (dp[x] | pix) : pix;
++				}
++			}
++		}
++	}
++}
++
++#ifdef GFX_SHARE_WORK
++struct GfxDecodeThread { const GfxDecodeWork *work; INT32 first, num; pthread_t thread; bool started; };
++
++static void *GfxDecodeThreadRun(void *p)
++{
++	GfxDecodeThread *t = (GfxDecodeThread*)p;
++	GfxDecodePart(t->work, t->first, t->num);
++	return NULL;
++}
++#endif
++
++static bool GfxDecodeFast(INT32 first, INT32 num, INT32 numPlanes, INT32 xSize, INT32 ySize, const INT32 *planeoffsets, const INT32 *xoffsets, const INT32 *yoffsets, INT32 modulo, const UINT8 *pSrc, UINT8 *pDest)
++{
++	INT32 group[8], count[8], groups = 0;
++	INT32 maxp = 0, maxx = 0, maxy = 0;
++
++	if (num <= 0 || first < 0 || modulo < 0 || xSize <= 0 || ySize <= 0 || numPlanes < 1 || numPlanes > 8) return false;
++
++	for (INT32 i = 0; i < numPlanes; i++) {
++		if (planeoffsets[i] < 0) return false;
++		if (planeoffsets[i] > maxp) maxp = planeoffsets[i];
++		if (i && planeoffsets[i] == planeoffsets[i - 1] + 1) count[groups - 1]++;
++		else { group[groups] = i; count[groups++] = 1; }
++	}
++	for (INT32 i = 0; i < xSize; i++) {
++		if (xoffsets[i] < 0) return false;
++		if (xoffsets[i] > maxx) maxx = xoffsets[i];
++	}
++	for (INT32 i = 0; i < ySize; i++) {
++		if (yoffsets[i] < 0) return false;
++		if (yoffsets[i] > maxy) maxy = yoffsets[i];
++	}
++
++	// decoding in place depends on the order the pixels are done in
++	const INT64 last = (((INT64)(first + num - 1) * modulo) + maxp + maxx + maxy) >> 3;
++	if (last >= 0x10000000) return false;
++	if (pSrc < pDest + ((INT64)(first + num) * xSize * ySize) && pDest <= pSrc + last) return false;
++
++	INT32 back = 0;
++	INT32 run = GfxRowRun(xoffsets, xSize, 1);
++	if (run == 0 && (run = GfxRowRun(xoffsets, xSize, -1)) != 0) back = 1;
++
++	if (run != 8 && groups * (run ? 4 : 1) < numPlanes) {
++		// every group of planes has to stay inside one byte
++		bool ok = (modulo & 7) == 0;
++
++		for (INT32 y = 0; ok && y < ySize; y++)
++			if (yoffsets[y] & 7) ok = false;
++		for (INT32 g = 0; ok && g < groups; g++)
++			for (INT32 x = 0; ok && x < xSize; x++)
++				if (((planeoffsets[group[g]] + xoffsets[x]) & 7) + count[g] > 8) ok = false;
++
++		if (ok) run = 1;
++	}
++
++	if (run == 0) return false;
++	if (GfxSpread4[0][1] == 0) GfxSpreadInit();
++
++	GfxDecodeWork w = { numPlanes, xSize, ySize, planeoffsets, xoffsets, yoffsets, modulo, pSrc, pDest, run, back, groups, group, count };
++
++#ifdef GFX_SHARE_WORK
++	// the cores share it if it is a lot
++	if ((INT64)num * xSize * ySize >= 0x200000) {
++		GfxDecodeThread t[4];
++		INT32 parts = (INT32)sysconf(_SC_NPROCESSORS_ONLN);
++		if (parts > 4) parts = 4;
++
++		if (parts > 1 && num >= parts) {
++			for (INT32 i = 0; i < parts; i++) {
++				t[i].work = &w;
++				t[i].first = first + (INT32)((INT64)num * i / parts);
++				t[i].num = first + (INT32)((INT64)num * (i + 1) / parts) - t[i].first;
++				// the last part, and any part that gets no thread, is done here
++				t[i].started = (i < parts - 1) && pthread_create(&t[i].thread, NULL, GfxDecodeThreadRun, &t[i]) == 0;
++			}
++			for (INT32 i = 0; i < parts; i++) if (!t[i].started) GfxDecodePart(&w, t[i].first, t[i].num);
++			for (INT32 i = 0; i < parts; i++) if (t[i].started) pthread_join(t[i].thread, NULL);
++			return true;
++		}
++	}
++#endif
++	GfxDecodePart(&w, first, num);
++	return true;
++}
++
+ void GfxDecode(INT32 num, INT32 numPlanes, INT32 xSize, INT32 ySize, INT32 planeoffsets[], INT32 xoffsets[], INT32 yoffsets[], INT32 modulo, UINT8 *pSrc, UINT8 *pDest)
+ {
+ 	INT32 c;
+ 
++	if (GfxDecodeFast(0, num, numPlanes, xSize, ySize, planeoffsets, xoffsets, yoffsets, modulo, pSrc, pDest)) return;
++
+ 	for (c = 0; c < num; c++) {
+ 		INT32 plane, x, y;
+ 
+@@ -440,6 +642,8 @@ void GfxDecodeSingle(INT32 which, INT32 numPlanes, INT32 xSize, INT32 ySize, INT
+ {
+ 	INT32 plane, x, y;
+ 
++	if (GfxDecodeFast(which, 1, numPlanes, xSize, ySize, planeoffsets, xoffsets, yoffsets, modulo, pSrc, pDest)) return;
++
+ 	UINT8 *dp = pDest + (which * xSize * ySize);
+ 	memset(dp, 0, xSize * ySize);
+ 

@@ -1,0 +1,217 @@
+Loading a state draws only the tiles that changed
+
+Netplay reads a state back whenever the other side's buttons came late, and tilemap_reset() then had every tile of
+every tilemap drawn again. In games with large maps that one frame took far longer than a frame may take.
+
+- src/tilemap.c remembers what each tile was drawn from: the address and a sum of its pens, the palette, flags,
+  priority, skip and transparent pen. After a load every tile is still looked at, but it is drawn only when one of
+  these is different. The memory for it is taken at the first load, so a game that never loads a state pays nothing.
+- The pens are compared by their contents, not only by their address, because games with characters in RAM change
+  them in place. A tile used many times over is summed once per walk.
+- The version string is hb20. The states have the same size and layout as in hb19; only the fingerprint of the build
+  in them changes.
+
+The first frame after a load on an RK3568, hb19 -> hb20: rungun 31.2 -> 6.0 ms, popnpop 20.5 -> 9.5,
+cbombers 19.7 -> 10.9, superchs 17.9 -> 10.8, groundfx 16.6 -> 9.1, dblaxle 15.9 -> 10.3, finalap2 12.1 -> 8.6.
+239 games were run next to hb19, with states loaded in between: the pictures and the sound are the same.
+
+diff --git a/src/mame2003/mame2003.c b/src/mame2003/mame2003.c
+index 6b17bff..a563f64 100644
+--- a/src/mame2003/mame2003.c
++++ b/src/mame2003/mame2003.c
+@@ -178,9 +178,9 @@ void retro_get_system_info(struct retro_system_info *info)
+ #define GIT_VERSION ""
+ #endif
+ #ifdef __ANDROID__	/* another build: a state brings only a part of the timers across (see timer.c) */
+-  info->library_version = GIT_VERSION "-hb19 Android";
++  info->library_version = GIT_VERSION "-hb20 Android";
+ #else
+-  info->library_version = GIT_VERSION "-hb19";
++  info->library_version = GIT_VERSION "-hb20";
+ #endif
+   info->valid_extensions = "zip";
+   info->need_fullpath = true;
+diff --git a/src/tilemap.c b/src/tilemap.c
+index 01a17e4..2f53084 100644
+--- a/src/tilemap.c
++++ b/src/tilemap.c
+@@ -92,9 +92,24 @@ struct tilemap
+ 	UINT32 transparency_bitmap_pitch_row;
+ 	UINT8 *transparency_data, **transparency_data_row;
+ 
++	/* what each tile in the pixmap was drawn from: there from the first state loaded on, see update_tile_info */
++	struct drawn_tile *drawn;
++	UINT32 drawn_since;
++
+ 	struct tilemap *next; /* resource tracking */
+ };
+ 
++struct drawn_tile
++{
++	const UINT8 *pen_data;
++	const pen_t *pal_data;
++	UINT64 pens;			/* a sum of the pens themselves: a character in RAM changes where it is */
++	UINT32 flags, priority;
++	int skip, transparent_pen;
++	UINT32 since;			/* drawn_since when it was drawn, 0 = never */
++	UINT8 code;				/* what draw_tile said */
++};
++
+ struct mame_bitmap *		priority_bitmap;
+ UINT32					priority_bitmap_pitch_line;
+ UINT32					priority_bitmap_pitch_row;
+@@ -212,6 +227,7 @@ void tilemap_set_transmask( struct tilemap *tilemap, int which, UINT32 fgmask, U
+ 	{
+ 		tilemap->fgmask[which] = fgmask;
+ 		tilemap->bgmask[which] = bgmask;
++		tilemap->drawn_since++;
+ 		tilemap_mark_all_tiles_dirty( tilemap );
+ 	}
+ }
+@@ -1589,6 +1605,17 @@ static INLINE tilemap_draw_func pick_draw_func( struct mame_bitmap *dest )
+ 
+ static void tilemap_reset(void)
+ {
++	struct tilemap *tilemap;
++
++	/* netplay loads a state for every button that comes late, and drawing all the tiles again took longer than the frame.
++	   All of them are looked at again, but only the ones that come out different are drawn */
++	for (tilemap = first_tilemap; tilemap; tilemap = tilemap->next)
++		if (!tilemap->drawn)
++		{
++			tilemap->drawn = calloc(tilemap->num_tiles, sizeof(struct drawn_tile));
++			tilemap->drawn_since = 1;
++		}
++
+ 	tilemap_mark_all_tiles_dirty(ALL_TILEMAPS);
+ }
+ 
+@@ -1737,6 +1764,7 @@ void tilemap_dispose( struct tilemap *tilemap )
+ 	free( tilemap->cached_rowscroll );
+ 	free( tilemap->logical_colscroll );
+ 	free( tilemap->cached_colscroll );
++	free( tilemap->drawn );
+ 	free( tilemap->transparency_data );
+ 	free( tilemap->transparency_data_row );
+ 	bitmap_free( tilemap->transparency_bitmap );
+@@ -1847,6 +1875,63 @@ void tilemap_mark_all_tiles_dirty( struct tilemap *tilemap )
+ 
+ /***********************************************************************************/
+ 
++static UINT32 tile_walk;	/* one more for every walk over a tilemap: the pens don't change during one */
++
++static UINT64 bytes_sum( UINT64 sum, const UINT8 *bytes, UINT32 length )
++{
++	UINT64 eight;
++
++	for( ; length>=8; length-=8, bytes+=8 )
++	{
++		memcpy( &eight, bytes, 8 );
++		sum = (sum ^ eight) * 0x9e3779b97f4a7c15ULL;
++		sum ^= sum>>32;
++	}
++	for( ; length!=0; length-- )
++	{
++		sum = (sum ^ *bytes++) * 0x9e3779b97f4a7c15ULL;
++		sum ^= sum>>32;
++	}
++	return sum;
++}
++
++static UINT64 tile_pens( const struct tilemap *tilemap, UINT32 flags )
++{
++	/* most of a map is a few tiles over and over */
++	static struct { const UINT8 *pens; UINT32 walk, bpp4; int skip; UINT64 sum; } seen[256];
++	const UINT8 *pens = tile_info.pen_data;
++	UINT32 width = tilemap->cached_tile_width;
++	UINT32 height = tilemap->cached_tile_height;
++	UINT32 pitch = width + tile_info.skip;
++	UINT32 bpp4 = flags&TILE_4BPP;
++	UINT32 slot = (UINT32)(((UINT64)(size_t)pens * 0x9e3779b97f4a7c15ULL) >> 56);
++	UINT64 sum = 0;
++	UINT32 y;
++
++	if( seen[slot].walk == tile_walk && seen[slot].pens == pens && seen[slot].bpp4 == bpp4 && seen[slot].skip == tile_info.skip )
++		sum = seen[slot].sum;
++	else
++	{
++		if( bpp4 )
++		{
++			width /= 2;
++			pitch /= 2;
++		}
++		for( y=height; y!=0; y--, pens+=pitch )
++			sum = bytes_sum( sum, pens, width );
++
++		seen[slot].pens = tile_info.pen_data;
++		seen[slot].walk = tile_walk;
++		seen[slot].bpp4 = bpp4;
++		seen[slot].skip = tile_info.skip;
++		seen[slot].sum = sum;
++	}
++
++	if( (tilemap->type & TILEMAP_BITMASK) && !(flags&TILE_IGNORE_TRANSPARENCY) )
++		sum = bytes_sum( sum, tile_info.mask_data, (tilemap->cached_tile_width * height + 7) / 8 );
++	return sum;
++}
++
+ static void update_tile_info( struct tilemap *tilemap, UINT32 cached_indx, UINT32 col, UINT32 row )
+ {
+ 	UINT32 x0;
+@@ -1863,7 +1948,30 @@ profiler_mark(PROFILER_TILEMAP_UPDATE);
+ 	x0 = tilemap->cached_tile_width*col;
+ 	y0 = tilemap->cached_tile_height*row;
+ 
+-	tilemap->transparency_data[cached_indx] = tilemap->draw_tile(tilemap,x0,y0,flags );
++	if( tilemap->drawn )
++	{
++		struct drawn_tile *drawn = &tilemap->drawn[cached_indx];
++		UINT64 pens = tile_pens( tilemap, flags );
++
++		if( drawn->since != tilemap->drawn_since || drawn->pens != pens ||
++			drawn->pen_data != tile_info.pen_data || drawn->pal_data != tile_info.pal_data ||
++			drawn->flags != flags || drawn->priority != tile_info.priority ||
++			drawn->skip != tile_info.skip || drawn->transparent_pen != tilemap->transparent_pen )
++		{
++			drawn->since = tilemap->drawn_since;
++			drawn->pens = pens;
++			drawn->pen_data = tile_info.pen_data;
++			drawn->pal_data = tile_info.pal_data;
++			drawn->flags = flags;
++			drawn->priority = tile_info.priority;
++			drawn->skip = tile_info.skip;
++			drawn->transparent_pen = tilemap->transparent_pen;
++			drawn->code = tilemap->draw_tile(tilemap,x0,y0,flags );
++		}
++		tilemap->transparency_data[cached_indx] = drawn->code;
++	}
++	else
++		tilemap->transparency_data[cached_indx] = tilemap->draw_tile(tilemap,x0,y0,flags );
+ 
+ profiler_mark(PROFILER_END);
+ }
+@@ -1886,6 +1994,7 @@ profiler_mark(PROFILER_TILEMAP_DRAW);
+ 
+ 		memset( &tile_info, 0x00, sizeof(tile_info) ); /* initialize defaults */
+ 		tile_info.user_data = tilemap->user_data;
++		tile_walk++;
+ 
+ 		/* walk over cached rows/cols (better to walk screen coords) */
+ 		for( row=0; row<tilemap->num_cached_rows; row++ )
+@@ -1915,6 +2024,8 @@ struct mame_bitmap *tilemap_get_transparency_bitmap( struct tilemap * tilemap )
+ 
+ UINT8 *tilemap_get_transparency_data( struct tilemap * tilemap ) /***/
+ {
++	/* asked for by who draws in the pixmap (K056832's lines): what is there is not the tiles' any more */
++	tilemap->drawn_since++;
+ 	return tilemap->transparency_data;
+ }
+ 
+@@ -2102,6 +2213,7 @@ profiler_mark(PROFILER_TILEMAP_DRAW);
+ 		/* initialize defaults */
+ 		memset( &tile_info, 0x00, sizeof(tile_info) );
+ 		tile_info.user_data = tilemap->user_data;
++		tile_walk++;
+ 
+ 		/* if the whole map is dirty, mark it as such */
+ 		if (tilemap->all_tiles_dirty)

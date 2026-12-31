@@ -1,0 +1,38 @@
+Brute Force: the coins of players 2 and 3 were swapped
+
+A coin of the second pad went to the third player (Snake), so its START button did nothing, and the other way round.
+Checked: with a coin of pad 2 the credits appear under SNAKE, now under BUZZ.
+The version string is hb22.
+
+diff --git a/src/drivers/ataxx.c b/src/drivers/ataxx.c
+index 3200e2a..369f46d 100644
+--- a/src/drivers/ataxx.c
++++ b/src/drivers/ataxx.c
+@@ -255,9 +255,9 @@ INPUT_PORTS_END
+ INPUT_PORTS_START( brutforc )
+ 	PORT_START		/* 0xF6 */
+     PORT_BIT( 0x01, IP_ACTIVE_LOW, IPT_UNUSED )
+-	PORT_BIT_IMPULSE( 0x02, IP_ACTIVE_HIGH, IPT_COIN2, 1 )
++	PORT_BIT_IMPULSE( 0x02, IP_ACTIVE_HIGH, IPT_COIN3, 1 )
+     PORT_BIT_IMPULSE( 0x04, IP_ACTIVE_HIGH, IPT_COIN1, 1 )
+-    PORT_BIT_IMPULSE( 0x08, IP_ACTIVE_HIGH, IPT_COIN3, 1 )
++    PORT_BIT_IMPULSE( 0x08, IP_ACTIVE_HIGH, IPT_COIN2, 1 )
+     PORT_BIT( 0x70, IP_ACTIVE_LOW, IPT_UNUSED )
+     PORT_SERVICE_NO_TOGGLE( 0x80, IP_ACTIVE_LOW )
+ 
+diff --git a/src/mame2003/mame2003.c b/src/mame2003/mame2003.c
+index 5b2b2e9..ccff91b 100644
+--- a/src/mame2003/mame2003.c
++++ b/src/mame2003/mame2003.c
+@@ -178,9 +178,9 @@ void retro_get_system_info(struct retro_system_info *info)
+ #define GIT_VERSION ""
+ #endif
+ #ifdef __ANDROID__	/* another build: a state brings only a part of the timers across (see timer.c) */
+-  info->library_version = GIT_VERSION "-hb21 Android";
++  info->library_version = GIT_VERSION "-hb22 Android";
+ #else
+-  info->library_version = GIT_VERSION "-hb21";
++  info->library_version = GIT_VERSION "-hb22";
+ #endif
+   info->valid_extensions = "zip";
+   info->need_fullpath = true;

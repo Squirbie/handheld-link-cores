@@ -1,0 +1,210 @@
+The second pad works in games where two players take turns at one set of controls
+
+As an upright cabinet such a game reads only the first set of controls, also when it is the second player's turn. On a
+handheld of one's own the second player could only watch.
+ - A game that has a switch for it gets two sets of controls by default: jailbrek, mx5000, polaris, and "Cabinet" of the
+   CPS1 games ghouls, strider and willow with their other sets.
+ - For the 40 games in share_panel_table.h the directions and buttons of pad 2 are added to those of pad 1. Coin and start
+   stay apart, and so do L3 and R3, which open menus of the emulator. While pad 1 holds a direction, the opposite one of
+   pad 2 is left out. Nothing is kept from frame to frame, so the states don't change.
+
+diff --git a/src/drivers/8080bw_drivers.c b/src/drivers/8080bw_drivers.c
+index 053595c..e890108 100644
+--- a/src/drivers/8080bw_drivers.c
++++ b/src/drivers/8080bw_drivers.c
+@@ -2216,7 +2216,7 @@ INPUT_PORTS_START( polaris )
+ 	/* 0x04 should be Cabinet - Upright/Cocktail,
+ 	   but until the coctail hack is changed,
+ 	   this will have to do. */
+-	PORT_DIPNAME( 0x04, 0x00, "Number of Controls" )
++	PORT_DIPNAME( 0x04, 0x04, "Number of Controls" )
+ 	PORT_DIPSETTING(    0x00, "1" )
+ 	PORT_DIPSETTING(    0x04, "2" )
+ 	PORT_DIPNAME( 0x08, 0x00, "Invincible Test" )
+diff --git a/src/drivers/cps1.c b/src/drivers/cps1.c
+index c08036b..0f53f4e 100644
+--- a/src/drivers/cps1.c
++++ b/src/drivers/cps1.c
+@@ -608,7 +608,7 @@ INPUT_PORTS_START( ghouls )
+ 
+ 	PORT_START      /* DSWA */
+ 	CPS1_COINAGE_1
+-	PORT_DIPNAME( 0xc0, 0xc0, DEF_STR( Cabinet ) )
++	PORT_DIPNAME( 0xc0, 0x80, DEF_STR( Cabinet ) )
+ 	PORT_DIPSETTING(    0xc0, "Upright 1 Player" )
+ 	PORT_DIPSETTING(    0x80, "Upright 2 Players" )
+ /*	PORT_DIPSETTING(    0x40, DEF_STR( Cocktail ) )*/
+@@ -690,7 +690,7 @@ INPUT_PORTS_START( ghoulsu )
+ 
+ 	PORT_START      /* DSWA */
+ 	CPS1_COINAGE_1
+-	PORT_DIPNAME( 0xc0, 0xc0, DEF_STR( Cabinet ) )
++	PORT_DIPNAME( 0xc0, 0x80, DEF_STR( Cabinet ) )
+ 	PORT_DIPSETTING(    0xc0, "Upright 1 Player" )
+ 	PORT_DIPSETTING(    0x80, "Upright 2 Players" )
+ /*	PORT_DIPSETTING(    0x40, DEF_STR( Cocktail ) )*/
+@@ -771,7 +771,7 @@ INPUT_PORTS_START( daimakai )
+ 
+ 	PORT_START      /* DSWA */
+ 	CPS1_COINAGE_1
+-	PORT_DIPNAME( 0xc0, 0xc0, DEF_STR( Cabinet ) )
++	PORT_DIPNAME( 0xc0, 0x80, DEF_STR( Cabinet ) )
+ 	PORT_DIPSETTING(    0xc0, "Upright 1 Player" )
+ 	PORT_DIPSETTING(    0x80, "Upright 2 Players" )
+ /*	PORT_DIPSETTING(    0x40, DEF_STR( Cocktail ) )*/
+@@ -852,7 +852,7 @@ INPUT_PORTS_START( strider )
+ 
+ 	PORT_START      /* DSWA */
+ 	CPS1_COINAGE_1
+-	PORT_DIPNAME( 0xc0, 0xc0, DEF_STR( Cabinet ) )
++	PORT_DIPNAME( 0xc0, 0x80, DEF_STR( Cabinet ) )
+ 	PORT_DIPSETTING(    0xc0, "Upright 1 Player" )
+ 	PORT_DIPSETTING(    0x80, "Upright 2 Players" )
+ /*	PORT_DIPSETTING(    0x40, DEF_STR( Cocktail ) )*/
+@@ -936,7 +936,7 @@ INPUT_PORTS_START( stridrua )
+ 
+ 	PORT_START      /* DSWA */
+ 	CPS1_COINAGE_1
+-	PORT_DIPNAME( 0xc0, 0xc0, DEF_STR( Cabinet ) )
++	PORT_DIPNAME( 0xc0, 0x80, DEF_STR( Cabinet ) )
+ 	PORT_DIPSETTING(    0xc0, "Upright 1 Player" )
+ 	PORT_DIPSETTING(    0x80, "Upright 2 Players" )
+ /*	PORT_DIPSETTING(    0x40, DEF_STR( Cocktail ) )*/
+@@ -1107,7 +1107,7 @@ INPUT_PORTS_START( willow )
+ 	CPS1_COINAGE_3
+ 	/* According to the manual, ALL bits 0 to 5 must be ON to have
+ 	   "2 Coins/1 Credit (1 to continue)" for both coin slots */
+-	PORT_DIPNAME( 0xc0, 0xc0, DEF_STR( Cabinet ) )
++	PORT_DIPNAME( 0xc0, 0x80, DEF_STR( Cabinet ) )
+ 	PORT_DIPSETTING(    0xc0, "Upright 1 Player" )
+ 	PORT_DIPSETTING(    0x80, "Upright 2 Players" )
+ /*	PORT_DIPSETTING(    0x40, DEF_STR( Cocktail ) )*/
+diff --git a/src/drivers/flkatck.c b/src/drivers/flkatck.c
+index 598b442..8ff179f 100644
+--- a/src/drivers/flkatck.c
++++ b/src/drivers/flkatck.c
+@@ -199,7 +199,7 @@ INPUT_PORTS_START( flkatck )
+ 	PORT_DIPNAME( 0x01, 0x01, DEF_STR( Flip_Screen ) )
+ 	PORT_DIPSETTING(	0x01, DEF_STR( Off ) )
+ 	PORT_DIPSETTING(	0x00, DEF_STR( On ) )
+-	PORT_DIPNAME( 0x02, 0x02, "Upright Controls" )
++	PORT_DIPNAME( 0x02, 0x00, "Upright Controls" )
+ 	PORT_DIPSETTING(	0x02, "Single" )
+ 	PORT_DIPSETTING(	0x00, "Dual" )
+ 	PORT_SERVICE( 0x04, IP_ACTIVE_LOW )
+diff --git a/src/drivers/jailbrek.c b/src/drivers/jailbrek.c
+index 8bd4d49..abf7904 100644
+--- a/src/drivers/jailbrek.c
++++ b/src/drivers/jailbrek.c
+@@ -201,7 +201,7 @@ INPUT_PORTS_START( jailbrek )
+ 	PORT_DIPNAME( 0x01, 0x01, DEF_STR( Flip_Screen ) )
+ 	PORT_DIPSETTING(	0x01, DEF_STR( Off ) )
+ 	PORT_DIPSETTING(	0x00, DEF_STR( On ) )
+-	PORT_DIPNAME( 0x02, 0x02, "Upright Controls" )
++	PORT_DIPNAME( 0x02, 0x00, "Upright Controls" )
+ 	PORT_DIPSETTING(    0x02, "Single" )
+ 	PORT_DIPSETTING(    0x00, "Dual" )
+ 	PORT_BIT( 0x0c, IP_ACTIVE_LOW, IPT_UNUSED )
+diff --git a/src/mame2003/mame2003.c b/src/mame2003/mame2003.c
+index ad1223c..1cf71b7 100644
+--- a/src/mame2003/mame2003.c
++++ b/src/mame2003/mame2003.c
+@@ -55,6 +55,13 @@ retro_environment_t                        environ_cb         = NULL;
+ retro_video_refresh_t                      video_cb           = NULL;
+ static retro_input_poll_t                  poll_cb            = NULL;
+ static retro_input_state_t                 input_cb           = NULL;
++static retro_input_state_t                 frontend_input_cb  = NULL;
++/* cabinets with one set of controls, on which two players take turns: pad 2 works too */
++#include "share_panel.h"
++static int16_t shared_input_state(unsigned port, unsigned device, unsigned index, unsigned id)
++{
++  return share_panel_mix(frontend_input_cb, port, device, index, id, frontend_input_cb(port, device, index, id));
++}
+ static retro_audio_sample_batch_t          audio_batch_cb     = NULL;
+ retro_set_led_state_t                      led_state_cb       = NULL;
+ struct retro_audio_buffer_status_callback  buf_status_cb;
+@@ -277,6 +284,7 @@ bool retro_load_game(const struct retro_game_info *game)
+     if ( strcasecmp(driver_lookup, needle->name) == 0 )
+     {
+       log_cb(RETRO_LOG_INFO, LOGPRE "Driver index counter: %d. Matched game driver: %s\n",  driverIndex, needle->name);
++      share_panel_find(needle->name);
+       game_driver = needle;
+       options.romset_filename_noext = driver_lookup;
+       break;
+@@ -770,7 +778,7 @@ void retro_set_video_refresh(retro_video_refresh_t cb) { video_cb = cb; }
+ void retro_set_audio_sample(retro_audio_sample_t cb) { }
+ void retro_set_audio_sample_batch(retro_audio_sample_batch_t cb) { audio_batch_cb = cb; }
+ void retro_set_input_poll(retro_input_poll_t cb) { poll_cb = cb; }
+-void retro_set_input_state(retro_input_state_t cb) { input_cb = cb; }
++void retro_set_input_state(retro_input_state_t cb) { frontend_input_cb = cb; input_cb = shared_input_state; }
+ 
+ 
+ /******************************************************************************
+diff --git a/src/mame2003/share_panel.h b/src/mame2003/share_panel.h
+new file mode 100644
+index 0000000..4b655fe
+--- /dev/null
++++ b/src/mame2003/share_panel.h
+@@ -0,0 +1,52 @@
++/* share_panel.h: a cabinet with one set of controls, on which two players take turns.
++ * Set up as an upright, such a game reads only the first set of controls, also when it is the second player's turn. On a
++ * handheld of one's own, or with a second pad, the second player could only watch. For the games in share_panel_table.h the
++ * directions and buttons of pad 2 are therefore added to those of pad 1, as if both stood at the same cabinet. Coin and
++ * start stay apart, and so do L3 and R3, which open menus of the emulator. (A game that has a switch for two sets of controls gets that switch instead and isn't in the table.)
++ * Only the buttons pressed now count; nothing is kept, so states, rewind and netplay need nothing more. */
++#ifndef SHARE_PANEL_H
++#define SHARE_PANEL_H
++#include <stdint.h>
++#include <string.h>
++static const char *const share_panel_tab[] = {
++#include "share_panel_table.h"
++   0
++};
++static int share_panel_on;
++static void share_panel_find(const char *set)
++{
++   size_t n = set ? strlen(set) : 0; int i; const char *w;
++   share_panel_on = 0;
++   if (!n)
++      return;
++   for (i = 0; share_panel_tab[i]; i++)
++      for (w = share_panel_tab[i]; *w; w += strcspn(w, " "), w += strspn(w, " "))
++         if (strcspn(w, " ") == n && !strncmp(w, set, n)) {
++            share_panel_on = 1;
++            return;
++         }
++}
++/* v = what the frontend says for pad 1 */
++static int16_t share_panel_mix(retro_input_state_t fe, unsigned port, unsigned device, unsigned index, unsigned id, int16_t v)
++{
++   const int apart = 1 << RETRO_DEVICE_ID_JOYPAD_SELECT | 1 << RETRO_DEVICE_ID_JOYPAD_START | 1 << RETRO_DEVICE_ID_JOYPAD_L3 | 1 << RETRO_DEVICE_ID_JOYPAD_R3;
++   int16_t w;
++   if (!share_panel_on || port)
++      return v;
++   switch (device & RETRO_DEVICE_MASK) {
++      case RETRO_DEVICE_JOYPAD:
++         /* one stick can't point left and right at once: while pad 1 holds a direction, the opposite one of pad 2 is left out */
++         if (id == RETRO_DEVICE_ID_JOYPAD_MASK)
++            return (int16_t)(v | (fe(1, RETRO_DEVICE_JOYPAD, index, id) & ~apart & ~((v & 0x50) << 1 | (v & 0xa0) >> 1)));
++         if (v || (id < 16 && (apart >> id & 1)))
++            return v;
++         if (id >= RETRO_DEVICE_ID_JOYPAD_UP && id <= RETRO_DEVICE_ID_JOYPAD_RIGHT && fe(0, RETRO_DEVICE_JOYPAD, index, id ^ 1))
++            return 0;
++         return fe(1, RETRO_DEVICE_JOYPAD, index, id);
++      case RETRO_DEVICE_ANALOG:
++         w = fe(1, RETRO_DEVICE_ANALOG, index, id);
++         return (w < 0 ? -(int)w : w) > (v < 0 ? -(int)v : v) ? w : v;
++   }
++   return v;
++}
++#endif
+diff --git a/src/mame2003/share_panel_table.h b/src/mame2003/share_panel_table.h
+new file mode 100644
+index 0000000..02bd330
+--- /dev/null
++++ b/src/mame2003/share_panel_table.h
+@@ -0,0 +1,4 @@
++/* one set of controls, players take turns */
++"halleys reikaids aso kyros drtoppel exzisus noboranb peekaboo raimais blkdrgnk chplft diamond cobracom pushman avspirit genpeitd mightybj",
++/* Data East cassettes */
++"cadanglr castfant cfghtice cgraplop chwy clapapa clocknch cmanhat cmissnx cnightst coozumou cppicf cprobowl cprogolf cptennis cscrtry csdtenis cskater csuperas cterrani ctisland ctornado czeroize",

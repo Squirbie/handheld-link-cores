@@ -8,13 +8,13 @@
 
 | | |
 |---|---|
-| 코어 파일 | `fceumm_libretro.so` (리눅스 aarch64, 4,262,168 바이트, strip 안 한 파일) |
-| 판 | 코어가 알리는 판 `(SVN)-63643ba-hb6` (코어 이름 `FCEUmm`) |
-| md5 | `43fb3729cbae0d9b6f533c890b9ccb5c` |
-| sha256 | `88ecc5107edbfad9904b4389c0a39526b1816eae61c2c044ab5477a6b51cee70` |
+| 코어 파일 | `fceumm_libretro.so` (리눅스 aarch64, 4,262,424 바이트, strip 안 한 파일) |
+| 판 | 코어가 알리는 판 `(SVN)-63643ba-hb11` (코어 이름 `FCEUmm`) |
+| md5 | `d7575136a248d017686db2e7136348ba` |
+| sha256 | `a6bf8d695a30bedcfdb65f41cee123e39552675aa288e79091bc8acc6dc8aa7a` |
 | 원본 | [libretro/libretro-fceumm](https://github.com/libretro/libretro-fceumm) `63643ba` ("Remove FCEUD_SoundToggle", 2024-01-25). 시험한 기기에 든 순정 FCEUmm 도 같은 커밋이에요 |
 | 라이선스 | GPL-2.0-or-later (GPL 2.0 이상) |
-| 시험한 기기 | Anbernic RG35XX Pro · KNULLI 에서 `hb5` 로 시험했어요. `hb6` 은 상태 저장 검사를 하나 더한 판이고, 아직 PC 에서만 시험했어요(아래 참고) |
+| 시험한 기기 | Anbernic RG35XX Pro · KNULLI 에서 `hb5` 로 시험했고, `hb6`, `hb8`, `hb11` 로는 넷플레이 게임을 하나씩 해 봤어요. `hb7` 과 `hb8` 은 `hb6` 에서 넣은 상태 검사를 한 군데씩 고친 판이고, `hb10` 은 상태에 값을 더 담아요. 무엇을 어디서 시험했는지는 아래에 적었어요 |
 
 ## 무엇을 하나
 
@@ -57,9 +57,35 @@
 - **결과.** 가진 게임에서 매퍼마다 하나 이상과 디스크 시스템 게임 전부, 모두 84개를 `hb5` 와 나란히 900프레임씩 돌리면서 5프레임마다 저장하고 불러왔어요. 화면과 소리가 모든 프레임에서 같았어요. 게임마다 세 시점에서 상태를 14가지 길이로 잘라 줘 봤는데 모두 거절했고, 게임은 아무 일 없이 이어졌어요. `hb3` 로 저장한 상태도 그대로 열려요.
 - 이 시험은 가상 머신(aarch64 리눅스)에서 했어요. 게임기에서는 RG35XX Pro 두 대에 `hb6` 을 넣어 두 사람 게임 하나를 넷플레이로 해 봤어요(2026-12-29). 부품 파일(.o) 322개 가운데 `hb5` 와 다른 것은 검사가 들어간 둘(`src/state.o` · `libretro/libretro.o`)뿐이에요. 상태의 꼴은 그대로라서 `hb5` 와 `hb6` 은 서로의 상태를 열 수 있어요.
 
+### 매퍼 14 게임의 옛 상태가 다시 열려요 (hb7, 2026-12-30)
+
+- **뭐가 문제였나.** `hb6` 의 검사는 값이 하나라도 빠진 상태를 거절해요. 그런데 매퍼 14 의 작업용 램 8KB 는 `hb1` 에서야 생겼기 때문에, 순정 코어로 저장한 상태에는 그 값이 없어요. `hb5` 는 그런 상태를 열어 그대로 이어 갔는데 `hb6` 은 거절했어요. 저희가 가진 게임에서는 'Downtown Nekketsu Monogatari' 와 'Downtown Special' 의 한글화 롬 둘이 그랬어요.
+- **고친 것.** 옛 판이 저장하지 않던 값이 무엇인지 매퍼가 검사에 알려 줄 수 있게 했어요. 매퍼 14 는 작업용 램을 그렇게 알려 줘요. 다른 게임에서는 검사가 `hb6` 과 똑같고, 잘린 상태는 여전히 거절해요.
+- **결과.** 패미컴 · 디스크 시스템 게임 300개를 `hb5` 와 나란히 돌려 보니 화면과 소리가 모든 프레임에서 같았어요. 순정 코어와 `hb1` · `hb3` · `hb5` 로 저장한 상태가 모두 열렸어요. 게임마다 잘라 낸 상태 아홉 가지와 빈 상태를 줘 봤는데 모두 거절했어요.
+- 이 시험은 가상 머신(aarch64 리눅스)에서 했어요. 게임기에서는 RG35XX Pro 한 대로 이 롬의 상태를 저장하고 불러오는 것만 해 봤어요(2026-12-30). 상태의 꼴은 그대로라서 `hb5` · `hb6` · `hb7` 은 서로의 상태를 열 수 있어요.
+
+### 새 FCEUmm 의 상태도 열려요 (hb8, 2026-12-31)
+
+- **뭐가 문제였나.** 요즘 FCEUmm 은 값 두 개(`FAC3` · `TBTG`)를 더 저장해서 상태가 32바이트 커요. 이 코어는 자기 것보다 큰 상태를 모두 거절했어요. 넷플레이에서는 나중에 들어온 쪽이 하던 게임을 상태로 건네받기 때문에, 방장이 요즘 순정 코어를 쓰면 이 코어로는 들어갈 수 없었어요.
+- **고친 것.** 크기 제한을 없앴어요. 값은 이름으로 찾으니 모르는 둘은 건너뛰고, 잘렸거나 깨진 상태는 `hb6` 에서 넣은 검사가 여전히 거절해요.
+- **결과.** 매퍼가 서로 다른 게임 13개를 2026년 12월에 나온 순정 FCEUmm 과 견줬어요. 두 코어가 서로의 상태를 모두 열었어요. 순정 코어의 상태를 양쪽에서 열고 1분 가까이 버튼을 누른 뒤 다시 저장해 보니, 소리 거르개 값 둘(`FAC1` · `FAC2`)만 빼고 같은 이름의 값이 모두 같았어요. `hb7` 과는 화면과 소리가 모든 프레임에서 같았어요.
+- 이 시험은 가상 머신(aarch64 리눅스)에서 했어요.
+
+### 다시 돌린 프레임도 똑같이 끝나요 (hb10, 2026-12-31)
+
+- **뭐가 문제였나.** 넷플레이는 상대의 버튼이 늦게 오면 몇 프레임 앞으로 돌아가 다시 돌려요. 그러려면 다음에 무슨 일이 일어날지 정하는 값이 상태에 모두 들어 있어야 해요. 그런데 소리 칩의 값 몇 개가 빠져 있었어요. DMC 채널이 읽어 두고 아직 내지 않은 바이트, 디스크 시스템 소리 칩의 시계, VRC6 톱니파의 높이, 그리고 다시 시작하라는 명령만 받고 아직 시작하지 않은 봉투와 스윕이에요. MMC1 은 마지막 초기화 쓰기가 언제였는지 잊었고, 매퍼 165 는 상태를 연 뒤 그림 뱅크를 일부만 되돌렸어요. 게임 306개를 아무 버튼이나 누르며 돌리다가 앞으로 돌아가 같은 프레임을 다시 돌려 보니 66개가 다른 상태로 끝났어요. 레트로아크는 두 쪽의 상태를 때때로 견주고, 다르면 상태를 통째로 다시 보내요.
+- **고친 것.** 이 값들도 상태에 담아요.
+- **결과.** 306개 모두 같은 상태로 끝나요. 게임 40개로 `hb8` 과 `hb10` 이 서로의 상태를 열어 보니 모두 열렸고 화면도 똑같이 이어졌어요.
+- **가장 새로운 FCEUmm 의 상태.** 2026-12-29 의 FCEUmm 은 값 셋을 더 빼고 몇몇은 이름을 바꿨어요. 게임 44개 가운데 36개는 그 상태를 이 코어에서 열 수 있어요. 나머지 여덟은 `hb8` 처럼 거절해요. 디스크 시스템 게임 여섯과, 매퍼가 값을 새 이름으로 저장하는 게임 둘이에요. 반대로 저희 상태는 그쪽에서 모두 열려요.
+- 이 시험은 가상 머신(aarch64 리눅스)에서 했어요.
+
+### 상태 크기와 매퍼 342 (hb11, 2026-12-31)
+
+추가 항목을 63개까지만 저장해 뒤쪽 값이 빠졌어요. 이제 256개까지 담고 한도를 넘으면 저장에 실패했다고 알려요. 매퍼 342 의 작업용 램은 실제로 잡은 길이만큼만 읽고 상태 크기도 직접 계산해요. 옛 상태에 없던 값은 복원할 수 없어요. 리눅스 가상 머신과 안드로이드 에뮬레이터에서 게임 3개와 시험용 롬 5개로 확인했어요. 1,062,397바이트 상태도 열렸고, 70장을 다시 돌린 화면과 소리, 마지막 상태가 같았어요.
+
 ## 무엇을 고쳤나
 
-패치는 다섯 장이에요. 첫째는 [`patches/mapper14_wram.patch`](patches/mapper14_wram.patch), `src/mappers/mapper014.c` 두 곳이에요. 우리가 넣은 주석은 `hanbang:` 으로 시작하는데, '우리가 고친 곳' 표시일 뿐이에요.
+패치는 아홉 장이에요. 첫째는 [`patches/mapper14_wram.patch`](patches/mapper14_wram.patch), `src/mappers/mapper014.c` 두 곳이에요. 우리가 넣은 주석은 `hanbang:` 으로 시작하는데, '우리가 고친 곳' 표시일 뿐이에요.
 
 1. `UNLSL1632_Init` 에서 `GenMMC3_Init(info, 256, 512, 0, 0)` 를 `GenMMC3_Init(info, 512, 512, 8, info->battery)` 로 바꿔요. 프로그램 크기는 256 → 512KB, 작업용 램은 0 → 8KB 이고, 배터리는 롬 머리 값을 따라요.
 2. `UNLSL1632Power` 에서 쓰기 처리 `SetWriteHandler(0x4100, 0xFFFF, UNLSL1632CMDWrite)` 를 `0x4100`~`0x5FFF` 와 `0x8000`~`0xFFFF` 둘로 나눠요. 그러면 `$6000`~`$7FFF` 는 `GenMMC3Power` 가 정해 둔 작업용 램 처리에 맡겨져요.
@@ -191,7 +217,7 @@
  void UNLT230_Init(CartInfo *info) {
 ```
 
-나머지 두 장 [`patches/netplay_states.patch`](patches/netplay_states.patch) · [`patches/state_checks.patch`](patches/state_checks.patch) 은 위 설명과 [아래 표](#패치)를 봐 주세요.
+나머지 세 장 [`patches/netplay_states.patch`](patches/netplay_states.patch) · [`patches/state_checks.patch`](patches/state_checks.patch) · [`patches/state_checks_mapper14.patch`](patches/state_checks_mapper14.patch) 는 위 설명과 [아래 표](#패치)를 봐 주세요.
 
 ## KNULLI 에 넣기
 
@@ -202,7 +228,7 @@
 ```sh
 HB=/userdata/system/hanbang_cores/fceumm_libretro.so
 mkdir -p /userdata/system/hanbang_cores
-cat > $HB.new < fceumm_libretro.so       # md5 가 43fb3729… 인지 먼저 확인하세요
+cat > $HB.new < fceumm_libretro.so       # md5 가 d7575136… 인지 먼저 확인하세요
 chmod 755 $HB.new && mv -f $HB.new $HB && sync
 mount -o remount,rw /
 ln -sfn $HB /usr/lib/libretro/fceumm_libretro.so
@@ -241,12 +267,12 @@ while read -r p; do
   git apply "$CORE/patches/$p" || exit 1
 done < "$CORE/patches/series" || exit 1
 
-make -f Makefile.libretro platform=unix GIT_VERSION="-63643ba-hb6"      # Debian 12 aarch64, gcc 12, -O2
+make -f Makefile.libretro platform=unix GIT_VERSION="-63643ba-hb11"      # Debian 12 aarch64, gcc 12, -O2
 # → fceumm_libretro.so
 ```
 
-- 코어가 알리는 판 글자 `(SVN)-63643ba-hb6` 는 `GIT_VERSION` 으로 넣은 거예요. 레트로아크 넷플레이는 코어 **이름**(`FCEUmm`)만 같으면 붙고 판 글자가 다르면 경고만 하므로(레트로아크 소스 확인), 아직 순정인 기기와도 붙어요.
-- 개발 때 가상 머신(Debian 12, gcc 12.2.0, `-O2`)에서 빌드했어요. CPU 플래그는 따로 주지 않았어요. 2026-12-25 에 위 명령을 첫 패치만 걸고 `hb1` 이름으로 돌려 보니, 앞 릴리즈 파일이 바이트까지 똑같이 나왔어요. 2026-12-29 에도 앞의 세 장으로 `hb3`, 앞의 네 장으로 `hb5` 가 바이트까지 똑같이 나왔어요.
+- 코어가 알리는 판 글자 `(SVN)-63643ba-hb11` 는 `GIT_VERSION` 으로 넣은 거예요. 레트로아크 넷플레이는 코어 **이름**(`FCEUmm`)만 같으면 붙고 판 글자가 다르면 경고만 하므로(레트로아크 소스 확인), 아직 순정인 기기와도 붙어요.
+- 개발 때 가상 머신(Debian 12, gcc 12.2.0, `-O2`)에서 빌드했어요. CPU 플래그는 따로 주지 않았어요. 2026-12-25 에 위 명령을 첫 패치만 걸고 `hb1` 이름으로 돌려 보니, 앞 릴리즈 파일이 바이트까지 똑같이 나왔어요. 2026-12-29 에도 앞의 세 장으로 `hb3`, 앞의 네 장으로 `hb5` 가 바이트까지 똑같이 나왔고, 2026-12-30 에는 앞의 여섯 장으로 `hb7` 이 똑같이 나왔어요. 2026-12-31 에는 첫 여덟 장으로 앞 빌드(`hb10`)이 똑같이 나왔어요.
 - `netplay_states.patch` 는 줄바꿈이 윈도우 꼴인 파일도 고쳐요. `git apply` 대신 `patch` 를 쓴다면 `patch -p1 --binary` 로 얹으세요.
 
 ## 패치
@@ -257,7 +283,11 @@ make -f Makefile.libretro platform=unix GIT_VERSION="-63643ba-hb6"      # Debian
 | 2 | [`mapper176_fs005_wram.patch`](patches/mapper176_fs005_wram.patch) | 매퍼 176 서브매퍼 2 가 `$5000`~`$5FFF` 의 늘린 작업용 램을 읽게 해요(`src/mappers/mapper176.c`). 앞의 둘을 건 빌드가 `hb2`, md5 `086d17747d3922b1939ea85b5279fe53` 이에요 |
 | 3 | [`vrc4_512k_prg.patch`](patches/vrc4_512k_prg.patch) | 매퍼 21 · 25 에서 프로그램이 512KB 이면 고정된 두 칸을 롬의 맨 끝에서 가져와요(`src/mappers/hw/vrc2and4.c`). 앞의 셋을 건 빌드가 `hb3`, md5 `e53ae89d5cf36050d76ca9aaee46e8eb` 이에요 |
 | 4 | [`netplay_states.patch`](patches/netplay_states.patch) | 매퍼 64 의 IRQ 나눗셈, 누르고 있는 디스크 버튼, 매퍼 19 가 실제로 보여 주는 그림 칸을 상태에 담고(`src/mappers/mapper064.c` · `src/mappers/mapper210.c` · `src/fds.c` · `src/fds.h` · `libretro/libretro.c`), 조금 작은 옛 상태도 받아요. 앞의 넷을 건 빌드가 `hb5`, md5 `f753d98ce2e3d75142c4fe0d5eda1d79` 이에요 |
-| 5 | [`state_checks.patch`](patches/state_checks.patch) | 상태를 불러오기 전에 끝까지 살펴보고, 잘렸거나 깨진 것은 거절해요(`src/state.c` · `src/state.h` · `libretro/libretro.c`). 다섯 장을 다 건 빌드가 `hb6`, md5 `43fb3729cbae0d9b6f533c890b9ccb5c` 예요 |
+| 5 | [`state_checks.patch`](patches/state_checks.patch) | 상태를 불러오기 전에 끝까지 살펴보고, 잘렸거나 깨진 것은 거절해요(`src/state.c` · `src/state.h` · `libretro/libretro.c`). 앞의 다섯을 건 빌드가 `hb6`, md5 `43fb3729cbae0d9b6f533c890b9ccb5c` 예요 |
+| 6 | [`state_checks_mapper14.patch`](patches/state_checks_mapper14.patch) | 옛 판이 저장하지 않던 값이 무엇인지 매퍼가 알려 줄 수 있게 하고, 매퍼 14 의 작업용 램을 그렇게 알려서 그 값이 없는 옛 상태도 다시 열려요(`src/state.c` · `src/state.h` · `src/mappers/mapper014.c`). 앞의 여섯을 건 빌드가 `hb7`, md5 `c2443edbb0a850c201390c39700f6442` 이에요 |
+| 7 | [`states_of_newer_versions.patch`](patches/states_of_newer_versions.patch) | 조금 더 큰 새 FCEUmm 의 상태도 받아요(`libretro/libretro.c`). 앞의 일곱을 건 빌드가 `hb8`, md5 `88261c22e7480e97949f340d3201c4a3` 예요 |
+| 8 | [`states_of_the_sound.patch`](patches/states_of_the_sound.patch) | 빠져 있던 소리 칩과 MMC1 의 값을 상태에 담고, 2026년 12월의 FCEUmm 이 뺀 값이 없는 상태도 열어요. 여덟 장을 다 건 빌드가 `hb10`, md5 `dbc0c3fe89d2e15ce5d39349cda1dec5` 예요 |
+| 9 | [`state_sizes_and_extra_fields.patch`](patches/state_sizes_and_extra_fields.patch) | 매퍼 342 의 작업용 램과 추가 항목, 상태 크기 계산을 고쳐요. `hb11`, md5 `d7575136a248d017686db2e7136348ba` |
 
 - **확인함**(웹, 2026-10-29): 원본 `63643ba` 의 `src/mappers/mapper014.c`(110줄)에 패치가 지우는 두 줄 — `SetWriteHandler(0x4100, 0xFFFF, UNLSL1632CMDWrite);` 와 `GenMMC3_Init(info, 256, 512, 0, 0);` — 이 그대로 있어요.
 - **확인함**(2026-12-25): `hb1` 과 `hb2` 를 나란히 빌드해 부품 파일(.o) 322개를 모두 견줬더니 **`mapper176.o` 와 `libretro.o`(판 글자) 둘만 달랐어요.** 다른 매퍼는 전과 같은 코드예요. 같은 매퍼 176 을 쓰는 'Hiryuu no Ken II' · 'Hiryuu no Ken Special' 한글화 롬(서브매퍼 0)도 전처럼 켜지고, 'Hiryuu no Ken Special' 은 두 기기 넷플레이에서 초당 59프레임으로 똑같이 맞물렸어요.

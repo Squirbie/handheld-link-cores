@@ -32,5 +32,5 @@ Cores marked **non-commercial** may not be sold or shipped on devices that are s
 | What | License |
 |---|---|
 | `knulli-scripts/` (scripts, services, launcher patch), the docs and the build tooling | GPL-3.0-or-later — [`../LICENSE`](../LICENSE) |
-| `cores/arcade-mahjong-pad/patches/hb_mjpad.c` | The same terms as the core it wraps: the FinalBurn Neo license when built as `fbneo_mj`, the MAME license when built as `mame2003_plus_mj` (both non-commercial) |
+| `cores/arcade-mahjong-pad/patches/hb_mjpad.c` | The same terms as the core it wraps: the FinalBurn Neo license when built as `fbneo_mj` or `fbneo2026_mj`, the MAME license when built as `mame2003_plus_mj` (both non-commercial) |
 | Galmuri pixel fonts in the `knulli-scripts` release zip | SIL Open Font License 1.1 (`fonts/Galmuri-OFL.txt`) |

@@ -1,5 +1,5 @@
 Subject: Gambatte: answer 00, not FF, when the peer is there but not listening (v5irh)
-Series-Step: 3/6 (gambatte link v5irh4)
+Series-Step: 3/7 (gambatte link v5irh5)
 Origin: hanbang (this project); record name hanbang_gb_v5irh_from_v5ir.diff
 요약: 듣지 않는 상대에게 보낸 바이트(엇갈림 · 듣지 않음)에 FF 대신 00 으로 답함 — 실제 케이블처럼. 햄스터 파라다이스 햄 레이스가 "케이블 없음"으로 끊기던 것.
 

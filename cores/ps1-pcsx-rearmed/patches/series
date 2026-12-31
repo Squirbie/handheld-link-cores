@@ -4,3 +4,4 @@
 0002-complete-states.patch
 0003-picture-after-replays.patch
 0004-states-size-check-and-pending-reset.patch
+0005-wide-sprites-stay-in-the-block-buffer.patch

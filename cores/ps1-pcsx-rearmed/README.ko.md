@@ -8,10 +8,10 @@
 
 | | |
 |---|---|
-| 코어 파일 | `pcsx_rearmed_libretro.so` (리눅스 aarch64, 1,637,032 바이트) |
-| 판 | 코어가 알리는 판 `r24l-9aefd42-hb5` (코어 이름 `PCSX-ReARMed`) |
-| md5 | `031153aaf452ed4b086530709fb26385` |
-| sha256 | `30f1a70746704c03f363240b541f1ec24ffd1066555f9da6aa7d450950408656` |
+| 코어 파일 | `pcsx_rearmed_libretro.so` (리눅스 aarch64, 1,637,176 바이트) |
+| 판 | 코어가 알리는 판 `r24l-9aefd42-hb6` (코어 이름 `PCSX-ReARMed`) |
+| md5 | `0f799e00210e6bfcb999def03e54c705` |
+| sha256 | `efab103c715816c8b12c2ab2d70910dac9e3c82444d0a76cbd3f78f705cf523a` |
 | 원본 | [libretro/pcsx_rearmed](https://github.com/libretro/pcsx_rearmed) @ [`9aefd42`](https://github.com/libretro/pcsx_rearmed/commit/9aefd427e47e1cdf94578e1913054bc14a44bab6) (2024-02-14). KNULLI 에 든 순정 코어와 같은 커밋이에요 |
 | 라이선스 | GPL-2.0-or-later |
 | 시험한 기기 | Anbernic RG35XX Pro · KNULLI |
@@ -22,7 +22,7 @@
 
 | | 이 페이지 | [`newer-base/`](newer-base/README.ko.md) |
 |---|---|---|
-| 원본 | `9aefd42`(2024-02) + 패치 네 장 | `c881679`(2026-10) + 패치 세 장 |
+| 원본 | `9aefd42`(2024-02) + 패치 다섯 장 | `c881679`(2026-10) + 패치 세 장 |
 | 만들어 둔 파일 | aarch64 리눅스용 | [안드로이드 arm64 용](../../android/README.ko.md) |
 | 이럴 때 | KNULLI 를 쓰는 RG35XX 계열 | 안드로이드, 또는 요즘 소스로 직접 지을 때 |
 
@@ -38,11 +38,12 @@
 - **지난 그림이 잠깐 보이던 것도 고쳤어요.** 레트로아크는 다시 돌리는 장면을 화면에 내보내지 않아요. 1초에 그림을 30번만 바꾸는 게임에서는 새 그림이 그 안 보이는 장면에 들어갈 때가 있는데, 코어가 그다음 장을 "앞 그림과 같음"이라고만 알려서 화면에 지난 그림이 남았어요. 3장 돌 때마다 4장을 되감아 다시 돌리면 파이널 판타지 9에서 900장 가운데 43장이 서로 달랐고, 지금은 0장이에요.
 - **상태를 불러와도 음악이 건너뛰지 않아요.** 재생을 기다리던 CD 음악과 XA 음악을 이제 상태에 담아요. 둘을 합쳐 32비트 샘플 14,838개까지 들어가요. 전에는 일부만 들어갈 자리가 있었어요. 그보다 많이 쌓여 있으면 예전 방식으로 저장해요.
 - **2026-12-29 저녁에 더한 것(hb5).** 상태를 불러오기 바로 전에 부탁한 초기화가 불러온 뒤에 실행돼서 불러온 상태가 날아가던 것을 고쳤어요. 상태를 담을 자리가 모자라면 이제 거절해요. 저희 목록의 플레이스테이션 게임 56개를 버튼을 아무렇게나 누르며 hb4 와 hb5 로 돌렸더니 모든 장의 그림이 같았어요. RG35XX Pro 두 대를 와이파이로 이은 철권 3 에서도 두 화면에 같은 대전이 나왔어요.
+- **2026-12-31 에 더한 것(hb6).** 그림판이 한 번에 다루는 너비보다 넓은 그림이 오면 버퍼 밖까지 덮어썼어요. 게임이 엉뚱한 명령을 보낼 때만 생기지만, 코어가 꺼지거나 그림이 깨질 수 있어요. 원본의 고침을 옮겨 왔어요. 가상 머신에서 네 게임을 hb5 와 나란히 3,300장씩 돌려 보니 그림과 소리가 모든 장에서 같았어요.
 - **혼자 할 때.** 재컴파일러는 전과 똑같이 움직여요. 바뀐 방식은 넷플레이 때만 켜져요. 저희 목록에 있는 플레이스테이션 게임 50개를 기기에서 순정 코어와 이 코어로 3,600장씩 돌려 보니, 모든 장의 화면이 같고 속도도 같았어요.
 
 ## 무엇을 바꿨나
 
-`9aefd42` 위에 패치 네 장을 걸어요.
+`9aefd42` 위에 패치 다섯 장을 걸어요.
 
 | 순서 | 파일 | 하는 일 |
 |---|---|---|
@@ -50,6 +51,7 @@
 | 2 | [`0002-complete-states.patch`](patches/0002-complete-states.patch) | 상태 저장에서 빠진 값을 채워요. CD 음악과 XA 음악, 소리 채널의 남은 값, 타이머, 그래픽 칩의 레지스터, CD 버퍼의 크기예요. 예전 상태도 그대로 불러와요. |
 | 3 | [`0003-picture-after-replays.patch`](patches/0003-picture-after-replays.patch) | 넷플레이 중에는 앞 장과 같더라도 그림을 늘 넘겨줘요. |
 | 4 | [`0004-states-size-check-and-pending-reset.patch`](patches/0004-states-size-check-and-pending-reset.patch) | 상태를 담을 자리가 모자라면 거절하고, 상태를 불러오면 기다리던 초기화를 지워요(두 번째는 원본 [`67be4b2`](https://github.com/libretro/pcsx_rearmed/commit/67be4b2311a89a186d454fb5630f8f7b383b44b4)). |
+| 5 | [`0005-wide-sprites-stay-in-the-block-buffer.patch`](patches/0005-wide-sprites-stay-in-the-block-buffer.patch) | 아주 넓은 16비트 그림은 세로로 나누어 그려서 한 줄이 버퍼를 넘지 않게 해요(원본 [`6abb64e`](https://github.com/libretro/pcsx_rearmed/commit/6abb64e)). |
 
 두 번째 패치가 하는 일은 이래요.
 
@@ -71,7 +73,7 @@
 ```sh
 HB=/userdata/system/hanbang_cores/pcsx_rearmed_libretro.so
 mkdir -p /userdata/system/hanbang_cores
-cat > $HB.new < pcsx_rearmed_libretro.so       # 먼저 md5 가 031153aa… 인지 확인
+cat > $HB.new < pcsx_rearmed_libretro.so       # 먼저 md5 가 0f799e00… 인지 확인
 chmod 755 $HB.new && mv -f $HB.new $HB && sync
 mount -o remount,rw /
 ln -sfn $HB /usr/lib/libretro/pcsx_rearmed_libretro.so
@@ -108,7 +110,7 @@ while read -r p; do
   git apply "$CORE/patches/$p" || exit 1
 done < "$CORE/patches/series" || exit 1
 
-make -f Makefile.libretro platform=unix CC="cc -mcpu=cortex-a53" GIT_VERSION="-9aefd42-hb5"      # Debian 12 aarch64, gcc 12
+make -f Makefile.libretro platform=unix CC="cc -mcpu=cortex-a53" GIT_VERSION="-9aefd42-hb6"      # Debian 12 aarch64, gcc 12
 ```
 
 ## 알려진 한계

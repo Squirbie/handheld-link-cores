@@ -1,0 +1,63 @@
+Guns and dials of players 2 and 3 move with their own stick and d-pad
+
+Base: libretro/FBNeo a559778bdc4566fe6fa6c27947a320200faf7778, after speed/0018
+
+The libretro port looks at the name of an input ("P2 ...") and at its info string ("p1 x-axis") to find out whose axis it
+is. In these four drivers the two didn't agree, so it took the axis for a second one of that player: it went to the right
+stick and the d-pad did nothing. Lord of Gun and Arkanoid (player 2), Beast Busters and Revolution X (player 3) are right
+now.
+
+diff --git a/src/burn/drv/midway/d_xunit.cpp b/src/burn/drv/midway/d_xunit.cpp
+--- a/src/burn/drv/midway/d_xunit.cpp
++++ b/src/burn/drv/midway/d_xunit.cpp
+@@ -69,8 +69,8 @@
+ 	{"P3 Start",		BIT_DIGITAL,	DrvJoy3 + 9,	"p3 start"	},
+ 	{"P3 Button 1",		BIT_DIGITAL,	DrvJoy2 + 4,	"p3 fire 1"	},
+ 	{"P3 Button 2",		BIT_DIGITAL,	DrvJoy2 + 5,	"p3 fire 2"	},
+-	A("P3 Gun X",		BIT_ANALOG_REL,	&Gun[4],		"p2 x-axis"	),
+-	A("P3 Gun Y",		BIT_ANALOG_REL,	&Gun[5],		"p2 y-axis"	),
++	A("P3 Gun X",		BIT_ANALOG_REL,	&Gun[4],		"p3 x-axis"	),
++	A("P3 Gun Y",		BIT_ANALOG_REL,	&Gun[5],		"p3 y-axis"	),
+ 
+ 	{"Reset",			BIT_DIGITAL,	&DrvReset,		"reset"		},
+ 	{"Service",			BIT_DIGITAL,	DrvJoy3 + 6,	"service"	},
+diff --git a/src/burn/drv/pre90s/d_bbusters.cpp b/src/burn/drv/pre90s/d_bbusters.cpp
+--- a/src/burn/drv/pre90s/d_bbusters.cpp
++++ b/src/burn/drv/pre90s/d_bbusters.cpp
+@@ -90,8 +90,8 @@
+ 	{"P3 Start",		BIT_DIGITAL,	DrvJoy2 + 0,	"p3 start"	},
+ 	{"P3 Button 1",		BIT_DIGITAL,	DrvJoy2 + 1,	"p3 fire 1"	},
+ 	{"P3 Button 2",		BIT_DIGITAL,	DrvJoy2 + 2,	"p3 fire 2"	},
+-	A("P3 Gun X",    	BIT_ANALOG_REL, &LethalGun4,    "p2 x-axis"	),
+-	A("P3 Gun Y",   	 BIT_ANALOG_REL,&LethalGun5,    "p2 y-axis"	),
++	A("P3 Gun X",    	BIT_ANALOG_REL, &LethalGun4,    "p3 x-axis"	),
++	A("P3 Gun Y",   	 BIT_ANALOG_REL,&LethalGun5,    "p3 y-axis"	),
+ 
+ 	{"Reset",			BIT_DIGITAL,	&DrvReset,		"reset"		},
+ 	{"Service",			BIT_DIGITAL,	DrvJoy3 + 6,	"service"	},
+diff --git a/src/burn/drv/pst90s/d_lordgun.cpp b/src/burn/drv/pst90s/d_lordgun.cpp
+--- a/src/burn/drv/pst90s/d_lordgun.cpp
++++ b/src/burn/drv/pst90s/d_lordgun.cpp
+@@ -73,8 +73,8 @@
+ 
+ 	{"P2 Coin",				BIT_DIGITAL,	DrvJoy4 + 1,	"p2 coin"		},
+ 	{"P2 Start",			BIT_DIGITAL,	DrvJoy2 + 0,	"p2 start"		},
+-	A("P2 Right / left",	BIT_ANALOG_REL, DrvAxis + 2,	"mouse x-axis"	),
+-	A("P2 Up / Down",		BIT_ANALOG_REL, DrvAxis + 3,	"mouse y-axis"	),
++	A("P2 Right / left",	BIT_ANALOG_REL, DrvAxis + 2,	"p2 x-axis"	),
++	A("P2 Up / Down",		BIT_ANALOG_REL, DrvAxis + 3,	"p2 y-axis"	),
+ 	{"P2 Button 1",			BIT_DIGITAL,	DrvJoy5 + 5,	"mouse button 1"},
+ 
+ 	{"Reset",				BIT_DIGITAL,	&DrvReset,		"reset"			},
+diff --git a/src/burn/drv/taito/d_arkanoid.cpp b/src/burn/drv/taito/d_arkanoid.cpp
+--- a/src/burn/drv/taito/d_arkanoid.cpp
++++ b/src/burn/drv/taito/d_arkanoid.cpp
+@@ -76,7 +76,7 @@
+ 	{"P2 start",		BIT_DIGITAL,	DrvJoy1 + 1,	"p2 start"	},
+ 	{"P2 Button 1",		BIT_DIGITAL,	DrvJoy2 + 2,	"p2 fire 1"	},
+ 
+-	A("P2 Right / left",BIT_ANALOG_REL,	&Analog[1],		"p1 x-axis"),
++	A("P2 Right / left",BIT_ANALOG_REL,	&Analog[1],		"p2 x-axis"),
+ 
+ 	{"Tilt",			BIT_DIGITAL,	DrvJoy1 + 3,	"tilt"		},
+ 	{"Service",			BIT_DIGITAL,	DrvJoy1 + 2,	"diag"		},

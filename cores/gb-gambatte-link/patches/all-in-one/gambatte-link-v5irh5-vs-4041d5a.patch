@@ -1,15 +1,15 @@
-Subject: Gambatte link cable + infrared over RetroArch netplay, all six patches in one (v5irh4)
-Series-Step: all-in-one (gambatte link v5irh4)
+Subject: Gambatte link cable + infrared over RetroArch netplay, all seven patches in one (v5irh5)
+Series-Step: all-in-one (gambatte link v5irh5)
 Origin: hanbang (this project) + two upstream commits; apply to libretro/gambatte-libretro 4041d5a6c474d2d01b4cb1e81324b06b51d0147b (tree a28a8644a1c4)
-요약: 0001 ~ 0006 을 차례로 얹은 결과와 바이트까지 같은 한 덩어리 패치. 개별 패치와 함께 쓰지 말 것(둘 중 하나만).
+요약: 0001 ~ 0007 을 차례로 얹은 결과와 바이트까지 같은 한 덩어리 패치. 개별 패치와 함께 쓰지 말 것(둘 중 하나만).
 
 ---
 diff --git a/libgambatte/libretro/hb_netpacket_serial.h b/libgambatte/libretro/hb_netpacket_serial.h
 new file mode 100644
-index 0000000..5d57b23
+index 0000000..a877e36
 --- /dev/null
 +++ b/libgambatte/libretro/hb_netpacket_serial.h
-@@ -0,0 +1,1048 @@
+@@ -0,0 +1,1049 @@
 +#ifndef HB_NETPACKET_SERIAL_H
 +#define HB_NETPACKET_SERIAL_H
 +
@@ -292,6 +292,7 @@ index 0000000..5d57b23
 +      if (trace_) { fclose(trace_); trace_ = NULL; }
 +   }
 +   bool started() const { return send_fn_ != NULL; }
++   bool linked() const { return active(); }   /* v5irh5: another player is on the cable */
 +   bool connected(uint16_t client_id)
 +   {
 +      if (!is_host_ || peer_ >= 0)
@@ -1059,7 +1060,7 @@ index 0000000..5d57b23
 +
 +#endif
 diff --git a/libgambatte/libretro/libretro.cpp b/libgambatte/libretro/libretro.cpp
-index 1c4471c..da822e3 100644
+index 1c4471c..866d0a1 100644
 --- a/libgambatte/libretro/libretro.cpp
 +++ b/libgambatte/libretro/libretro.cpp
 @@ -10,6 +10,7 @@
@@ -1070,7 +1071,7 @@ index 1c4471c..da822e3 100644
  #endif
  
  #if defined(__DJGPP__) && defined(__STRICT_ANSI__)
-@@ -1526,6 +1527,116 @@ static NetSerial gb_net_serial;
+@@ -1526,6 +1527,132 @@ static NetSerial gb_net_serial;
  static SerialMode gb_serialMode = SERIAL_NONE;
  static int gb_NetworkPort = 12345;
  static std::string gb_NetworkClientAddr;
@@ -1126,6 +1127,22 @@ index 1c4471c..da822e3 100644
 +{
 +   struct retro_message message = { text, frames };
 +   environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &message);
++}
++
++/* v5irh5: while another player is on the cable, ask the frontend for at least this much audio
++ * buffer. A game that trades bytes every frame (Tetris DX: four Wi-Fi round trips a frame) takes
++ * an uneven time per frame; with a 16 ms buffer the sound ran dry on the long ones, the short
++ * ones then waited for it again, and the game ran at 47 fps instead of 59. Playing alone keeps
++ * the user's own setting. */
++#define HB_NP_AUDIO_MS 64
++static unsigned hb_np_audio_ms = 0;
++static void hb_np_update_audio(void)
++{
++   unsigned want = gb_np_serial.linked() ? HB_NP_AUDIO_MS : 0;
++   if (want == hb_np_audio_ms)
++      return;
++   hb_np_audio_ms = want;
++   environ_cb(RETRO_ENVIRONMENT_SET_MINIMUM_AUDIO_LATENCY, &want);
 +}
 +
 +static void update_input_state(void);
@@ -1187,7 +1204,7 @@ index 1c4471c..da822e3 100644
  #endif
  
  void retro_get_system_info(struct retro_system_info *info)
-@@ -1587,6 +1698,11 @@ void retro_init(void)
+@@ -1587,6 +1714,11 @@ void retro_init(void)
  #endif
  
     check_system_specs();
@@ -1199,7 +1216,7 @@ index 1c4471c..da822e3 100644
     
     //gb/gbc bootloader support
     gb.setBootloaderGetter(get_bootloader_from_file);
-@@ -1717,7 +1833,7 @@ void retro_set_input_state(retro_input_state_t cb) { input_state_cb = cb; }
+@@ -1717,7 +1849,7 @@ void retro_set_input_state(retro_input_state_t cb) { input_state_cb = cb; }
  
  void retro_set_controller_port_device(unsigned, unsigned) {}
  
@@ -1208,7 +1225,7 @@ index 1c4471c..da822e3 100644
  {
     // gambatte seems to clear out SRAM on reset.
     uint8_t *sram = 0;
-@@ -1734,6 +1850,12 @@ void retro_reset()
+@@ -1734,6 +1866,12 @@ void retro_reset()
     }
  
     gb.reset();
@@ -1221,7 +1238,7 @@ index 1c4471c..da822e3 100644
  #ifdef DUAL_MODE
     gb2.reset();
  #endif
-@@ -1750,6 +1872,11 @@ void retro_reset()
+@@ -1750,6 +1888,11 @@ void retro_reset()
     }
  }
  
@@ -1233,7 +1250,7 @@ index 1c4471c..da822e3 100644
  static size_t serialize_size = 0;
  size_t retro_serialize_size(void)
  {
-@@ -1775,6 +1902,9 @@ bool retro_unserialize(const void *data, size_t size)
+@@ -1775,6 +1918,9 @@ bool retro_unserialize(const void *data, size_t size)
        return false;
  
     gb.loadState(data);
@@ -1243,7 +1260,7 @@ index 1c4471c..da822e3 100644
     return true;
  }
  
-@@ -2278,21 +2408,14 @@ static void check_variables(bool startup)
+@@ -2278,21 +2424,14 @@ static void check_variables(bool startup)
        gb_NetworkClientAddr += octet;
     }
  
@@ -1272,12 +1289,13 @@ index 1c4471c..da822e3 100644
  
     /* Show/hide core options */
     update_option_visibility();
-@@ -2591,6 +2714,16 @@ bool retro_load_game(const struct retro_game_info *info)
+@@ -2591,6 +2730,17 @@ bool retro_load_game(const struct retro_game_info *info)
  
     gambatte_log(RETRO_LOG_INFO, "Got internal game name: %s.\n", internal_game_name);
  
 +#ifdef HAVE_NETWORK
 +   gb_np_serial.loaded();
++   hb_np_audio_ms = 0;
 +   gb_np_audited_beatmania = false;
 +   if (info->data && (info->size == 1048576 || info->size == 2097152)) {
 +      uint32_t crc = hb_np_crc32(info->data, info->size);
@@ -1289,11 +1307,12 @@ index 1c4471c..da822e3 100644
     check_variables(true);
     audio_resampler_init(true);
  
-@@ -2703,6 +2836,40 @@ void retro_run()
+@@ -2703,6 +2853,41 @@ void retro_run()
     input_poll_cb();
     update_input_state();
  
 +#ifdef HAVE_NETWORK
++   hb_np_update_audio();
 +   gb_np_serial.noteInput(libretro_input_state);
 +   if (gb_np_serial.takeAutoCold())
 +      reset_keep_saves(false);          /* v4bu: restart into the cold link barrier */

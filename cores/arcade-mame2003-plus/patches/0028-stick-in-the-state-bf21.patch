@@ -1,0 +1,137 @@
+Save states: where the stick was
+
+A stick that is let go puts the control back to its centre, so what happens in the first frame after a load depends
+on where the stick was before it. That was not in the state, and in games with a wheel, a paddle or a trackball the
+two devices of a netplay game could drift apart by a step. The position, its scale and the last step of a dial are in the
+state now, and an axis that nothing is mapped to reads as zero.
+
+States of bf20 still load. A state of a game with such controls written by this version doesn't load in bf20.
+The version label ends in -bf21 now.
+
+diff --git a/src/inptport.c b/src/inptport.c
+index ad52fba..d4ee3ad 100644
+--- a/src/inptport.c
++++ b/src/inptport.c
+@@ -95,6 +95,7 @@ static int           mouse_delta_axis[MAX_PLAYER_COUNT][MAX_ANALOG_AXES];
+ static int        lightgun_delta_axis[MAX_PLAYER_COUNT][MAX_ANALOG_AXES];
+ static int        analog_current_axis[MAX_PLAYER_COUNT][MAX_ANALOG_AXES];
+ static int       analog_previous_axis[MAX_PLAYER_COUNT][MAX_ANALOG_AXES];
++static int last_frame_inc = 0, last_frame_dec = 0;	/* the last press of an xway dial, see update_analog_port() */
+ 
+ 
+ /***************************************************************************
+@@ -898,7 +899,6 @@ void update_analog_port(int port)
+ 	int player;
+   int xwayjoy;
+   int last_frame;
+-  static int last_frame_inc = 0, last_frame_dec = 0;
+ 
+ 	/* get input definition */
+ 	in = input_analog[port];
+@@ -1147,6 +1147,27 @@ void update_analog_port(int port)
+ 	input_analog_current_value[port] = current;
+ }
+ 
++/* Where the sticks were in the last frame: a stick that has just been let go puts the control back to its centre, so
++   what comes after a load depends on it. Only games with analog controls have this in their state. */
++void input_stick_state_register(void)
++{
++	const struct InputPort *in;
++
++	for (in = Machine->input_ports; in && in->type != IPT_END; in++)
++	{
++		UINT32 type = in->type & ~IPF_MASK;
++
++		if (type > IPT_ANALOG_START && type < IPT_ANALOG_END)
++		{
++			state_save_register_INT32("x:+++stick", 0, "axes", (INT32 *)analog_current_axis, MAX_PLAYER_COUNT*MAX_ANALOG_AXES);
++			state_save_register_INT32("x:+++stick", 0, "scale", (INT32 *)input_analog_scale, MAX_INPUT_PORTS);
++			state_save_register_INT32("x:+++stick", 0, "last frame inc", (INT32 *)&last_frame_inc, 1);
++			state_save_register_INT32("x:+++stick", 0, "last frame dec", (INT32 *)&last_frame_dec, 1);
++			return;
++		}
++	}
++}
++
+ static void scale_analog_port(int port)
+ {
+ 	struct InputPort *in;
+diff --git a/src/mame2003/mame2003.c b/src/mame2003/mame2003.c
+index 658868d..81edc86 100644
+--- a/src/mame2003/mame2003.c
++++ b/src/mame2003/mame2003.c
+@@ -182,7 +182,7 @@ void retro_get_system_info(struct retro_system_info *info)
+ #ifndef GIT_VERSION
+ #define GIT_VERSION ""
+ #endif
+-  info->library_version = GIT_VERSION "-blankfix1-bf20";
++  info->library_version = GIT_VERSION "-blankfix1-bf21";
+   info->valid_extensions = "zip";
+   info->need_fullpath = true;
+   info->block_extract = true;
+@@ -1457,6 +1457,8 @@ void osd_analogjoy_read(int player, int analog_axis[MAX_ANALOG_AXES], InputCode
+ 
+       analog_axis[axis]=value;
+     }
++    else
++      analog_axis[axis]=0;	/* nothing is mapped to it: no leftover in the states */
+   }
+ }
+ 
+diff --git a/src/state.c b/src/state.c
+index 5943c90..9af3ab7 100644
+--- a/src/state.c
++++ b/src/state.c
+@@ -103,6 +103,7 @@ static unsigned int ss_dump_size;
+ /* bf18/19 already had some x:+++ modules. Keep their block numbers and
+  * the bf20 wire layout, and try omitting just the three bf20 modules. */
+ #define SS_BF20_ONLY (-1)
++#define SS_BF21_ONLY (-2)	/* only "x:+++stick" is missing */
+ #define SS_ADDED  1
+ #define SS_LAST   2
+ #define SS_NEWEST 3
+@@ -121,8 +122,10 @@ static int ss_module_late(const ss_module *m)
+ 
+ static int ss_skip_module(const ss_module *m, int skip)
+ {
++	if (skip == SS_BF21_ONLY)
++		return !strcmp(m->name, "x:+++stick");
+ 	if (skip == SS_BF20_ONLY)
+-		return !strcmp(m->name, "x:+++discrete") || !strcmp(m->name, "x:+++i8039") ||
++		return !strcmp(m->name, "x:+++stick") || !strcmp(m->name, "x:+++discrete") || !strcmp(m->name, "x:+++i8039") ||
+ 			!strcmp(m->name, "x:+++okim6295");
+ 	return ss_module_late(m) && ss_module_late(m) <= skip;
+ }
+@@ -754,6 +757,7 @@ void state_extra_register(void)
+ 	state_extra_register_added();
+ 	sound_state_register_added();
+ 	video_generic_state_register_added();
++	input_stick_state_register();
+ 	extra_added = 0;
+ 	state_save_register_func_presave(extra_presave);
+ 	state_save_register_func_postload(extra_postload);
+@@ -973,7 +977,9 @@ int state_save_load_begin(void *array, size_t size)
+ 		| (ss_dump_array[0x16] << 16)
+ 		| ((UINT32)ss_dump_array[0x17] << 24);
+ 
+-	if(file_sig != signature && file_sig == ss_get_signature(SS_BF20_ONLY))
++	if(file_sig != signature && file_sig == ss_get_signature(SS_BF21_ONLY))
++		ss_skip_late = SS_BF21_ONLY;
++	else if(file_sig != signature && file_sig == ss_get_signature(SS_BF20_ONLY))
+ 		ss_skip_late = SS_BF20_ONLY;
+ 	else if(file_sig != signature && file_sig == ss_get_signature(SS_ADDED))
+ 		ss_skip_late = SS_ADDED;
+diff --git a/src/state_extra.h b/src/state_extra.h
+index 410a23a..ea98782 100644
+--- a/src/state_extra.h
++++ b/src/state_extra.h
+@@ -51,6 +51,9 @@ void tilemap_state_register(void);
+ void timer_state_register(void);
+ void video_generic_state_register(void);
+ void video_generic_state_register_added(void);
++
++/* inptport.c: where the sticks were in the last frame */
++void input_stick_state_register(void);
+ void soundlatch_state_register(void);
+ void sound_state_register(void);
+ void sound_state_register_added(void);

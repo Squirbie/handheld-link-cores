@@ -20,3 +20,14 @@
 0020-midway-states-do-not-count-the-loads.patch
 0021-leave-a-later-sigsegv-handler-alone.patch
 0022-memory-that-started-with-leftovers.patch
+0023-more-values-in-the-state.patch
+0024-games-start-sooner.patch
+0025-smaller-ms32-states.patch
+0026-a-state-draws-only-the-tiles-that-changed.patch
+0027-rungun-two-players-against-each-other.patch
+0028-a-state-from-before-a-reset.patch
+0029-namco-na1-reset.patch
+0030-brutforc-coins-of-players-2-and-3.patch
+0031-the-sticks-in-the-state.patch
+0032-the-second-pad-when-players-take-turns.patch
+0033-check-namco-system-1-banks-before-loading.patch

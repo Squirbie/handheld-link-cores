@@ -1,0 +1,102 @@
+Reject Namco System 1 states without usable bank selections
+
+A state from before the chip selectors were saved cannot restore the
+handler table. A load could crash the emulator. Check the selectors
+before changing the machine, and put unselected banks back in their
+reset state. No fields are added to the format.
+
+diff --git a/src/mame2003/mame2003.c b/src/mame2003/mame2003.c
+--- a/src/mame2003/mame2003.c
++++ b/src/mame2003/mame2003.c
+@@ -182,7 +182,7 @@
+ #ifndef GIT_VERSION
+ #define GIT_VERSION ""
+ #endif
+-  info->library_version = GIT_VERSION "-blankfix1-bf21";
++  info->library_version = GIT_VERSION "-blankfix1-bf21.1";
+   info->valid_extensions = "zip";
+   info->need_fullpath = true;
+   info->block_extract = true;
+@@ -505,7 +505,7 @@
+ bool retro_serialize(void *data, size_t size)
+ {
+    int cpunum;
+-	if(  retro_serialize_size() == size  && size   )
++	if (data && size && retro_serialize_size() == size)
+ 	{
+ 		/* write the save state */
+ 		state_save_save_begin(data);
+diff --git a/src/state.c b/src/state.c
+--- a/src/state.c
++++ b/src/state.c
+@@ -947,6 +947,40 @@
+ 	ss_dump_size = 0;
+ }
+ 
++/* Older Namco System 1 saves have the bank pointers but not the chip
++ * selects that tell us which read/write handlers to install. Do not
++ * apply even the first tag if the handlers cannot be reconstructed. */
++static int ss_namcos1_banks_valid(void)
++{
++	ss_module *m;
++	for (m = ss_registry; m; m = m->next)
++	{
++		ss_entry *e;
++		if (strcmp(m->name, "x:+++machine/namcos1_machine"))
++			continue;
++		if (!state_save_has_added())
++			return 0;
++		for (e = m->instances[0]; e; e = e->next)
++			if (!strcmp(e->name, "namcos1_bank_chip"))
++			{
++				UINT16 chips[16];
++				int bank;
++
++				if (e->size != sizeof(chips) || e->offset > ss_dump_size ||
++					sizeof(chips) > ss_dump_size - e->offset)
++					return 0;
++				/* STATE_EXTRA stores raw bytes, possibly unaligned. */
++				memcpy(chips, ss_dump_array + e->offset, sizeof(chips));
++				for (bank = 0; bank < 16; ++bank)
++					if (chips[bank] != 0xffff && chips[bank] >= 0x400)
++						return 0;
++				return 1;
++			}
++		return 0;
++	}
++	return 1;
++}
++
+ int state_save_load_begin(void *array, size_t size)
+ {
+ 	ss_module *m;
+@@ -1023,6 +1057,10 @@
+ 		usrintf_showmessage("Error: This save file is cut short");
+ 		goto bad;
+ 	}
++	if (!ss_namcos1_banks_valid()) {
++		usrintf_showmessage("Error: Missing or invalid Namco System 1 bank selections");
++		goto bad;
++	}
+ 	return 0;
+ 
+  bad:
+diff --git a/src/machine/namcos1_machine.c b/src/machine/namcos1_machine.c
+--- a/src/machine/namcos1_machine.c
++++ b/src/machine/namcos1_machine.c
+@@ -1525,8 +1525,14 @@
+ 	if (!state_save_has_added())
+ 		return;
+ 	for (bank = 0; bank < 2*8; bank++)
+-		if (namcos1_bank_chip[bank] != 0xffff)
++		if (namcos1_bank_chip[bank] < NAMCOS1_MAX_BANK)
+ 			namcos1_set_bank(bank, namcos1_bank_chip[bank]);
++		else
++		{
++			/* Unselected at the time of the save, even if selected since. */
++			memory_set_bankhandler_r(bank + 1, 0, unknown_r);
++			memory_set_bankhandler_w(bank + 1, 0, unknown_w);
++		}
+ }
+ 
+ void state_extra_machine_namcos1_machine(void)

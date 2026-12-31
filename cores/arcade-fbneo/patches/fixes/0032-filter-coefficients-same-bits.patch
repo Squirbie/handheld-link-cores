@@ -1,0 +1,58 @@
+snd/biquad: the same numbers whatever the compiler
+
+The coefficients of the filters and what they add up are written into the state. The last bit of a double depends on the compiler:
+which multiplications and additions it fuses or reorders (-ffast-math), what it works out while compiling. Two builds of the same
+source then write different states; with the K054539 (moomesa, metamrph) five bytes a chip. In a netplay session between two builds
+every check of the state fails and the whole state is sent again.
+
+Say which operations are fused with __builtin_fma (a pragma for contract(off) is not heard with -ffast-math), and round the
+coefficients to 2^-30, far below what a 16 bit sample shows. 23 filters of the drivers over 48000 samples: the same bits with
+-O0, -O1, -O2, -O3, -ffp-contract=on, off and fast, and with -ffast-math.
+
+diff --git a/src/burn/snd/biquad.h b/src/burn/snd/biquad.h
+index f63d8cc..fab4833 100644
+--- a/src/burn/snd/biquad.h
++++ b/src/burn/snd/biquad.h
+@@ -2,6 +2,14 @@
+ // direct form II(transposed) biquadradic filter, needed for delay(echo) effect's filter taps -dink
+ enum { FILT_HIGHPASS = 0, FILT_LOWPASS = 1, FILT_LOWSHELF = 2, FILT_HIGHSHELF = 3, FILT_PEAK = 4, FILT_NOTCH = 5, FILT_BANDPASS };
+ 
++// What a filter works out goes into the state, and two builds of the emulator play together. Which multiplications and additions
++// are fused is up to the compiler and changes the last bit, so say it here.
++#if defined(__aarch64__)
++#define BIQ_MUL_ADD(a, b, c) __builtin_fma((a), (b), (c))
++#else
++#define BIQ_MUL_ADD(a, b, c) ((a) * (b) + (c))
++#endif
++
+ struct BIQ {
+ 	double a0;
+ 	double a1;
+@@ -16,9 +24,10 @@ struct BIQ {
+ 	double output;
+ 
+ 	float filter(float input) {
+-		output = input * a0 + z1;
+-		z1 = input * a1 + z2 - b1 * output;
+-		z2 = input * a2 - b2 * output;
++		const double in = input;
++		output = BIQ_MUL_ADD(in, a0, z1);
++		z1 = BIQ_MUL_ADD(-b1, output, BIQ_MUL_ADD(in, a1, z2));
++		z2 = BIQ_MUL_ADD(-b2, output, in * a2);
+ 		return (float)output;
+ 	}
+ 
+@@ -173,7 +182,13 @@ struct BIQ {
+ 				}
+ 				break;
+ 		}
++
++		// the coefficients go into the state too: round them, far below what a sample shows
++		a0 = same_bits(a0); a1 = same_bits(a1); a2 = same_bits(a2);
++		b1 = same_bits(b1); b2 = same_bits(b2);
+ 	}
++
++	static double same_bits(double d) { return floor(d * 1073741824.0 + 0.5) / 1073741824.0; }
+ };
+ // end biquad filter
+ 

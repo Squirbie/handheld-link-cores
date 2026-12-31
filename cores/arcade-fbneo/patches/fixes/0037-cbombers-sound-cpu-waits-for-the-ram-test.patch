@@ -1,0 +1,31 @@
+Chase Bombers (cbombers) had no sound at all
+
+At power-on the main CPU tests the RAM it shares with the sound CPU: it writes ffff, 5555, aaaa and 0000 there. The sound CPU is
+already up by then and takes those values for the write position of the command queue. Its read position runs away and never meets
+the real one again, so every later command is lost. Now the sound CPU stays in reset until the first real command is queued.
+undrfire shares this driver and is unchanged. Measured: peak 0 before, 3000 to 4500 after in the menus and in a race.
+
+--- a/src/burn/drv/taito/d_undrfire.cpp
++++ b/src/burn/drv/taito/d_undrfire.cpp
+@@ -313,6 +313,7 @@
+ 
+ 	TaitoICReset();
+ 	TaitoF3SoundReset();
++	if (has_subcpu) SekSetRESETLine(1, 1); // cbombers, see DrvFrame
+ 
+ 	BurnWatchdogReset();
+ 
+@@ -1170,6 +1171,13 @@
+ 		}
+ 
+ 		SekClose();
++
++		if (has_subcpu && SekGetRESETLine(1)) {
++			// cbombers: the main cpu tests the shared ram (ffff, 5555, aaaa, 0000) after the sound cpu is up. It takes
++			// that for commands, never gets back in step with the queue and stays silent. Start it with the first command.
++			INT32 nQueued = (TaitoF3SharedRam[0x480 ^ 1] << 8) | TaitoF3SharedRam[0x481 ^ 1];
++			if (nQueued > 0 && nQueued < 0x800) SekSetRESETLine(1, 0);
++		}
+ 
+ 		TaitoF3CpuUpdate(nInterleave, i);
+ 

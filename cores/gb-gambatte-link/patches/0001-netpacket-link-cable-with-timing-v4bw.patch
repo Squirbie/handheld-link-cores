@@ -1,5 +1,5 @@
 Subject: Gambatte: Game Boy link cable over RetroArch netplay (netpacket) with timing compensation (v4bw)
-Series-Step: 1/6 (gambatte link v5irh4)
+Series-Step: 1/7 (gambatte link v5irh5)
 Origin: hanbang (this project); record name hanbang_gb_netlink_v4bw.patch, full patch against 4041d5a
 요약: 넷플레이 방을 게임보이 통신선으로 쓰는 hb_netpacket_serial.h 를 새로 넣고, 게임별 시간 제한 때문에 끊기던 것(바이트 사이 시간 맞춤)과 감바테 자체 버그 둘(직렬 바이트 밀림 · 부트롬 중 리셋)을 고침. 원본 위에 한 번에 얹는 누적 패치(v2 ~ v4bw).
 

@@ -1,0 +1,292 @@
+What the sound chips were doing is part of the state
+
+A state left out the sample byte that the DMC channel has read but not played yet, the clocks of the Disk
+System's sound chip, the level of the VRC6 saw wave, and an envelope or sweep that was told to start again but had
+not done so yet. MMC1 forgot the time of its last reset write on every load, although both times are in the state,
+and mapper 165 put back only some of its picture banks. So a frame that was run again, as netplay does it, ended in another
+state. FAC3 and TBTG (the low-pass filter and the turbo buttons) have the names that newer FCEUmm versions use.
+
+FCEUmm of December 2026 no longer saves PSPL, SPLS and SDRU. A state without them loads: PSPL is taken from the
+scroll registers. The other two belong to MMC5 (the scroll of its split screen and $5015) and keep the value they had.
+
+diff --git a/libretro/libretro.c b/libretro/libretro.c
+--- a/libretro/libretro.c
++++ b/libretro/libretro.c
+@@ -3494,6 +3494,10 @@
+    if (!GameInfo)
+       return false;
+ 
++   /* the turbo phase is part of what the game sees: with it in the state a frame that is run again gets the
++    * same input. Same name as in newer FCEUmm versions. */
++   AddExState(turbo_button_toggle, sizeof(turbo_button_toggle), 0, "TBTG");
++
+    if (palette_switch_enabled)
+       environ_cb(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, desc_ps);
+    else
+diff --git a/src/filter.c b/src/filter.c
+--- a/src/filter.c
++++ b/src/filter.c
+@@ -12,16 +12,15 @@
+ static uint32 mrratio;
+ 
+ int64 sexyfilter_acc1 = 0, sexyfilter_acc2 = 0;
++int64 sexyfilter2_acc = 0;
+ 
+ void SexyFilter2(int32 *in, int32 count) {
+-	static int64 acc = 0;
+-
+ 	while (count--) {
+ 		int64 dropcurrent;
+-		dropcurrent = ((*in << 16) - acc) >> 3;
++		dropcurrent = ((*in << 16) - sexyfilter2_acc) >> 3;
+ 
+-		acc += dropcurrent;
+-		*in = acc >> 16;
++		sexyfilter2_acc += dropcurrent;
++		*in = sexyfilter2_acc >> 16;
+ 		in++;
+ 	}
+ }
+diff --git a/src/filter.h b/src/filter.h
+--- a/src/filter.h
++++ b/src/filter.h
+@@ -6,6 +6,6 @@
+ void SexyFilter(int32 *in, int32 *out, int32 count);
+ void SexyFilter2(int32 *in, int32 count);
+ 
+-extern int64 sexyfilter_acc1, sexyfilter_acc2;
++extern int64 sexyfilter_acc1, sexyfilter_acc2, sexyfilter2_acc;
+ 
+ #endif
+diff --git a/src/mappers/hw/mmc1.c b/src/mappers/hw/mmc1.c
+--- a/src/mappers/hw/mmc1.c
++++ b/src/mappers/hw/mmc1.c
+@@ -178,7 +178,9 @@
+ 	MMC1MIRROR();
+ 	MMC1CHR();
+ 	MMC1PRG();
+-	lreset = 0;			/* timestamp(base) is not stored in save states. */
++	/* both the time and lreset are in the state: only a state without a usable lreset needs help */
++	if (lreset > timestampbase + timestamp)
++		lreset = 0;
+ }
+ 
+ static void MMC1CMReset(void) {
+diff --git a/src/mappers/hw/mmc3.c b/src/mappers/hw/mmc3.c
+--- a/src/mappers/hw/mmc3.c
++++ b/src/mappers/hw/mmc3.c
+@@ -940,6 +940,14 @@
+ 	}
+ }
+ 
++/* The CHR wrapper only acts on the register that was selected last, so after a load the banks are set from the latch
++ * and the registers */
++static void M165Restore(int version) {
++	GenMMC3Restore(version);
++	M165PPUFD();
++	M165PPUFE();
++}
++
+ static void M165Power(void) {
+ 	EXPREGS[0] = 0xFD;
+ 	GenMMC3Power();
+@@ -950,6 +958,7 @@
+ 	cwrap = M165CWM;
+ 	PPU_hook = M165PPU;
+ 	info->Power = M165Power;
++	GameStateRestore = M165Restore;
+ 	CHRRAMSIZE = 4096;
+ 	CHRRAM = (uint8*)FCEU_gmalloc(CHRRAMSIZE);
+ 	SetupCartCHRMapping(0x10, CHRRAM, CHRRAMSIZE, 1);
+diff --git a/src/mappers/mapper024.c b/src/mappers/mapper024.c
+--- a/src/mappers/mapper024.c
++++ b/src/mappers/mapper024.c
+@@ -222,7 +222,8 @@
+ 
+ 	if (vpsg2[2] & 0x80) {
+ 		uint32 freq3;
+-		static uint32 duff = 0;
++		/* always follows phaseacc, which is in the state */
++		uint32 duff = (((phaseacc >> 3) & 0x1f) << 4) * 6 / 8;
+ 
+ 		freq3 = (vpsg2[1] + ((vpsg2[2] & 15) << 8) + 1);
+ 
+diff --git a/src/mappers/mapper026.c b/src/mappers/mapper026.c
+--- a/src/mappers/mapper026.c
++++ b/src/mappers/mapper026.c
+@@ -227,7 +227,8 @@
+ 
+ 	if (vpsg2[2] & 0x80) {
+ 		uint32 freq3;
+-		static uint32 duff = 0;
++		/* always follows phaseacc, which is in the state */
++		uint32 duff = (((phaseacc >> 3) & 0x1f) << 4) * 6 / 8;
+ 
+ 		freq3 = (vpsg2[1] + ((vpsg2[2] & 15) << 8) + 1);
+ 
+diff --git a/src/mappers/mapper342.c b/src/mappers/mapper342.c
+--- a/src/mappers/mapper342.c
++++ b/src/mappers/mapper342.c
+@@ -2251,7 +2251,8 @@
+ 
+ static void COOLGIRL_Restore(int version) {
+ 	COOLGIRL_Sync();
+-	lreset = 0;
++	if (lreset > timestampbase + timestamp)
++		lreset = 0;
+ }
+ 
+ #define ExState(var, varname) AddExState(&var, sizeof(var), 0, varname)
+diff --git a/src/mappers/sound/fdssound.c b/src/mappers/sound/fdssound.c
+--- a/src/mappers/sound/fdssound.c
++++ b/src/mappers/sound/fdssound.c
+@@ -49,6 +49,7 @@
+ 
+ static FDSSOUND fdso;
+ static int32 FBC = 0;
++static int32 counto[2] = { 0, 0 };	/* envelope dividers */
+ 
+ #define  SPSG  fdso.SPSG
+ #define b19shiftreg60  fdso.b19shiftreg60
+@@ -73,6 +74,14 @@
+ 	AddExState(&b24adder66, 4, 1, "B66");
+ 	AddExState(&b24latch68, 4, 1, "B68");
+ 	AddExState(&b17latch76, 4, 1, "B76");
++
++	/* where the clocks stand between two steps: without them a frame that is run again sounds different,
++	 * and the envelope, which a game can read back, steps at another time */
++	AddExState(&fdso.count, 8, 1, "FDCN");
++	AddExState(&fdso.envcount, 8, 1, "FDEN");
++	AddExState(&counto[0], 4, 1, "FDE0");
++	AddExState(&counto[1], 4, 1, "FDE1");
++	AddExState(&FBC, 4, 1, "FDBC");
+ }
+ 
+ static uint8 FDSSRead(uint32 A) {
+@@ -128,8 +137,6 @@
+ 
+ 	for (x = 0; x < 2; x++)
+ 		if (!(SPSG[x << 2] & 0x80) && !(SPSG[0x3] & 0x40)) {
+-			static int counto[2] = { 0, 0 };
+-
+ 			if (counto[x] <= 0) {
+ 				if (!(SPSG[x << 2] & 0x80)) {
+ 					if (SPSG[x << 2] & 0x40) {
+@@ -269,6 +276,7 @@
+ 
+ void FDSSoundReset(void) {
+ 	memset(&fdso, 0, sizeof(fdso));
++	counto[0] = counto[1] = 0;
+ 	FDS_ESI();
+ 	GameExpSound.HiSync = HQSync;
+ 	GameExpSound.HiFill = RenderSoundHQ;
+diff --git a/src/mappers/sound/vrc6sound.c b/src/mappers/sound/vrc6sound.c
+--- a/src/mappers/sound/vrc6sound.c
++++ b/src/mappers/sound/vrc6sound.c
+@@ -124,7 +124,8 @@
+ 
+ 	if (vpsg2[2] & 0x80) {
+ 		uint32 freq3;
+-		static uint32 duff = 0;
++		/* always follows phaseacc, which is in the state */
++		uint32 duff = (((phaseacc >> 3) & 0x1f) << 4) * 6 / 8;
+ 
+ 		freq3 = (vpsg2[1] + ((vpsg2[2] & 15) << 8) + 1);
+ 
+diff --git a/src/sound.c b/src/sound.c
+--- a/src/sound.c
++++ b/src/sound.c
+@@ -1109,6 +1109,12 @@
+ 	{ &EnvUnits[1].decvolume, 1, "E1DV" },
+ 	{ &EnvUnits[2].decvolume, 1, "E2DV" },
+ 
++	/* a restart that was written but not done yet */
++	{ &EnvUnits[0].reloaddec, 4 | FCEUSTATE_RLSB, "E0RL" },
++	{ &EnvUnits[1].reloaddec, 4 | FCEUSTATE_RLSB, "E1RL" },
++	{ &EnvUnits[2].reloaddec, 4 | FCEUSTATE_RLSB, "E2RL" },
++	{ sweepReload, 2, "SWRL" },
++
+ 	{ &lengthcount[0], 4 | FCEUSTATE_RLSB, "LEN0" },
+ 	{ &lengthcount[1], 4 | FCEUSTATE_RLSB, "LEN1" },
+ 	{ &lengthcount[2], 4 | FCEUSTATE_RLSB, "LEN2" },
+@@ -1128,6 +1134,7 @@
+ 
+ 	{ &DMCHaveDMA, 1, "5VDM" },
+ 	{ &DMCHaveSample, 1, "5VSP" },
++	{ &DMCDMABuf, 1, "5DBF" },	/* the sample byte that was read but not played yet */
+ 
+ 	{ &DMCSizeLatch, 1, "5SZL" },
+ 	{ &DMCAddressLatch, 1, "5ADL" },
+@@ -1157,6 +1164,7 @@
+ 	{ &wlcount[3], sizeof(wlcount[3]) | FCEUSTATE_RLSB, "WLC4" },
+ 	{ &sexyfilter_acc1, sizeof(sexyfilter_acc1) | FCEUSTATE_RLSB, "FAC1" },
+ 	{ &sexyfilter_acc2, sizeof(sexyfilter_acc2) | FCEUSTATE_RLSB, "FAC2" },
++	{ &sexyfilter2_acc, sizeof(sexyfilter2_acc) | FCEUSTATE_RLSB, "FAC3" },
+ 	{ &lq_tcout, sizeof(lq_tcout) | FCEUSTATE_RLSB, "TCOU"},
+ 
+ /* 2018-12-14 - Wii and possibly other big-endian platforms are having
+diff --git a/src/state.c b/src/state.c
+--- a/src/state.c
++++ b/src/state.c
+@@ -267,10 +267,24 @@
+    memcpy(LaterDesc, desc, 4);
+ }
+ 
++/* newer FCEUmm versions have one sprite address, in PPUR, and no longer save the second one */
++extern uint8 PPUSPL;
++static int NoPSPL;
++
+ static int IsLaterField(const char *desc)
+ {
+-   return !strncmp(desc, "IRQS", 4) || !strncmp(desc, "DBTN", 4) || !strncmp(desc, "CHRM", 4)
+-      || (LaterDesc[0] && !strncmp(desc, LaterDesc, 4));
++   static const char *const later[] = {
++      "IRQS", "DBTN", "CHRM",
++      "5DBF", "E0RL", "E1RL", "E2RL", "SWRL", "TBTG", "FDCN", "FDEN", "FDE0", "FDE1", "FDBC",
++      "FAC1", "FAC2", "FAC3",  /* newer FCEUmm versions call these FLT1 to FLT3 */
++      "SPLS", "SDRU"           /* MMC5: the scroll of a split screen (one game has it) and $5015, also renamed since */
++   };
++   int i;
++
++   for (i = 0; i < (int)(sizeof(later) / sizeof(later[0])); i++)
++      if (!strncmp(desc, later[i], 4))
++         return 1;
++   return LaterDesc[0] && !strncmp(desc, LaterDesc, 4);
+ }
+ 
+ /* Is every field of sf in this chunk, with the size it has now? */
+@@ -294,8 +308,13 @@
+             break;
+          pos += 8 + len;
+       }
+-      if (pos >= size && !IsLaterField(sf->desc))
+-         return 0;
++      if (pos >= size)
++      {
++         if (!strncmp(sf->desc, "PSPL", 4))
++            NoPSPL = 1;
++         else if (!IsLaterField(sf->desc))
++            return 0;
++      }
+    }
+    return 1;
+ }
+@@ -311,6 +330,7 @@
+    uint32 pos = 16, end;
+    int i;
+ 
++   NoPSPL = 0;
+    if (size < 16 || memcmp(data, "FCS", 3) != 0)
+       return 0;
+ 
+@@ -439,6 +459,10 @@
+    totalsize = FCEU_de32lsb(header + 4);
+ 
+    x = ReadStateChunks(mem, totalsize);
++
++   if (NoPSPL)
++      PPUSPL = PPU[3];
++   NoPSPL = 0;
+ 
+    if (stateversion < 9500)
+       cpu.IRQlow = 0;

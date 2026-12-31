@@ -1,0 +1,171 @@
+Hyperstone games: counting, recolouring and byte copy loops in one go
+
+Base: libretro/FBNeo a559778bdc4566fe6fa6c27947a320200faf7778, after speed/0020
+
+fast_loop() and fast_blit() already run the copy loops of the compiler as a whole. Pasha Pasha 2 spends a lot of time in
+three more loops that end with a compare: one only counts up to a constant (up to 90 % of a frame while the next scene
+is prepared), one replaces a colour byte by byte and one copies bytes. They are recognised by their exact instructions
+now. Registers, flags, memory and cycles are the same as before, a loop stops at the end of the timeslice, and the last
+iteration is left to the instructions as in the other two functions.
+
+--- a/src/cpu/e132xs/e132xsfast.inc
++++ b/src/cpu/e132xs/e132xsfast.inc
+@@ -733,7 +733,114 @@
+ 	bs->length = drawn ? 2 : 1;
+ 	return 1;
+ }
++
++// Two byte loops written by hand (Pasha Pasha 2):
++//
++//   recolour, delayed:  loop: ldbu v,[dst]  cmp v,key  bne skip  stb [dst],new
++//                       skip: addi counter,-1  cmpi counter,-1  dbne loop   (delay slot: addi dst,1)
++//   copy:               loop: ldbs v,[src]  addi i,1  stb [dst],v  addi dst,1  addi src,1
++//                             cmp i,end  bst loop
++//
++// Every iteration takes 8 cycles, with and without a store. Same rules as for fast_loop().
++static __attribute__((noinline)) INT32 fast_bytes(UINT32 *const L, UINT32 *const srp, UINT8 *const code, const UINT32 head, const INT32 recolour, const INT32 cycles)
++{
++	if ((head & 0xffe) > 0x1000 - 20 || cycles < 8) return 0;
+ 
++	const UINT16 *const w = (const UINT16*)(code + (head & 0xffe));
++	#define W(n) ((UINT32)BURN_ENDIAN_SWAP_INT16(w[n]))
++	const UINT32 fp = *srp >> 25;
++	#define LR(n) L[((n) + fp) & 63]
++	const UINT32 val = W(0) & 0x0f;
++	UINT32 n = (UINT32)cycles / 8, k = 0, v = 0, sr = *srp;
++
++	if (recolour)
++	{
++		const UINT32 dst = (W(0) >> 4) & 0x0f, key = W(2) & 0x0f, col = W(4) & 0x0f, counter = (W(6) >> 4) & 0x0f;
++		if ((W(0) >> 8) != 0x93 || W(1) != 0x1000 || W(2) != (0x2300 | (val << 4) | key) || W(3) != 0xf304 ||
++			W(4) != (0x9b00 | (dst << 4) | col) || W(5) != 0x1000 || W(6) != (0x6b0f | (counter << 4)) ||
++			W(7) != (0x630f | (counter << 4)) || W(9) != (0x6a01 | (dst << 4))) return 0;
++		if (val == dst || val == key || val == col || val == counter || dst == key || dst == col || dst == counter ||
++			key == counter || col == counter) return 0;
++
++		if (n > LR(counter)) n = LR(counter);
++		const UINT32 from = LR(key), to = LR(col) & 0xff;
++		UINT32 d = LR(dst) + 1;
++
++		while (k < n)
++		{
++			UINT8 *const dp = mem[1][d >> 12];
++			if (dp == NULL || dp == code || mem[0][d >> 12] != dp) break;
++			UINT32 o = d & 0xfff, m = 0x1000 - o;
++			if (m > n - k) m = n - k;
++			const UINT32 e = o + m;
++			v = dp[(e - 1) ^ 1];
++			if (from < 0x100)
++			{
++				// the bytes of each half word are swapped, which only matters at both ends
++				if (o & 1) { if (dp[o ^ 1] == from) dp[o ^ 1] = to; o++; }
++				if (o < e && (e & 1)) { if (dp[(e - 1) ^ 1] == from) dp[(e - 1) ^ 1] = to; }
++				for (const UINT32 e2 = e & ~1; o < e2; o++) dp[o] = (dp[o] == from) ? to : dp[o];
++			}
++			d += m; k += m;
++		}
++		if (k == 0) return 0;
++
++		LR(val) = v;
++		LR(dst) = d - 1;
++		LR(counter) -= k;
++		{ const UINT32 s = 0xffffffff, c = LR(counter); F_CMP(s, c) }
++	}
++	else
++	{
++		const UINT32 src = (W(0) >> 4) & 0x0f, i = (W(2) >> 4) & 0x0f, dst = (W(3) >> 4) & 0x0f, end = W(7) & 0x0f;
++		if ((W(0) >> 8) != 0x93 || W(1) != 0 || W(2) != (0x6a01 | (i << 4)) || W(3) != (0x9b00 | (dst << 4) | val) || W(4) != 0 ||
++			W(5) != (0x6a01 | (dst << 4)) || W(6) != (0x6a01 | (src << 4)) || W(7) != (0x2300 | (i << 4) | end)) return 0;
++		if (val == src || val == i || val == dst || val == end || src == i || src == dst || src == end || i == dst || i == end || dst == end) return 0;
++
++		if (LR(i) >= LR(end)) return 0;
++		if (n > LR(end) - LR(i) - 1) n = LR(end) - LR(i) - 1;
++		UINT32 s = LR(src), d = LR(dst);
++
++		while (k < n)
++		{
++			const UINT8 *const sp = mem[0][s >> 12];
++			UINT8 *const dp = mem[1][d >> 12];
++			if (sp == NULL || dp == NULL || dp == code) break;
++			const UINT32 so = s & 0xfff, dof = d & 0xfff;
++			UINT32 m = 0x1000 - ((so > dof) ? so : dof), j = 0;
++			if (m > n - k) m = n - k;
++			if (!((so ^ dof) & 1) && (sp + so >= dp + dof + m + 2 || dp + dof >= sp + so + m + 2))
++			{
++				if (so & 1) { dp[dof ^ 1] = sp[so ^ 1]; j = 1; }
++				memcpy(dp + dof + j, sp + so + j, (m - j) & ~1);
++				j += (m - j) & ~1;
++			}
++			for (; j < m; j++) dp[(dof + j) ^ 1] = sp[(so + j) ^ 1];
++			v = (INT32)(INT8)dp[(dof + m - 1) ^ 1];
++			s += m; d += m; k += m;
++		}
++		if (k == 0) return 0;
++
++		LR(val) = v;
++		LR(src) = s;
++		LR(dst) = d;
++		LR(i) += k;
++		{ const UINT32 e = LR(end), c = LR(i); F_CMP(e, c) }
++	}
++	#undef LR
++	#undef W
++
++	*srp = sr;
++	return k;
++}
++
++#define F_BYTES(target, recolour)                                           \
++	if (rel == -18 && len == 1 && (((target) ^ opc) & 0xfffff000) == 0 && ((!m_timer_int_pending && !(ISR & 0x7f)) || !interrupt_waiting())) { \
++		const INT32 done = fast_bytes(L, &sr, code, target, recolour, ((icount - limit) >> m_clock_scale) - 16); \
++		icount -= (done * 8) << m_clock_scale;                              \
++		intblock -= done * 7;                                               \
++	}
++
+ // a short backward branch is taken: BNE and DBNE, both without extension word
+ #define F_BLIT(target, isdelayed, base)                                     \
+ 	if (rel == ((isdelayed) ? -20 : -14) && (((target) ^ (opc + 6)) & 0xfffff000) == 0 && ((!m_timer_int_pending && !(ISR & 0x7f)) || !interrupt_waiting())) { \
+@@ -754,10 +861,30 @@
+ 	}
+ #define F_BNE() { F_PCREL() if (delayed) BAIL; if (!(sr & 2)) { pc += rel; if (len == 1) { F_BLIT(pc, 0, intblock - 1) F_LOOP(pc, 0) } sr &= ~0x10; NEXT(len, c2); } NEXT(len, c1); }
+ #define F_DBNE() { F_PCREL() if (delayed) BAIL; if (!(sr & 2)) { \
+-	delay_pc = pc + rel; if (len == 1) { F_BLIT(delay_pc, 1, 2) F_LOOP(delay_pc, 1) } delayed = 1; intblock = 3; ilc = len; icount -= c1; --intblock; \
++	delay_pc = pc + rel; if (len == 1) { F_BLIT(delay_pc, 1, 2) F_BYTES(delay_pc, 1) F_LOOP(delay_pc, 1) } delayed = 1; intblock = 3; ilc = len; icount -= c1; --intblock; \
+ 	if (icount <= limit) goto out; FETCH(); real_limit = limit; limit = 0x7fffffff; goto *table[op >> 8]; } NEXT(len, c1); }
+ 
+ #define F_BCC(cond) { F_PCREL() if (delayed) BAIL; if (cond) { pc += rel; sr &= ~0x10; NEXT(len, c2); } NEXT(len, c1); }
++// Waiting by counting, "loop: addi Ln,1  cmpi Ln,const  bse loop": goes on to the count that is
++// reached before the timeslice ends. The last time around is left to the instructions.
++#define F_COUNT(target)                                                     \
++	if (rel == -8 && (((target) ^ opc) & 0xfffff000) == 0) {                \
++		const UINT16 *const cw = (const UINT16*)(code + ((target) & 0xffe)); \
++		const UINT32 cop = BURN_ENDIAN_SWAP_INT16(cw[0]);                   \
++		if ((cop & 0xff0f) == 0x6a01 && BURN_ENDIAN_SWAP_INT16(cw[1]) == ((cop & 0xf0) | 0x6302) && ((!m_timer_int_pending && !(ISR & 0x7f)) || !interrupt_waiting())) { \
++			UINT32 *const cr = &L[(((cop >> 4) & 0x0f) + (sr >> 25)) & 0x3f]; \
++			const UINT32 cend = BURN_ENDIAN_SWAP_INT16(cw[2]);              \
++			INT32 cn = (((icount - limit) >> m_clock_scale) - 16) / 4;      \
++			if (*cr < cend && cn > 0) {                                     \
++				if ((UINT32)cn > cend - *cr) cn = cend - *cr;               \
++				*cr += cn;                                                  \
++				icount -= (cn * 4) << m_clock_scale;                        \
++				intblock -= cn * 3;                                         \
++			}                                                               \
++		}                                                                   \
++	}
++#define F_BST() { F_PCREL() if (delayed) BAIL; if (sr & 1) { pc += rel; F_BYTES(pc, 0) sr &= ~0x10; NEXT(len, c2); } NEXT(len, c1); }
++#define F_BSE() { F_PCREL() if (delayed) BAIL; if (sr & 3) { pc += rel; F_COUNT(pc) sr &= ~0x10; NEXT(len, c2); } NEXT(len, c1); }
+ #define F_DBCC(cond, cyc) { F_PCREL() if (delayed) BAIL; if (cond) { \
+ 	delay_pc = pc + rel; delayed = 1; intblock = 3; ilc = len; icount -= (cyc); --intblock; \
+ 	if (icount <= limit) goto out; FETCH(); real_limit = limit; limit = 0x7fffffff; goto *table[op >> 8]; } NEXT(len, cyc); }
+@@ -990,9 +1117,9 @@
+ 	op_f1: F_BCC(!(sr & 8))
+ 	op_f2: F_BCC(  sr & 2)
+ 	op_f3: F_BNE()
+-	op_f4: F_BCC(  sr & 1)
++	op_f4: F_BST()
+ 	op_f5: F_BCC(!(sr & 1))
+-	op_f6: F_BCC(  sr & 3)
++	op_f6: F_BSE()
+ 	op_f7: F_BCC(!(sr & 3))
+ 	op_f8: F_BCC(  sr & 4)
+ 	op_f9: F_BCC(!(sr & 4))

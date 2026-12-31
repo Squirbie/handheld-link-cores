@@ -19,3 +19,11 @@
 0019-netplay-random-numbers-pia-late-items-bf16.patch
 0020-faster-tilemaps-namco-road.patch
 0021-mame-rand-null-timers-deco-colors-bf17.patch
+0022-more-values-in-the-state-bf18.patch
+0023-games-start-sooner.patch
+0024-circuit-sounds-samples-i8035-in-the-state.patch
+0025-states-after-a-reset.patch
+0026-a-state-draws-only-the-tiles-that-changed.patch
+0027-the-second-pad.patch
+0028-stick-in-the-state-bf21.patch
+0029-check-namco-system-1-banks-before-loading.patch

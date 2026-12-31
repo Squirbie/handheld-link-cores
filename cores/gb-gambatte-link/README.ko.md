@@ -8,9 +8,9 @@
 
 | | |
 |---|---|
-| 코어 파일 | `gambatte_libretro.so` (aarch64 리눅스, 4,367,384바이트) |
-| 버전 | `v0.5.0-netlink-4041d5a-hb-v5irh4` (통신 규약 이름 `gambatte-hb-link-6`, 패치 이름에서는 v5irh4) |
-| md5 | `6f8f87ffaa681219e250b6baf4342ab7` |
+| 코어 파일 | `gambatte_libretro.so` (aarch64 리눅스, 4,367,432바이트) |
+| 버전 | `v0.5.0-netlink-4041d5a-hb-v5irh5` (통신 규약 이름 `gambatte-hb-link-6`, 패치 이름에서는 v5irh5) |
+| md5 | `01bc1356ef1f824a49b4328c51161795` |
 | 원본 | [libretro/gambatte-libretro](https://github.com/libretro/gambatte-libretro) 커밋 `4041d5a` |
 | 라이선스 | GPL-2.0-only |
 | 시험한 기기 | Anbernic RG35XX Pro · KNULLI |
@@ -54,15 +54,17 @@ RG35XX Pro(KNULLI, aarch64 리눅스)에 실제로 들어간 최종판이에요.
 5. **포켓몬 카드 GB 2**: 받는 쪽이 첫 바이트를 읽기 전에 같은 장 안에 둘째 바이트가 와서 덮어쓰던 것을, 보낸 쪽 틈이 한 장 이상일 때 다음 장 반 틱까지 붙잡아 고쳤어요.
 6. **나의 캠프장**: 듣는 상대가 있으면 LED를 켜기 직전에 만나고(인사 펄스를 놓치던 것), 긴 펄스 꼬리는 받는 쪽이 2번 이하 읽었을 때만 남겨요(짧은 비트 길이를 늘리던 것).
 7. **잡음 채널 소리(v5irh4, 2026-12-25)**: 우리 바탕 커밋 뒤에 원본에 들어간 고침 둘을 가져왔어요. NR43을 쓸 때 잡음 박자를 다시 맞추고(포켓몬의 코일 울음소리 등), 오래 쉰 15비트 잡음이 이어지는 모양을 바로잡아요. 통신 · 적외선 코드는 v5irh3과 같고, v5irh3 상태 저장도 읽혀요.
+8. **이어진 동안의 속도(v5irh5, 2026-12-30)**: 테트리스 DX는 한 장마다 바이트를 네 번쯤 주고받아서, 와이파이에서는 한 장에 걸리는 시간이 들쭉날쭉해요. 소리 완충(audio latency)이 우리 설정인 16ms이면 소리가 중간에 떨어지면서 이어진 게임이 47fps로 돌았어요. 이제 상대가 이어져 있는 동안에는 코어가 레트로아크에 64ms 이상을 달라고 해서 59fps로 돌아요. 혼자 할 때는 원래 설정 그대로예요.
 
-패치된 코드와 판 글자(`-hb-v5irh4`) 속 `hb_` · `HB_`로 시작하는 이름과 `hanbang`이라는 글자는 '여기를 고쳤다'는 우리 표시일 뿐이에요. 패치 · 바이너리 · 스크립트가 서로 맞도록 이름을 바꾸지 않고 그대로 뒀어요.
+패치된 코드와 판 글자(`-hb-v5irh5`) 속 `hb_` · `HB_`로 시작하는 이름과 `hanbang`이라는 글자는 '여기를 고쳤다'는 우리 표시일 뿐이에요. 패치 · 바이너리 · 스크립트가 서로 맞도록 이름을 바꾸지 않고 그대로 뒀어요.
 
 ### 확인한 것
 
-- 최종 .so 안에 각 패치가 넣은 표시 글자(`hb-v5irh4`, `ir-tx-meet`, `hold2f`, `crossQ-00`, `unarmed00`, `ir-stop-timeout`, `gambatte-hb-link-6`)가 모두 있고, 이전 판의 `crossQ-ff` · `unarmedFF`는 없어요.
+- 최종 .so 안에 각 패치가 넣은 표시 글자(`hb-v5irh5`, `ir-tx-meet`, `hold2f`, `crossQ-00`, `unarmed00`, `ir-stop-timeout`, `gambatte-hb-link-6`)가 모두 있고, 이전 판의 `crossQ-ff` · `unarmedFF`는 없어요.
 - v5irh3 단계에서 앞 판 기능이 그대로인지 다시 확인했어요(앞 판 v5irh2와 같은 결과): 이상한 소포 4/4, 카드 뿅 1/1, 핀볼 점수 3/3, 테트리스 DX · 카드 GB2 · 몬스터 캡슐 같음. 나의 캠프장 교환은 가상 머신 6/6, 기기용 빌드 2/2. 기기에서는 핀볼 두 대 켜짐 · 점수 전송 · 멈춤 없음을 확인했어요.
 - v5irh4는 잡음 채널만 바뀌었어요. 먼저 이 패치들로 v5irh3을 다시 만들어 배포한 파일과 바이트까지 같은 것을 확인하고, 그 위에 소리 고침 둘을 얹었어요. 같은 게임에서 두 판의 화면이 같았고 v5irh3 상태 저장도 읽혔어요.
 - 기기 두 대(2026-12-25, 와이파이): 테트리스 2PLAYER 대전이 두 기기에서 같은 조각으로 시작해 진행됐어요.
+- v5irh5는 소리 완충을 청하는 부분만 바뀌었어요. RG35XX Pro 두 대의 와이파이(2026-12-30)에서 테트리스 DX 대전이 58 ~ 59fps로 돌았어요. 두 번 가운데 첫 번째에는 몇 초 동안 46fps까지 떨어진 적이 한 번 있어요. 고치기 전에는 내내 46 ~ 48이었어요. 한 사람이 나가도 남은 쪽은 59fps로 계속됐어요. 테트리스, 포켓몬 골드와 실버, 몬스터 캡슐 GB는 이어져서 메뉴까지 59fps로 돌았어요.
 - 한계: 기기 와이파이 아래의 장시간 시험, 3인 이상, 소리는 보지 않았어요.
 
 ## 코어 옵션
@@ -123,26 +125,26 @@ while read -r p; do
   git apply "$CORE/patches/$p" || exit 1
 done < "$CORE/patches/series" || exit 1
 # (나) 또는 한 덩어리(둘 다 하지 마세요)
-# git apply "$CORE/patches/all-in-one/gambatte-link-v5irh4-vs-4041d5a.patch"
+# git apply "$CORE/patches/all-in-one/gambatte-link-v5irh5-vs-4041d5a.patch"
 
-make -B -j2 platform=unix CC=gcc CXX=g++ 'GIT_VERSION="-4041d5a-hb-v5irh4"'
+make -B -j2 platform=unix CC=gcc CXX=g++ 'GIT_VERSION="-4041d5a-hb-v5irh5"'
 # 결과: ./gambatte_libretro.so  (strip 하지 않은 상태가 기기에 들어간 파일이에요)
 ```
 
 - `platform=unix`는 `HAVE_NETWORK=1`을 켜서 이 패치가 컴파일되게 해요.
-- `GIT_VERSION`은 코어 정보의 판 글자(`v0.5.0-netlink-4041d5a-hb-v5irh4`)를 정해요. 다른 글자를 써도 동작은 같아요.
+- `GIT_VERSION`은 코어 정보의 판 글자(`v0.5.0-netlink-4041d5a-hb-v5irh5`)를 정해요. 다른 글자를 써도 동작은 같아요.
 - 패치는 `patch -p1`로도 얹혀요.
 - 컴파일러가 다르면 바이트까지 같은 .so는 안 나와요. 동작이 같은지는 코어 안의 판 글자와 위 '확인한 것'으로 보세요.
 
 ### 다시 만들 수 있는지
 
-- 원본 트리 해시 `a28a8644a1c4987b8407251547d3960b9422710a`가 GitHub의 값과 같아요. 패치를 차례대로 얹으면 기록된 최종 빌드 소스와 파일마다 같은 트리가 나와요. git apply 차례 · git apply 한 덩어리 · patch -p1 차례, 세 방식 모두 같은 트리 `ed66cd4f2de5cda92788d9b4f925509d9ef65015`이에요.
+- 원본 트리 해시 `a28a8644a1c4987b8407251547d3960b9422710a`가 GitHub의 값과 같아요. 패치를 차례대로 얹으면 기록된 최종 빌드 소스와 파일마다 같은 트리가 나와요. git apply 차례 · git apply 한 덩어리 · patch -p1 차례, 세 방식 모두 같은 트리 `bc643b58664bbd11d1db4d967c1f4e073f815cf5`이에요.
 - 같은 컴파일러(aarch64 리눅스 가상 머신의 GCC)로 이 패치들에서 v5irh3을 다시 만들면 바이트까지 같은 .so가 나와요.
 - 최신 원본(`master`)으로 옮기는 일은 하지 않았어요(아래 '원본에 보내기' 참고). 기준은 2024-02 커밋 `4041d5a`예요.
 
 ## 패치
 
-이 순서대로 얹어요. `patches/series`에 같은 순서가 적혀 있어요. 한 덩어리로 쓰려면 `patches/all-in-one/gambatte-link-v5irh4-vs-4041d5a.patch` 하나만 쓰세요(개별 패치와 같이 쓰면 두 번 얹혀요).
+이 순서대로 얹어요. `patches/series`에 같은 순서가 적혀 있어요. 한 덩어리로 쓰려면 `patches/all-in-one/gambatte-link-v5irh5-vs-4041d5a.patch` 하나만 쓰세요(개별 패치와 같이 쓰면 두 번 얹혀요).
 
 기준: libretro/gambatte-libretro 커밋 `4041d5a6c474d2d01b4cb1e81324b06b51d0147b`(2024-02-23, "Fetch translations & Recreate libretro_core_options_intl.h"), 트리 해시 `a28a8644a1c4987b8407251547d3960b9422710a`.
 
@@ -154,10 +156,11 @@ make -B -j2 platform=unix CC=gcc CXX=g++ 'GIT_VERSION="-4041d5a-hb-v5irh4"'
 | 4 | [`0004-hold-second-byte-to-next-frame-v5irh2.patch`](patches/0004-hold-second-byte-to-next-frame-v5irh2.patch) | 포켓몬 카드 GB2 손잡기 | v5irh2, md5 `ccf076adc253367aa2ec04b8c8ec954d` |
 | 5 | [`0005-infrared-meet-before-led-and-pulse-tail-v5irh3.patch`](patches/0005-infrared-meet-before-led-and-pulse-tail-v5irh3.patch) | 나의 캠프장 적외선 | v5irh3, md5 `8c0eb89d9c157eda094b293a4aa0b976` |
 | 6 | [`0006-noise-channel-fixes-from-upstream-v5irh4.patch`](patches/0006-noise-channel-fixes-from-upstream-v5irh4.patch) | 원본의 잡음 채널 고침 둘 | v5irh4, md5 `6f8f87ffaa681219e250b6baf4342ab7` |
+| 7 | [`0007-audio-buffer-while-linked-v5irh5.patch`](patches/0007-audio-buffer-while-linked-v5irh5.patch) | 이어진 동안 소리 완충 64ms | v5irh5, md5 `01bc1356ef1f824a49b4328c51161795` |
 
 - 각 패치 머리말(`Subject` · `Origin` · 짧은 요약 · 설명)에 무엇을 왜 바꿨는지 있어요.
 - md5는 그 단계에서 만든 .so의 지문이에요. 개발 기록에서 가져온 값이고, 최종판만 이 폴더의 대상 파일과 같아요.
-- 버전 이력(모두 2026년): v2 ~ v3j(10/15, 바이트 밀림 · 시간 맞춤 · 비치발리볼 · 포켓몬 카드 GB) → v4bm(10/15, 비트매니아) → v4bt ~ v4bv(10/18 ~ 10/19, 부트롬 중 재시작) → v4bw(10/21, 열혈 신기록 · 몬스터 캡슐 GB) → v5ir(10/26, 적외선) → v5irh → v5irh2 → v5irh3(10/26) → v5irh4(12/25, 원본 소리 고침 둘). v4bw까지는 모두 0001에 들어 있어요.
+- 버전 이력(모두 2026년): v2 ~ v3j(10/15, 바이트 밀림 · 시간 맞춤 · 비치발리볼 · 포켓몬 카드 GB) → v4bm(10/15, 비트매니아) → v4bt ~ v4bv(10/18 ~ 10/19, 부트롬 중 재시작) → v4bw(10/21, 열혈 신기록 · 몬스터 캡슐 GB) → v5ir(10/26, 적외선) → v5irh → v5irh2 → v5irh3(10/26) → v5irh4(12/25, 원본 소리 고침 둘) → v5irh5(12/30, 이어진 동안 소리 완충). v4bw까지는 모두 0001에 들어 있어요.
 
 ## 원본에 보내기
 

@@ -11,16 +11,16 @@
 | Project | What it is | How it relates to this folder |
 |---|---|---|
 | [JesseTG/melonds-ds](https://github.com/JesseTG/melonds-ds) | the libretro core "melonDS DS" (`melondsds_libretro`) | **our upstream** |
-| [melonDS-emu/melonDS](https://github.com/melonDS-emu/melonDS) | the emulator itself, with its own desktop program | melonDS DS is built around its engine. The build downloads the engine from [JesseTG/melonDS](https://github.com/JesseTG/melonDS): commit `906e9eb` of melonDS-emu plus one commit. We don't change it. Our patches for that project's own LAN play are in [`ds-melonds-lan`](../ds-melonds-lan/) |
+| [melonDS-emu/melonDS](https://github.com/melonDS-emu/melonDS) | the emulator itself, with its own desktop program | melonDS DS is built around its engine. The build downloads the engine from [JesseTG/melonDS](https://github.com/JesseTG/melonDS): commit `906e9eb` of melonDS-emu plus one commit. We fix four mistakes in it. Our patches for that project's own LAN play are in [`ds-melonds-lan`](../ds-melonds-lan/) |
 | [libretro/melonDS](https://github.com/libretro/melonDS) | the older libretro core "melonDS" (`melonds_libretro`) | a different core; these patches are not for it |
 | [rafaelvcaetano/melonDS-android](https://github.com/rafaelvcaetano/melonDS-android) | the Android app | a separate program; it can't use this file or these patches |
 
 | | |
 |---|---|
 | Core file | `melondsds_libretro.so` (linux aarch64, 5,546,496 bytes) |
-| Version | upstream v1.4.0 plus six patches (we call this final build "v2") |
-| md5 | `e0f45595139d4c81ce8b442498c4f6ad` (release copy; the device build is `5443e0001602467348f4df9ea42c5849` — they differ only in 8 embedded build-path strings, which the release copy has neutralized) |
-| Upstream | [JesseTG/melonds-ds](https://github.com/JesseTG/melonds-ds) v1.4.0 (`f394adb`)<br>Engine, fetched by the upstream build and **not modified**: [JesseTG/melonDS](https://github.com/JesseTG/melonDS), branch `jtg/fix-uninitialized-opengl` (`16f127d`) |
+| Version | upstream v1.4.0 plus six patches ("v2"), and since 2026-12-31 four patches for the engine |
+| md5 | `4aa1e6c8b4dc3c6f6b209f855fd1e167` |
+| Upstream | [JesseTG/melonds-ds](https://github.com/JesseTG/melonds-ds) v1.4.0 (`f394adb`)<br>Engine, fetched by the upstream build, with four small fixes: [JesseTG/melonDS](https://github.com/JesseTG/melonDS), branch `jtg/fix-uninitialized-opengl` (`16f127d`) |
 | License | GPL-3.0 (same as upstream) |
 | Tested on | Anbernic RG35XX Pro (H700, Cortex-A53, 1 GB RAM) · KNULLI |
 
@@ -34,13 +34,14 @@
 - **DraStic controls.** R2 swaps which screen is big, R3 presses the pen (the right stick moves it), and SELECT + Left/Right cycles through the screen layouts. We turned off the doubled pen speed while L2 is held, and we turned off the L2 + Y shortcut that closed the DS lid and put the game to sleep (L2 is the pop-up key, so it was easy to hit by accident).
 - **Small screen in the corner.** While one screen is big, the other stays visible in the top-left corner at 1/4 size with a green border, just like DraStic's default layout.
 - **(v2) Pop-ups that follow the stick.** With the top screen big, pushing the right stick brings up the touch window (the bottom screen) by itself. With the bottom screen big, using the stick fades the L2 window so the pen underneath shows through. Tiny icons in the window's corner show what it is (finger = touch window, eye = view window, pin = pinned). A `pip=` option keeps text on the small screen from turning to mush.
+- **Translated games that froze.** On ARM devices, some fan-translated games froze or crashed because the engine got one instruction wrong (Dragon Quest Monsters: Joker 2 Professional is one). They run now.
 - **Small fixes.** The pen no longer switches itself off after 3 seconds of holding the stick at the same force, and a few variables that were never initialized are now initialized.
 
 On the H700 this core is slower than DraStic (25–60 fps depending on the game), so we run most DS games on DraStic or [DSperate](../ds-dsperate/) and pick this core per game.
 
 ## What we changed
 
-Every patch touches only files under `src/libretro/` in the upstream repository; the melonDS engine that the upstream build downloads is unmodified. In the patches, names containing `hb_`, `hanbang` and similar (`hanbang.hpp`, `hb_popup.cfg`, the `[hanbang]` log prefix) are only our marker for "changed here". We left them as they are so that patches, binaries and scripts stay consistent.
+Patches 1 to 6 touch only files under `src/libretro/` in the upstream repository. The four patches in `patches/engine/` are for the melonDS engine that the upstream build downloads. In the patches, names containing `hb_`, `hanbang` and similar (`hanbang.hpp`, `hb_popup.cfg`, the `[hanbang]` log prefix) are only our marker for "changed here". We left them as they are so that patches, binaries and scripts stay consistent.
 
 1. **ROM file mapping** (`retro/info.{cpp,hpp}`, `info.cpp`, `core/core.cpp`, `config/console.cpp`). The NDS content info now asks for `need_fullpath=true` and `persistent_data=false` (GBA is unchanged). When the frontend hands over only a path, `GameInfo` maps the file read-only with `mmap`. For ROMs of 32 MiB or more it reserves a power-of-two-sized region with `posix_memalign` and maps the ROM file over it with `MAP_PRIVATE|MAP_FIXED`; that region serves as the cart buffer, which removes the two copies (`CopyToUnique` and `PadToPowerOf2`). If anything fails, it falls back to copying as before.
 2. **Netplay timing** (`net/mp.{cpp,hpp}`, `libretro.cpp`, `core/core.hpp`). The wait for a client's reply was timed with `std::clock` (process CPU time) with a 25 ms budget. It now uses `steady_clock` with 150 ms (adjustable from 5 to 2000 ms with `MELONDSDS_MP_TIMEOUT_MS`) and yields while it waits. Each received packet is tagged with the sending client's number, and `MpState::ReplyAid()` ties a blank reply (AID 0) to that client, so `MP_RecvReplies` counts a blank reply as "answered" without copying any data from it.
@@ -48,6 +49,7 @@ Every patch touches only files under `src/libretro/` in the upstream repository;
 4. **Lid-close hotkey off** (`input/{joypad,input}.cpp`). L2 + Y (close lid) is always disabled, and the control label `Y / Close Lid` becomes `Y`.
 5. **DraStic-style controls and small screen** (`input/{joypad,input}.{cpp,hpp}`, `screenlayout.{cpp,hpp}`, `render/software.{cpp,hpp}`, `core/tasks.cpp`). R2 = `SwapScreens` (layout index `^1`), R3 = touch. SELECT + Right/Left = next/previous layout, including switching the small screen on and off; Left/Right are not sent to the DS while SELECT is held. Two L2 presses within 350 ms pin the pop-up (`steady_clock`). `DrawPictureInPicture()` draws the other screen at 1/4 size with an opaque green border (`0xFF03CF03`) and the touch cursor. The on-screen layout notice is turned off, and `_layoutIndex` and `_layouts` are now initialized.
 6. **UI v2** (the files above, plus the new `hanbang.hpp` and changes in `input/cursor.cpp`, `platform/mp.cpp`, `libretro.cpp`, `net/mp.cpp` and `core/core.cpp`). The draw order is tidied up (big screen, small screen, pen, window, corner icons, pen inside the window). Added: the automatic touch window (D), fading (C), corner icons (11×11 dots), area-average downscaling of the small screen (`pip=0/1/2`; mode 2 outputs 512×384, and during multiplayer the mode drops to 1 automatically), a horizontal sample table for the window, L2 pen acceleration off, a fix for the timer that hides the stick pen, reading `hb_popup.cfg`, and a multiplayer timing log.
+7. **Engine: four mistakes** (`patches/engine/`). `E320F000` is an `MSR` that names no field. Later ARM processors call it NOP, and the tools that fan translations are made with put it into DS code; the ARM64 JIT turned it into an instruction that moved the emulator's own stack pointer. Two more mistakes in the JIT gave wrong results: `RSC` with a large immediate, and Thumb loads from a literal pool that had been written to. The square root unit was off by one for very large values. We found the first two; the third was reported as melonDS #2816 and the fourth is an upstream fix.
 
 More detail is in the comments inside the patches (a mix of Korean and English).
 
@@ -155,15 +157,15 @@ git clone https://github.com/JesseTG/melonds-ds.git
 cd melonds-ds
 git checkout f394adbacb5722ee97c1b37c8064da9a25818310        # v1.4.0
 
-# apply the patches in order
-while read -r p; do
-  case "$p" in ''|'#'*) continue ;; esac
-  git apply "$CORE/patches/$p" || exit 1
-done < "$CORE/patches/series" || exit 1
-
 # the engine. Left alone, CMake downloads the tip of a branch; this pins it to the commit we used
 git clone https://github.com/JesseTG/melonDS.git ../melonDS
 git -C ../melonDS checkout 16f127dbb587a73371827ce79689c5d237c4b59b
+
+# apply the patches in order: those in engine/ to the engine, the others here
+while read -r p; do
+  case "$p" in ''|'#'*) continue ;; engine/*) d=../melonDS ;; *) d=. ;; esac
+  git -C "$d" apply "$CORE/patches/$p" || exit 1
+done < "$CORE/patches/series" || exit 1
 
 cmake -S . -B build -G Ninja \
   -DFETCHCONTENT_SOURCE_DIR_MELONDS="$PWD/../melonDS" \
@@ -196,8 +198,12 @@ Apply them in numeric order (the order is also listed in [`patches/series`](patc
 | 4 | [`0004-lid-close-hotkey-off.patch`](patches/0004-lid-close-hotkey-off.patch) | Turns the L2 + Y lid-close hotkey off |
 | 5 | [`0005-drastic-style-controls-and-pip.patch`](patches/0005-drastic-style-controls-and-pip.patch) | DraStic-style controls (R2 swap, R3 touch, SELECT + Left/Right layouts) and the small screen in the top-left corner |
 | 6 | [`0006-ui-v2-auto-popup-badges-pip-quality-mp-stats.patch`](patches/0006-ui-v2-auto-popup-badges-pip-quality-mp-stats.patch) | UI v2: stick-driven pop-ups, corner icons, a sharper small screen, `hb_popup.cfg`, and the multiplayer timing log |
+| 7 | [`engine/0001-arm64-jit-msr-with-no-field.patch`](patches/engine/0001-arm64-jit-msr-with-no-field.patch) | An `MSR` that names no field does nothing. Without this, `E320F000` (what fan translations use as a NOP) moved the emulator's own stack pointer |
+| 8 | [`engine/0002-arm64-jit-rsc-immediate.patch`](patches/engine/0002-arm64-jit-rsc-immediate.patch) | `RSC` with an immediate that doesn't fit into 12 bits gives the right result |
+| 9 | [`engine/0003-jit-thumb-pc-relative-load.patch`](patches/engine/0003-jit-thumb-pc-relative-load.patch) | A Thumb load from the literal pool reads the right address after the pool was written to ([melonDS #2816](https://github.com/melonDS-emu/melonDS/issues/2816)) |
+| 10 | [`engine/0004-square-root-of-large-64-bit-values.patch`](patches/engine/0004-square-root-of-large-64-bit-values.patch) | Square roots above 2^31 are no longer one too high (upstream commit [`497aa6c`](https://github.com/melonDS-emu/melonDS/commit/497aa6cdd26f45f8064b78916b00a773eab4ded7)) |
 
-**Why these six are the final set**
+**Why the first six are the final set**
 
 - There is no single combined patch. The core was built by stacking patches. The final build (`5443e000`, "v2") differs from the previous build (`aa068ff8`, which had patches 0001–0005) by patch 0006, and 0006 starts from exactly the file hashes that 0001–0005 produce.
 - 0006 is the diff of two commits (`1c90e0b`, `688ed5a`, on top of `88bf8ab`) on a branch in our build VM's private repository; `88bf8ab` is the previous build. Those commits aren't in any public repository, which is why the diff is kept here as a patch.
@@ -207,6 +213,7 @@ Apply them in numeric order (the order is also listed in [`patches/series`](patc
 **What we checked, and what we didn't**
 
 - Checked: all 20 starting file hashes in the six patches equal the v1.4.0 tree's hashes for the same files (2026-10-29, compared from repository metadata only); the chain of hashes between patches has 0 breaks; the final core's strings match; `NODELETE` and the required libraries are present; and the patch format is intact (`git apply --numstat`).
+- Checked on 2026-12-31: with and without the four engine patches, 21 games ran for 3,000 frames each in a virtual machine with the same button presses and the JIT on. In 20 of them every frame had the same picture and sound. Dragon Quest Monsters: Joker 2 Professional (Korean translation) stopped on a black screen without the patches and went on to the name entry with them. All ten patches also apply to fresh copies of both sources, and that tree is the one the shipped file was built from.
 - Checked on 2026-12-29: on a fresh copy of v1.4.0 all six patches apply in order with `git apply`. Of the 21 files below, 19 come out with the recorded final hash. The other two, `hanbang.hpp` (`34cd441`) and `input/joypad.cpp` (`75adf57`), differ because comments in them were edited for publication.
 - Not done: we did not rebuild the release file from these published patches, and we did not compare with the latest upstream `main`.
 

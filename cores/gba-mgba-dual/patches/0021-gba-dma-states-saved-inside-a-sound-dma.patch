@@ -1,0 +1,47 @@
+Subject: gba/dma: load a state that was saved while a sound DMA was running
+Series-Step: 21/22 (mgba_dual 1.6-os6)
+Origin: hanbang (this project)
+요약: 소리용 DMA 가 도는 도중에 저장한 상태를 불러오면 그 전송의 받는 주소가 어긋나던 것. 소리용 DMA 는 늘 '32비트 · 받는 주소 고정'인데, 상태에는 게임이 적어 둔 값만 있어 불러온 뒤 엉뚱한 폭과 방향으로 이어졌음.
+
+When a sound FIFO DMA starts, GBAAudioScheduleFifoDma forces its width to 32-bit and its destination to "fixed". A save
+state only holds the control register as the game wrote it, so a state taken in the middle of such a transfer went on
+with the game's width and destination control after loading. GBADMADeserialize now applies the same two values to DMA 1
+and 2 when they are in sound FIFO timing. The state format doesn't change. Dual's separate _loadExtra also restores DMA registers,
+offsets and cycles. Recalculate live wait states after forcing the width, and use nextSource for a running
+transfer when rebuilding its source offset.
+
+---
+diff --git a/src/gba/dma.c b/src/gba/dma.c
+--- a/src/gba/dma.c
++++ b/src/gba/dma.c
+@@ -424,8 +424,15 @@
+ 			}
+ 		}
+ 
++		if ((i == 1 || i == 2) && GBADMARegisterGetTiming(gba->memory.dma[i].reg) == GBA_DMA_TIMING_CUSTOM) {
++			// The same as GBAAudioScheduleFifoDma, which may have started this transfer
++			gba->memory.dma[i].reg = GBADMARegisterSetDestControl(gba->memory.dma[i].reg, GBA_DMA_FIXED);
++			gba->memory.dma[i].reg = GBADMARegisterSetWidth(gba->memory.dma[i].reg, 1);
++		}
+ 		uint32_t width = 2 << GBADMARegisterGetWidth(gba->memory.dma[i].reg);
+-		if (gba->memory.dma[i].source >= GBA_BASE_ROM0 && gba->memory.dma[i].source < GBA_BASE_SRAM) {
++		// A running transfer may already have crossed the ROM boundary.
++		uint32_t source = gba->memory.dma[i].nextCount ? gba->memory.dma[i].nextSource : gba->memory.dma[i].source;
++		if (source >= GBA_BASE_ROM0 && source < GBA_BASE_SRAM) {
+ 			gba->memory.dma[i].sourceOffset = width;
+ 		} else {
+ 			gba->memory.dma[i].sourceOffset = DMA_OFFSET[GBADMARegisterGetSrcControl(gba->memory.dma[i].reg)] * width;
+diff --git a/src/gba/audio.c b/src/gba/audio.c
+--- a/src/gba/audio.c
++++ b/src/gba/audio.c
+@@ -318,8 +318,9 @@
+ 		if (GBADMARegisterGetTiming(dma->reg) == GBA_DMA_TIMING_CUSTOM) {
+ 			dma->when = mTimingCurrentTime(&audio->p->timing) - cycles;
+ 			dma->nextCount = 4;
++			GBAAudioScheduleFifoDma(audio, channel->dmaSource, dma);
++			// Cache wait states for the forced 32-bit width, as on a state load.
+ 			GBADMARecalculateCycles(audio->p);
+-			GBAAudioScheduleFifoDma(audio, channel->dmaSource, dma);
+ 			GBADMAUpdate(audio->p);
+ 		}
+ 	}

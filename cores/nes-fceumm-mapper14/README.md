@@ -8,13 +8,13 @@
 
 | | |
 |---|---|
-| Core file | `fceumm_libretro.so` (linux aarch64, 4,262,168 bytes, not stripped) |
-| Version | `(SVN)-63643ba-hb6` as reported by the core (core name `FCEUmm`) |
-| md5 | `43fb3729cbae0d9b6f533c890b9ccb5c` |
-| sha256 | `88ecc5107edbfad9904b4389c0a39526b1816eae61c2c044ab5477a6b51cee70` |
+| Core file | `fceumm_libretro.so` (linux aarch64, 4,262,424 bytes, not stripped) |
+| Version | `(SVN)-63643ba-hb11` as reported by the core (core name `FCEUmm`) |
+| md5 | `d7575136a248d017686db2e7136348ba` |
+| sha256 | `a6bf8d695a30bedcfdb65f41cee123e39552675aa288e79091bc8acc6dc8aa7a` |
 | Upstream | [libretro/libretro-fceumm](https://github.com/libretro/libretro-fceumm) at `63643ba` ("Remove FCEUD_SoundToggle", 2024-01-25); the stock FCEUmm on the tested device is the same commit |
 | License | GPL-2.0-or-later |
-| Tested on | Anbernic RG35XX Pro · KNULLI, with `hb5`. `hb6` adds one check for save states and has only been tested on a PC so far (see below) |
+| Tested on | Anbernic RG35XX Pro · KNULLI, with `hb5`, and one netplay game each with `hb6`, `hb8` and `hb11`. `hb7` and `hb8` each change one detail of the check that came with `hb6`, and `hb10` adds to the states; see below for what was tested where |
 
 ## What it does
 
@@ -57,9 +57,35 @@ Work RAM is extra memory on the cartridge board that a game can use as scratch s
 - **The result.** We ran 84 games, at least one for each mapper in our collection and all the Disk System games, for 900 frames next to `hb5`, saving and loading every five frames. Picture and sound were the same in every frame. States cut off at 14 different places were refused at three moments in every game, and the game went on unharmed. States made by `hb3` still load.
 - This test ran on aarch64 Linux in a virtual machine. On two RG35XX Pro we played one two-player game over netplay with `hb6` (2026-12-29); the full game list ran only in the virtual machine. Of the 322 object files only the two with the check differ from `hb5` (`src/state.o` and `libretro/libretro.o`). The state format is the same, so `hb5` and `hb6` can load each other's states.
 
+### Older states of mapper 14 games load again (hb7, 2026-12-30)
+
+- **What was wrong.** The check in `hb6` refuses a state in which a field is missing. Mapper 14 has had its 8 KB of work RAM only since `hb1`, so a state made with the stock core doesn't hold that field. `hb5` loaded such a state and the game simply went on; `hb6` refused it. In our collection this concerned two games, the Korean translations of "Downtown Nekketsu Monogatari" and "Downtown Special".
+- **The fix.** A mapper can now tell the check about a field that older versions did not save. Mapper 14 does that for its work RAM. In every other game the check is the same as in `hb6`, and a state that was cut off is still refused.
+- **The result.** We ran 300 NES and Disk System games next to `hb5`: picture and sound were the same in every frame. States made with the stock core, `hb1`, `hb3` and `hb5` all load. In every game, nine shortened states and an empty one were refused.
+- This test ran on aarch64 Linux in a virtual machine. On one RG35XX Pro we only saved and loaded a state of this ROM (2026-12-30). The state format did not change, so `hb5`, `hb6` and `hb7` can load each other's states.
+
+### States from newer FCEUmm versions load (hb8, 2026-12-31)
+
+- **What was wrong.** Current FCEUmm builds save two more fields (`FAC3` and `TBTG`), which makes their states 32 bytes larger. This core refused every state larger than its own. In netplay a guest gets the running game as a state from the host, so a guest with this core could not join a host with a current stock core.
+- **The fix.** The size limit is gone. The fields are looked up by name, so the two unknown ones are skipped, and the check from `hb6` still refuses a state that was cut off or damaged.
+- **The result.** We took 13 games with different mappers and a stock FCEUmm from December 2026. Each core loaded all the states of the other. Then we loaded the same stock state into both, pressed buttons for almost a minute and compared the states they saved: every shared field was the same except `FAC1` and `FAC2`, two values of the sound filter. Next to `hb7` the picture and the sound were the same in every frame.
+- This test ran on aarch64 Linux in a virtual machine.
+
+### A frame that is run again ends in the same state (hb10, 2026-12-31)
+
+- **What was wrong.** Netplay goes back a few frames and runs them again whenever a button of the other side comes late. That only works when a state holds everything that decides what comes next. A few values of the sound chips were not in it: the sample byte that the DMC channel has read but not played yet, the clocks of the Disk System's sound chip, the level of the VRC6 saw wave, and an envelope or sweep that was told to start again but had not done so yet. MMC1 also forgot when its last reset write was, and mapper 165 put back only some of its picture banks after a load. We ran 306 games with random buttons, went back and ran the same frames again: 66 of them ended in another state. RetroArch compares the two sides' states regularly and sends the whole state again when they differ.
+- **The fix.** These values are in the state now.
+- **The result.** All 306 games end in the same state. In 40 games, `hb8` and `hb10` loaded each other's states and went on with the same picture.
+- **States of the newest FCEUmm.** FCEUmm of 2026-12-29 leaves out three more fields and has renamed others. Of 44 games, 36 load its states in this core. The other eight are refused, as they were by `hb8`: the six Disk System games and two games whose mapper saves its fields under new names. It loads all of ours.
+- This test ran on aarch64 Linux in a virtual machine.
+
+### State size and mapper 342 (hb11, 2026-12-31)
+
+Only the first 63 extra fields used to be saved. The table now holds up to 256 and reports a failed save on overflow. Mapper 342 uses the allocated work RAM length. The core computes the required state size directly. Values missing from old states cannot be recovered. Three games and five test ROMs in a Linux VM and an Android emulator included a 1,062,397-byte state. Replaying 70 frames matched video, audio and the final state.
+
 ## What we changed
 
-There are five patches. The first is [`patches/mapper14_wram.patch`](patches/mapper14_wram.patch), two places in `src/mappers/mapper014.c`. The comments we added start with `hanbang:`; that is only our marker for "changed here".
+There are nine patches. The first is [`patches/mapper14_wram.patch`](patches/mapper14_wram.patch), two places in `src/mappers/mapper014.c`. The comments we added start with `hanbang:`; that is only our marker for "changed here".
 
 1. In `UNLSL1632_Init`, `GenMMC3_Init(info, 256, 512, 0, 0)` becomes `GenMMC3_Init(info, 512, 512, 8, info->battery)`: the program size goes from 256 to 512 KB, the work RAM from 0 to 8 KB, and the battery flag comes from the ROM header.
 2. In `UNLSL1632Power`, the write handler `SetWriteHandler(0x4100, 0xFFFF, UNLSL1632CMDWrite)` is split in two, `0x4100`–`0x5FFF` and `0x8000`–`0xFFFF`, which leaves `$6000`–`$7FFF` to the work-RAM handlers that `GenMMC3Power` sets up.
@@ -191,7 +217,7 @@ The third is [`patches/vrc4_512k_prg.patch`](patches/vrc4_512k_prg.patch), in `s
  void UNLT230_Init(CartInfo *info) {
 ```
 
-The other two, [`patches/netplay_states.patch`](patches/netplay_states.patch) and [`patches/state_checks.patch`](patches/state_checks.patch), are described above and in the [table below](#patches).
+The other three, [`patches/netplay_states.patch`](patches/netplay_states.patch), [`patches/state_checks.patch`](patches/state_checks.patch) and [`patches/state_checks_mapper14.patch`](patches/state_checks_mapper14.patch), are described above and in the [table below](#patches).
 
 ## Install on KNULLI
 
@@ -202,7 +228,7 @@ This is how we install it. Download `nes-fceumm-mapper14-linux-aarch64.zip` from
 ```sh
 HB=/userdata/system/hanbang_cores/fceumm_libretro.so
 mkdir -p /userdata/system/hanbang_cores
-cat > $HB.new < fceumm_libretro.so       # check that its md5 is 43fb3729… first
+cat > $HB.new < fceumm_libretro.so       # check that its md5 is d7575136… first
 chmod 755 $HB.new && mv -f $HB.new $HB && sync
 mount -o remount,rw /
 ln -sfn $HB /usr/lib/libretro/fceumm_libretro.so
@@ -241,12 +267,12 @@ while read -r p; do
   git apply "$CORE/patches/$p" || exit 1
 done < "$CORE/patches/series" || exit 1
 
-make -f Makefile.libretro platform=unix GIT_VERSION="-63643ba-hb6"      # Debian 12 aarch64, gcc 12, -O2
+make -f Makefile.libretro platform=unix GIT_VERSION="-63643ba-hb11"      # Debian 12 aarch64, gcc 12, -O2
 # → fceumm_libretro.so
 ```
 
-- The version text the core reports, `(SVN)-63643ba-hb6`, comes from `GIT_VERSION`. RetroArch netplay connects as long as the core **name** (`FCEUmm`) matches, and only warns when the version text differs (checked in RetroArch's source), so a device that still has the stock core can connect as well.
-- During development we built in a VM (Debian 12, gcc 12.2.0, `-O2`) without any extra CPU flags. On 2026-12-25 the command above, run with only the first patch and the `hb1` name, reproduced the previous release's file byte for byte. On 2026-12-29 the first three patches gave `hb3` and the first four gave `hb5` byte for byte again.
+- The version text the core reports, `(SVN)-63643ba-hb11`, comes from `GIT_VERSION`. RetroArch netplay connects as long as the core **name** (`FCEUmm`) matches, and only warns when the version text differs (checked in RetroArch's source), so a device that still has the stock core can connect as well.
+- During development we built in a VM (Debian 12, gcc 12.2.0, `-O2`) without any extra CPU flags. On 2026-12-25 the command above, run with only the first patch and the `hb1` name, reproduced the previous release's file byte for byte. On 2026-12-29 the first three patches gave `hb3` and the first four gave `hb5` byte for byte again, and on 2026-12-30 the first six gave `hb7`. On 2026-12-31 the first eight gave the previous build, `hb10`.
 - `netplay_states.patch` changes files with Windows line endings. If you use `patch` instead of `git apply`, run it as `patch -p1 --binary`.
 
 ## Patches
@@ -257,7 +283,11 @@ make -f Makefile.libretro platform=unix GIT_VERSION="-63643ba-hb6"      # Debian
 | 2 | [`mapper176_fs005_wram.patch`](patches/mapper176_fs005_wram.patch) | Lets mapper 176 submapper 2 read its extended work RAM at `$5000`–`$5FFF` (`src/mappers/mapper176.c`); the build with the first two is `hb2`, md5 `086d17747d3922b1939ea85b5279fe53` |
 | 3 | [`vrc4_512k_prg.patch`](patches/vrc4_512k_prg.patch) | Takes the fixed banks from the end of a 512 KB program on mappers 21 and 25 (`src/mappers/hw/vrc2and4.c`); the build with the first three is `hb3`, md5 `e53ae89d5cf36050d76ca9aaee46e8eb` |
 | 4 | [`netplay_states.patch`](patches/netplay_states.patch) | Saves the mapper 64 IRQ divider, the held disk buttons and the picture pages mapper 19 really shows (`src/mappers/mapper064.c`, `src/mappers/mapper210.c`, `src/fds.c`, `src/fds.h`, `libretro/libretro.c`), and accepts the slightly smaller states of older versions; the build with the first four is `hb5`, md5 `f753d98ce2e3d75142c4fe0d5eda1d79` |
-| 5 | [`state_checks.patch`](patches/state_checks.patch) | Looks through a whole state before loading it and refuses one that was cut off or damaged (`src/state.c`, `src/state.h`, `libretro/libretro.c`); the build with all five is `hb6`, md5 `43fb3729cbae0d9b6f533c890b9ccb5c` |
+| 5 | [`state_checks.patch`](patches/state_checks.patch) | Looks through a whole state before loading it and refuses one that was cut off or damaged (`src/state.c`, `src/state.h`, `libretro/libretro.c`); the build with the first five is `hb6`, md5 `43fb3729cbae0d9b6f533c890b9ccb5c` |
+| 6 | [`state_checks_mapper14.patch`](patches/state_checks_mapper14.patch) | Lets a mapper name a field that older versions did not save, and does so for the work RAM of mapper 14, so states made without it load again (`src/state.c`, `src/state.h`, `src/mappers/mapper014.c`); the build with the first six is `hb7`, md5 `c2443edbb0a850c201390c39700f6442` |
+| 7 | [`states_of_newer_versions.patch`](patches/states_of_newer_versions.patch) | Loads the slightly larger states of newer FCEUmm versions (`libretro/libretro.c`); the build with the first seven is `hb8`, md5 `88261c22e7480e97949f340d3201c4a3` |
+| 8 | [`states_of_the_sound.patch`](patches/states_of_the_sound.patch) | Puts the missing values of the sound chips and of MMC1 into the state, and loads states without the fields that FCEUmm dropped in December 2026; the build with all eight is `hb10`, md5 `dbc0c3fe89d2e15ce5d39349cda1dec5` |
+| 9 | [`state_sizes_and_extra_fields.patch`](patches/state_sizes_and_extra_fields.patch) | Fix mapper 342 work RAM length, extra field storage and state sizing. `hb11`, md5 `d7575136a248d017686db2e7136348ba` |
 
 - **Checked** (on the web, 2026-10-29): upstream `63643ba`'s `src/mappers/mapper014.c` (110 lines) still contains the two lines the patch removes, `SetWriteHandler(0x4100, 0xFFFF, UNLSL1632CMDWrite);` and `GenMMC3_Init(info, 256, 512, 0, 0);`.
 - **Checked** (2026-12-25): built `hb1` and `hb2` side by side and compared all 322 object files. **Only `mapper176.o` and `libretro.o` (the version text) differ**, so every other mapper is the same code as before. Two other mapper 176 games, the Korean translations of "Hiryuu no Ken II" and "Hiryuu no Ken Special" (submapper 0), start as before, and "Hiryuu no Ken Special" stayed in step on two devices over netplay at 59 fps.

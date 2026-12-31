@@ -1,0 +1,51 @@
+Three games go on the same after a state was loaded
+
+Base: libretro/FBNeo a559778bdc4566fe6fa6c27947a320200faf7778, after fixes/0029
+
+Found by loading a state, running 30 frames again and comparing the state with the one of the first time.
+
+- 1945k III and Flagrall have one sound chip, but after a load the bank of the second one stayed at 0xff.
+- The Pit and its relatives: while the sound is muted, the AY8910 buffers weren't emptied. How full they were was carried
+  over to the next frame outside the state.
+- Games on NES hardware (vsiceclimber): the place of the resampler between two samples is in the states for netplay and
+  runahead now. Normal states keep their size.
+
+--- a/src/burn/drv/pre90s/d_thepit.cpp	2026-12-31 14:41:42
++++ b/src/burn/drv/pre90s/d_thepit.cpp	2026-12-31 14:41:42
+@@ -1050,11 +1050,9 @@
+ 	}
+ 
+ 	if (pBurnSoundOut) {
+-		if (sound_enable) {
+-			AY8910Render(pBurnSoundOut, nBurnSoundLen);
+-		} else {
+-			BurnSoundClear();
+-		}
++		// also while it is muted: this starts the buffers of the next frame, and how full they are is not in the state
++		AY8910Render(pBurnSoundOut, nBurnSoundLen);
++		if (sound_enable == 0) BurnSoundClear();
+ 	}
+ 
+ 	if (pBurnDraw) {
+--- a/src/burn/drv/pst90s/d_1945kiii.cpp	2026-12-31 14:41:42
++++ b/src/burn/drv/pst90s/d_1945kiii.cpp	2026-12-31 14:41:42
+@@ -597,6 +597,7 @@
+ 			m6295bank[1] = ~0;
+ 
+ 			sndSetBank(bank0, bank1);
++			m6295bank[1] = bank1; // sndSetBank leaves it alone in games with one chip
+ 		}
+ 	}
+ 	
+--- a/src/burn/snd/nes_apu.cpp	2026-12-31 14:41:42
++++ b/src/burn/snd/nes_apu.cpp	2026-12-31 14:41:42
+@@ -1133,6 +1133,9 @@
+ 			SCAN_VAR(info->APU.noi);
+ 			SCAN_VAR(info->APU.dpcm);
+ 			SCAN_VAR(info->APU.regs);
++
++			// frames can be run again: where the resampler is between two samples has to follow the state
++			if (nAction & ACB_FRAME_REPLAY) SCAN_VAR(info->resamp.nFractionalPosition);
+ 		}
+ 
+ 		// frame-irq stuff

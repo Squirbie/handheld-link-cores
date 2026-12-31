@@ -1,0 +1,67 @@
+Subject: netpacket: ask for a 64 ms audio buffer while another player is on the cable (v5irh5)
+Series-Step: 7/7 (gambatte link v5irh5)
+Origin: hanbang (this project)
+요약: 상대가 케이블에 이어져 있는 동안만 소리 완충을 64 ms 이상으로 청함. 완충이 16 ms 이면 테트리스 DX 처럼 매 장 바이트를 주고받는 게임이 59 가 아니라 47 fps 로 돌았음. 혼자 할 때와 통신 규칙은 그대로.
+
+Tetris DX trades bytes about four times in every frame, so a frame takes an uneven time over Wi-Fi. With RetroArch's audio
+latency at 16 ms the sound ran dry on the long frames and the short ones waited for it again: 47 fps on two RG35XX Pro, 59 fps
+with 64 ms. The core now sets RETRO_ENVIRONMENT_SET_MINIMUM_AUDIO_LATENCY when the other player arrives and takes it back when
+the player leaves. A larger latency chosen by the user stays. The link protocol is still gambatte-hb-link-6 and save states are
+unchanged.
+
+---
+diff --git a/libgambatte/libretro/hb_netpacket_serial.h b/libgambatte/libretro/hb_netpacket_serial.h
+index 5d57b23..a877e36 100644
+--- a/libgambatte/libretro/hb_netpacket_serial.h
++++ b/libgambatte/libretro/hb_netpacket_serial.h
+@@ -280,6 +280,7 @@ public:
+       if (trace_) { fclose(trace_); trace_ = NULL; }
+    }
+    bool started() const { return send_fn_ != NULL; }
++   bool linked() const { return active(); }   /* v5irh5: another player is on the cable */
+    bool connected(uint16_t client_id)
+    {
+       if (!is_host_ || peer_ >= 0)
+diff --git a/libgambatte/libretro/libretro.cpp b/libgambatte/libretro/libretro.cpp
+index da822e3..866d0a1 100644
+--- a/libgambatte/libretro/libretro.cpp
++++ b/libgambatte/libretro/libretro.cpp
+@@ -1581,6 +1581,22 @@ static void hb_np_msg(const char *text, unsigned frames)
+    environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &message);
+ }
+ 
++/* v5irh5: while another player is on the cable, ask the frontend for at least this much audio
++ * buffer. A game that trades bytes every frame (Tetris DX: four Wi-Fi round trips a frame) takes
++ * an uneven time per frame; with a 16 ms buffer the sound ran dry on the long ones, the short
++ * ones then waited for it again, and the game ran at 47 fps instead of 59. Playing alone keeps
++ * the user's own setting. */
++#define HB_NP_AUDIO_MS 64
++static unsigned hb_np_audio_ms = 0;
++static void hb_np_update_audio(void)
++{
++   unsigned want = gb_np_serial.linked() ? HB_NP_AUDIO_MS : 0;
++   if (want == hb_np_audio_ms)
++      return;
++   hb_np_audio_ms = want;
++   environ_cb(RETRO_ENVIRONMENT_SET_MINIMUM_AUDIO_LATENCY, &want);
++}
++
+ static void update_input_state(void);
+ static void hb_ir_refresh_input(void)   /* v5ir: pad read again during a long IR wait */
+ {
+@@ -2716,6 +2732,7 @@ bool retro_load_game(const struct retro_game_info *info)
+ 
+ #ifdef HAVE_NETWORK
+    gb_np_serial.loaded();
++   hb_np_audio_ms = 0;
+    gb_np_audited_beatmania = false;
+    if (info->data && (info->size == 1048576 || info->size == 2097152)) {
+       uint32_t crc = hb_np_crc32(info->data, info->size);
+@@ -2837,6 +2854,7 @@ void retro_run()
+    update_input_state();
+ 
+ #ifdef HAVE_NETWORK
++   hb_np_update_audio();
+    gb_np_serial.noteInput(libretro_input_state);
+    if (gb_np_serial.takeAutoCold())
+       reset_keep_saves(false);          /* v4bu: restart into the cold link barrier */

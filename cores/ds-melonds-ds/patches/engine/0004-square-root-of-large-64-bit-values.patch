@@ -1,0 +1,27 @@
+Square root unit: large 64-bit values
+
+A root above 2^31 came out one too high, because a value on the way was kept in 32 bits.
+This is upstream melonDS commit 497aa6cdd26f45f8064b78916b00a773eab4ded7 (#2795) by Kuratius.
+
+diff --git a/src/NDS.cpp b/src/NDS.cpp
+index c6dc85f..cd88ec2 100644
+--- a/src/NDS.cpp
++++ b/src/NDS.cpp
+@@ -1879,7 +1879,7 @@ void NDS::SqrtDone(u32 param)
+     u64 val;
+     u32 res = 0;
+     u64 rem = 0;
+-    u32 prod = 0;
++    u64 prod = 0;
+     u32 nbits, topshift;
+ 
+     SqrtCnt &= ~0x8000;
+@@ -1903,7 +1903,7 @@ void NDS::SqrtDone(u32 param)
+         val <<= 2;
+         res <<= 1;
+ 
+-        prod = (res << 1) + 1;
++        prod = ((u64)res << 1) + 1;
+         if (rem >= prod)
+         {
+             rem -= prod;

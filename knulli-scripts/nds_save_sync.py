@@ -49,7 +49,7 @@ def good(raw):
 def write(p, data, keep):
     os.makedirs(os.path.dirname(p), exist_ok=True)
     if keep:   # 빈 파일로 지난 .sync-bak 을 덮지 않음
-        shutil.copy2(p, p + '.sync-bak')
+        write(p + '.sync-bak', read(p), False)
     with open(p + '.sync-tmp', 'wb') as f:
         f.write(data)
         f.flush()
@@ -72,11 +72,13 @@ if event == 'gameStart' and system == 'nds' and base:
             seen = read(dst + '.sync-seen').decode()
         except (OSError, ValueError):
             seen = ''
+        if old and len(raw) != len(old):
+            log('서로 다른 길이의 저장 보존')
+            sys.exit(0)
         if raw != old and (not old or (now != seen and os.path.getmtime(src) > os.path.getmtime(dst))):
             write(dst, dsv_of(raw) if dst == DSV else raw, old)
             log(name)
         if now != seen:
-            with open(dst + '.sync-seen', 'w') as f:
-                f.write(now)
+            write(dst + '.sync-seen', now.encode(), False)
     elif os.path.isfile(src):
         log(f'{name} skipped: bad save size {len(raw)} ({os.path.basename(src)})')

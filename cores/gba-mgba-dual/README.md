@@ -2,20 +2,22 @@
 
 # mGBA Dual — two GBAs and a link cable inside one core
 
+> **Sound and player-two saves** · The revised 0021 and 0022 patches produce the same source as the combined patch. If a player-two file cannot be read or exceeds 128 KiB, the core disables writes to that path for the session.
+
 > A libretro core that runs two Game Boy Advances joined by a virtual link cable, so two handhelds can play GBA link-cable games over plain RetroArch netplay.
 
 [![Download](https://img.shields.io/badge/download-linux%20aarch64-2f81f7?style=for-the-badge&logo=github)](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/gba-mgba-dual-linux-aarch64.zip) &nbsp; [← All cores](../../README.md)
 
 | | |
 |---|---|
-| Core file | `mgba_dual_libretro.so` (aarch64 Linux, 1,248,696 bytes, stripped) |
-| Version | `1.6-os5 (mGBA 7a12d6d4)` (`os` stands for "own save") |
-| md5 | `23fc5f431cca63db41f092152b467bc3` |
+| Core file | `mgba_dual_libretro.so` (aarch64 Linux, 1,248,704 bytes, stripped) |
+| Version | `1.6-os6 (mGBA 7a12d6d4)` (`os` stands for "own save") |
+| md5 | `f0e110d6737c40c671a40f0332c4451b` |
 | Upstream | [libretro/mgba](https://github.com/libretro/mgba) at commit `7a12d6d`, plus five commits from [tangobattle/mgba](https://github.com/tangobattle/mgba) |
 | License | MPL-2.0 |
-| Tested on | Anbernic RG35XX Pro · KNULLI |
+| Tested on | Earlier versions on Anbernic RG35XX Pro with KNULLI. The 1.6-os6 checks below ran in a Linux VM |
 
-This is the final build that is actually installed on the RG35XX Pro (KNULLI, aarch64 Linux).
+In six games the release file replayed 70 frames with identical video, audio and final state. An oversized 131,073-byte player-two test file was preserved.
 The prebuilt `.so` is not stored in this folder. It comes in the release zip `gba-mgba-dual-linux-aarch64.zip` (see the Download button).
 This folder holds the documentation and the patches only. No ROMs, BIOS files or saves are included.
 
@@ -34,7 +36,7 @@ What this build can do:
 - **Single-pak games.** For games where one cartridge serves several players (Bomberman Story, Magical Quest, Shantae), the guest's GBA boots with no cartridge from a real BIOS and receives the host's program over the cable (since 1.6).
 - **Solo mode** (`mgba_dual_link=off`), and a small file that switches the 1P / 2P display even in the middle of a game.
 
-Both devices must run the **same build** (1.6-os5). If the builds differ, the core refuses to load the other side's save state, so the two sides can't drift apart unnoticed. All you see is a "load failed / out of sync" notice.
+Use **matching builds** on both devices. The loader checks state format and link options. Different version labels can still load compatible states. A successful connection alone does not guarantee continued sync.
 
 ## What we changed
 
@@ -58,7 +60,8 @@ Names starting with `hb_` or `HB_`, and the word `hanbang`, in the patched code 
 - **1.6 stage (single-pak):** harness 18/18 (Bomberman Story, Magical Quest, Shantae). Real RetroArch 1.22.2 netplay showed 0 desyncs, and 8,700 rewinds plus 2,700 real RetroArch states showed 0 mismatches. With the option off, the per-frame fingerprints match 1.5 (27,492 frames).
 - **1.5 stage (pair games):** Bomberman Blue and Red, and Rockman EXE 5 Team of Blues and Team of Colonel, got as far as starting a battle and choosing chips. Without a pair, the output is byte-identical to 1.4.1 (22,899 frames).
 - **1.4 stage (link timing, offset-timing harness):** Zelda: Four Swords 361/361, Yu-Gi-Oh! 2006 346/361, KOF EX2 161/161 (passed / total). Full-state rewind comparisons: 26,250 with 0 mismatches (GBA and WonderSwan combined).
-- **Two devices over Wi-Fi (2026-12-25):** a two-player multi-cartridge Grand Prix in Mario Kart: Super Circuit. Each device showed the same race from its own seat (1P and 2P) at 58.7 fps, the same as the previous build (1.6-os4). The game itself refreshes its picture only about 51 times a second in linked races; both builds behave the same.
+- **Earlier 1.6-os6 test (2026-12-31):** 40 games were run with random buttons in 1.6-os5 and 1.6-os6, saving and loading a state 30 times each: every state loaded and the pictures matched. The save data left by 1.6-os5 (512 bytes to 128 KB) was put into 1.6-os6 for the same 40 games: 38 kept it byte for byte, and the two Fire Emblem games that rewrite part of their save on every start did the same in both builds. On two devices, a two-player race in Mario Kart: Super Circuit ran at 59 fps on both.
+- **Two devices over Wi-Fi (1.6-os5, 2026-12-25):** a two-player multi-cartridge Grand Prix in Mario Kart: Super Circuit. Each device showed the same race from its own seat (1P and 2P) at 58.7 fps, the same as the previous build (1.6-os4). The game itself refreshes its picture only about 51 times a second in linked races; both builds behave the same.
 - **Limits:** most testing used Mac and virtual-machine harnesses, plus real RetroArch inside a VM. Long runs over a device's Wi-Fi and the link menus of every game were not checked.
 
 ## Core options
@@ -100,12 +103,12 @@ This is how we set it up on the RG35XX Pro. Adjust paths and names if your setup
    - [`hb_joinask.py`](../../knulli-scripts/hb_joinask.py) is the guest's prompt ("a room for the same game is open"). For pair games it also handles the 2P ROM (`/tmp/hb_dual_p2rom`) and sends the guest's save.
    - [`hb_ownsave.py`](../../knulli-scripts/hb_ownsave.py) runs the own-save exchange (request, confirmation, write-back).
    - [`netplay_sram_flush.py`](../../knulli-scripts/netplay_sram_flush.py) writes the host's save to the card during netplay.
-8. **Update both devices together**, because a state from a different build is refused. While no game is running, upload the new file next to the old one, check its md5, then swap it in.
+8. **Update both devices together.** While no game is running, upload the new file next to the old one, check its md5, then swap it in.
 
 ### Other devices and operating systems
 
 - This `.so` is for **aarch64 Linux only** (it uses glibc symbol versions up to GLIBC_2.35). On anything else, rebuild from the patches. A macOS arm64 build was made for test tooling; Windows and Android have not been tried.
-- The state format **differs from stock mGBA** (fixed size: two cores, drivers and saves). You can't exchange states with the stock mGBA core, and two builds of this core refuse each other's states when the version field differs (`0x100` link timing, `0x200` pair, `0x400` no cartridge).
+- States are incompatible with stock mGBA. Dual accepts base formats 1, 2 and 3. It also checks `0x100` link timing, `0x200` paired mode, `0x400` no cartridge, player count and state sizes.
 - The default is **the same ROM on both devices**. For pair games (different editions), the helper scripts have to create `/tmp/hb_dual_p2rom` and the host-side request (`HBQ4`). Without the scripts, that feature can't be used.
 - **Own save, pair games and the guest side of single-pak are built around the helper scripts (`hb_ownsave.py`, `hb_joinask.py`) and the KNULLI launcher (RetroArch's log pipe).**
   If there are no files in `/tmp/hb_ownsave`, the core behaves as a plain two-GBA core (set `mgba_dual_screen=2P` by hand on the guest). It contains Linux-only code (it reads `/proc/self/cmdline` and `/proc/net/tcp`), so it has not been tested on other operating systems.
@@ -140,7 +143,7 @@ while read -r p; do
   git apply "$CORE/patches/$p" || exit 1
 done < "$CORE/patches/series" || exit 1
 # (b) or apply the single combined patch instead (never both)
-# git apply "$CORE/patches/all-in-one/mgba-dual-1.6-os5-vs-libretro-mgba-7a12d6d4.patch"
+# git apply "$CORE/patches/all-in-one/mgba-dual-1.6-os6-vs-libretro-mgba-7a12d6d4.patch"
 
 cmake -S . -B build -DLIBMGBA_ONLY=ON -DBUILD_LIBRETRO=ON -DLIBRETRO_DUAL=ON -DM_CORE_GB=OFF \
       -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS=-mcpu=cortex-a53
@@ -150,19 +153,18 @@ strip --strip-unneeded build/mgba_dual_libretro.so
 
 - `-mcpu=cortex-a53` is for the RG35XX Pro (H700). Drop it or change it on other CPUs.
 - The patches also apply with `patch -p1`.
-- A different compiler will not produce a byte-identical `.so`. Check the version string instead (`1.6-os5 (mGBA 7a12d6d4)`).
+- Changing the compiler or source can change the binary without changing the version label. Compare file hashes to identify identical builds.
 
 ### Reproducibility
 
-- The upstream tree hash `8ccf4fd1929aafd9211b19d6dec771a33f43299a` matches GitHub's. Apart from a few code comments that were reworded afterward, the patched sources match the recorded build sources: patches 0001–0009 give the same tree as the development branch used for the build, and the intermediate stages match by file fingerprint (`libretro_dual.c`, `sio.c` and `lockstep.h` at the 1.3-os4 stage; `libretro_dual.c` and `hb_ownsave.h` at the 1.5 and 1.6 stages).
+- The upstream tree hash `8ccf4fd1929aafd9211b19d6dec771a33f43299a` matches GitHub's. Apart from a few code comments that were reworded afterward, the previously patched sources match the recorded build sources: patches 0001–0009 give the same tree as the development branch used for the build, and the intermediate stages match by file fingerprint (`libretro_dual.c`, `sio.c` and `lockstep.h` at the 1.3-os4 stage; `libretro_dual.c` and `hb_ownsave.h` at the 1.5 and 1.6 stages).
 - `git apply` in order, `git apply` with the combined patch, and `patch -p1` in order all produce the same tree.
-- The 1.6-os5 `.so` was built from the recorded 1.6-os4 build sources plus patch 0020. A byte-identical rebuild of the older steps has not been confirmed.
-- No copy of the complete final source tree survives (it only existed inside the build VM during development), so the changed files were compared by fingerprint.
+- On 2026-12-31 we built the archived sources with the commands above. Without Git history the Linux md5 was `34685684f0273192287a2fa8c01623e6`. Generating version information with the original development history (`a679f29-dirty`) reproduced the Linux release byte for byte. Building Android from the archive reproduced the release file too.
 - Porting to the latest stock mGBA has not been done.
 
 ## Patches
 
-Apply them in this order. `patches/series` lists the same order. To apply everything at once, use only `patches/all-in-one/mgba-dual-1.6-os5-vs-libretro-mgba-7a12d6d4.patch` (using it together with the individual patches would apply the changes twice).
+Apply them in this order. `patches/series` lists the same order. To apply everything at once, use only `patches/all-in-one/mgba-dual-1.6-os6-vs-libretro-mgba-7a12d6d4.patch` (using it together with the individual patches would apply the changes twice).
 
 Base: libretro/mgba commit `7a12d6d4b9acb14c0ae62c9166b6a2f3d08007f6` (2026-09-16, "Libretro: Disable debug logging noise"), tree hash `8ccf4fd1929aafd9211b19d6dec771a33f43299a`.
 
@@ -198,9 +200,11 @@ Patches 0001–0005 are five commits from tangobattle/mgba (MPL-2.0). The origin
 | 18 | [`0018-dual-pair-game-different-rom-for-2p.patch`](patches/0018-dual-pair-game-different-rom-for-2p.patch) | Pair games | 1.5-os4, md5 `2119a22f` |
 | 19 | [`0019-dual-singlepak-2p-without-cartridge.patch`](patches/0019-dual-singlepak-2p-without-cartridge.patch) | Single-pak | 1.6-os4, md5 `df34be2b` |
 | 20 | [`0020-gba-audio-rescale-fifo-dma-source-offset.patch`](patches/0020-gba-audio-rescale-fifo-dma-source-offset.patch) | Sound of games that set up the sound DMA as 16-bit (Famicom Mini / Classic NES Series), taken from upstream | 1.6-os5, md5 `23fc5f43` |
+| 21 | [`0021-gba-dma-states-saved-inside-a-sound-dma.patch`](patches/0021-gba-dma-states-saved-inside-a-sound-dma.patch) | Restore sound DMA width, fixed destination and wait states. Dual also restores its saved DMA fields | together with 0022 |
+| 22 | [`0022-dual-save-files-are-always-128-kb.patch`](patches/0022-dual-save-files-are-always-128-kb.patch) | Games with save hardware report 128 KiB, so a save type that is recognised late can't cut the `.srm` short | 1.6-os6, md5 `f0e110d6` |
 
 - Each patch header (Subject, Origin, a short summary, then the description) says what was changed and why.
-- The md5 values are the first eight hex digits of the `.so` built at that step. Those for the builds before `1.6-os5` come from our development log, and only the final build matches the file described here.
+- The md5 values are the first eight hex digits of the `.so` built at that step. Those for the builds before `1.6-os5` come from our development log. 1.6-os5 has been rebuilt from these patches with the same md5, and 1.6-os6 is the file described here.
 - A patch from our development series that was never deployed (it copied the 1P save into the 2P slot when 2P had none) is left out. The numbers above follow the shipped series.
 
 ## Upstream status

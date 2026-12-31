@@ -1,5 +1,5 @@
 Subject: sound: noise channel fixes from upstream (Magnemite cry, long silent stretches) (v5irh4)
-Series-Step: 6/6 (gambatte link v5irh4)
+Series-Step: 6/7 (gambatte link v5irh5)
 Origin: upstream libretro/gambatte-libretro commits 0092232a (andymcca, #275, 2025-09-18) and 2cce2be5 (LibretroAdmin, 2026-12-14), taken as is
 요약: 본가 소리 고침 두 개 — 잡음 채널 박자를 NR43 을 쓸 때 다시 맞춤(코일 울음소리 등), 오래 쉬었던 잡음 채널이 같은 소리로 이어짐. 통신 코드는 그대로.
 

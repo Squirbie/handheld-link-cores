@@ -1,0 +1,40 @@
+Tetris Plus 2 (tetrisp2) sometimes started with a black screen and stayed there
+
+The protection bits are random, seeded with the time, and the program waits on them before it
+sets the video up. How long it waited shifted everything after it against the vblank interrupt, and when that interrupt came while the
+program was testing its own stack, the RAM test failed and the program stopped for good. 4 of 64 start times did that. Until the video
+is set up, the bits now come in a fixed order; after that they are random as before. All 72 tried start now. Same state size: the order
+starts again with every frame, so a state has nothing to hold.
+
+--- a/src/burn/drv/pst90s/d_tetrisp2.cpp
++++ b/src/burn/drv/pst90s/d_tetrisp2.cpp
+@@ -49,6 +49,7 @@
+ static UINT16 DrvInputs[3];
+ 
+ static INT32 watchdog;
++static INT32 boot_reads;
+ static INT32 game;
+ 
+ static UINT8 nndmseal_bank_lo;
+@@ -538,6 +539,12 @@
+ 		case 0xbe0004:
+ 			if (game == 3) return DrvInputs[1]; // nndmseal
+ 			if (game == 1) return (DrvInputs[1] & ~0x0010) | (DrvDips[2] & 0x10);
++			// The program waits on these two bits before it sets the video up, and goes on to test the RAM, its stack too.
++			// How long it waited decides where in the frame that is: a vblank interrupt in the middle of testing the stack
++			// fails the test, and the game stops there for good. The first waits always take the same time then.
++			if (game == 0 && *((UINT16*)(DrvSysReg + 0x02)) == 0) {
++				return (DrvInputs[1] & 0xfcff) | ((boot_reads++ & 1) ? 0x0300 : 0x0100);
++			}
+ 			return (DrvInputs[1] & 0xfcff) | (BurnRandom() & 0x0300) | (1 << ((BurnRandom() & 1) + 8));
+ 
+ 		case 0xbe0006:
+@@ -1202,6 +1209,8 @@
+ 
+ static INT32 Tetrisp2Frame()
+ {
++	boot_reads = 0; // counted within a frame, so a state needn't hold it
++
+ 	watchdog++;
+ 	if (watchdog >= 180) {
+ 		bprintf (0, _T("Watchdog!!!\n"));

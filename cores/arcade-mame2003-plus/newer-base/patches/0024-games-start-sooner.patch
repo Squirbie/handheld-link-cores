@@ -1,0 +1,287 @@
+Games start sooner
+
+Most of the time between choosing a game and its first picture went into three places that have
+nothing to do with the game itself. On a 1.5 GHz Cortex-A53 handheld fromanc4 needed 20.6 seconds
+to its first picture and needs 8.5 now, fromancr went from 15.7 to 7.3, groundfx from 10.5 to 7.0
+and undrfire from 10.4 to 6.9. Small games start as before.
+
+- decodechar() reads the graphics one bit per plane and pixel. src/gfxfast.c does runs of eight or
+  four pixels, and pixels whose planes sit in one byte, in one go. Every other layout still goes
+  through the old loop. We decoded all graphics of 270 sets (862 million pixels) both ways, and
+  the result was the same byte for byte.
+- After the graphics were decoded, every byte of the ROM regions that are not needed any more was
+  overwritten with a random number, right before the memory was freed. That is gone.
+- MAME's crc_only option skips extra SHA1 work when a reference CRC is present. SHA1-only
+  entries keep their check. Use ARMv8 CRC instructions where detected at run time.
+
+diff --git a/Makefile.common b/Makefile.common
+index cc8a135..6953033 100644
+--- a/Makefile.common
++++ b/Makefile.common
+@@ -44,6 +44,7 @@ SOURCES_C += \
+ 	$(CORE_DIR)/drawgfx.c \
+ 	$(CORE_DIR)/driver.c \
+ 	$(CORE_DIR)/fileio.c \
++	$(CORE_DIR)/gfxfast.c \
+ 	$(CORE_DIR)/harddisk.c \
+ 	$(CORE_DIR)/hash.c \
+ 	$(CORE_DIR)/hiscore.c \
+diff --git a/src/drawgfx.c b/src/drawgfx.c
+index 31f888c..7df6d25 100644
+--- a/src/drawgfx.c
++++ b/src/drawgfx.c
+@@ -119,6 +119,8 @@ static void calc_penusage(struct GfxElement *gfx,int num)
+ 	}
+ }
+ 
++int decodechar_fast(struct GfxElement *gfx,int num,const UINT8 *src,const struct GfxLayout *gl);
++
+ void decodechar(struct GfxElement *gfx,int num,const UINT8 *src,const struct GfxLayout *gl)
+ {
+ 	int plane,x,y;
+@@ -127,6 +129,12 @@ void decodechar(struct GfxElement *gfx,int num,const UINT8 *src,const struct Gfx
+ 	const UINT32 *yoffset = gl->yoffset;
+ 	UINT8 *dp = gfx->gfxdata + num * gfx->char_modulo;
+ 
++	if (decodechar_fast(gfx,num,src,gl))
++	{
++		calc_penusage(gfx,num);
++		return;
++	}
++
+ 	memset(dp,0,gfx->char_modulo);
+ 
+ 	baseoffs = num * gl->charincrement;
+diff --git a/src/gfxfast.c b/src/gfxfast.c
+new file mode 100644
+index 0000000..74d29ce
+--- /dev/null
++++ b/src/gfxfast.c
+@@ -0,0 +1,148 @@
++/*********************************************************************
++
++	gfxfast.c
++
++	Faster decoding for the layouts most games use. decodechar() reads
++	one bit per plane per pixel; on boards with tens of megabytes of
++	graphics that alone takes many seconds on a small ARM handheld.
++
++	The three cases below cover:
++	 - eight neighbouring pixels stored in eight neighbouring bits,
++	   in either direction
++	 - the same with groups of four
++	 - pixels whose planes sit next to each other inside a byte
++	Everything else is left to the original loop. The result is the same
++	byte for byte.
++
++*********************************************************************/
++
++#include "driver.h"
++
++static UINT64 spread8[2][256];	/* [1] is for rows stored right to left */
++static UINT32 spread4[2][16];
++static int spread_ready;
++
++static void spread_init(void)
++{
++	int i,x,back;
++	UINT8 p[8];
++
++	for (back = 0;back < 2;back++)
++	{
++		for (i = 0;i < 256;i++)
++		{
++			for (x = 0;x < 8;x++) p[back ? 7-x : x] = (i >> (7-x)) & 1;
++			memcpy(&spread8[back][i],p,8);
++		}
++		for (i = 0;i < 16;i++)
++		{
++			for (x = 0;x < 4;x++) p[back ? 3-x : x] = (i >> (3-x)) & 1;
++			memcpy(&spread4[back][i],p,4);
++		}
++	}
++	spread_ready = 1;
++}
++
++/* length of the runs of neighbouring bits the row is made of: 8, 4 or 0 */
++static int row_run(const UINT32 *xoffset,int width,UINT32 step)
++{
++	int x,run = (width & 7) ? 4 : 8;
++
++	if (width & 3) return 0;
++	for (x = 0;x < width;x++)
++	{
++		if ((x & 3) && xoffset[x] != xoffset[x-1] + step) return 0;
++		if ((x & 7) == 4 && xoffset[x] != xoffset[x-1] + step) run = 4;
++	}
++	return run;
++}
++
++int decodechar_fast(struct GfxElement *gfx,int num,const UINT8 *src,const struct GfxLayout *gl)
++{
++	const UINT32 *xoffset = gl->xoffset;
++	const UINT32 *yoffset = gl->yoffset;
++	const int width = gfx->width,height = gfx->height,planes = gl->planes;
++	const UINT32 baseoffs = (UINT32)num * gl->charincrement;
++	UINT8 *dest = gfx->gfxdata + num * gfx->char_modulo;
++	int first[8],count[8],groups = 0;
++	int plane,x,y,g,run,back = 0;
++
++	if ((gfx->flags & GFX_PACKED) || planes < 1 || planes > 8 || gfx->line_modulo != width || gfx->char_modulo != width * height) return 0;
++
++	/* planes that follow each other bit by bit */
++	for (plane = 0;plane < planes;plane++)
++	{
++		if (plane && gl->planeoffset[plane] == gl->planeoffset[plane-1] + 1) count[groups-1]++;
++		else { first[groups] = plane; count[groups++] = 1; }
++	}
++
++	run = row_run(xoffset,width,1);
++	if (!run && (run = row_run(xoffset,width,(UINT32)-1)) != 0) back = 1;
++
++	if (run != 8 && groups * (run ? 4 : 1) < planes)
++	{
++		/* every group has to stay inside one byte, for all pixels of all characters */
++		int ok = !(gl->charincrement & 7);
++
++		for (y = 0;ok && y < height;y++)
++			if (yoffset[y] & 7) ok = 0;
++		for (g = 0;ok && g < groups;g++)
++			for (x = 0;ok && x < width;x++)
++				if (((gl->planeoffset[first[g]] + xoffset[x]) & 7) + count[g] > 8) ok = 0;
++
++		if (ok)
++		{
++			for (g = 0;g < groups;g++)
++			{
++				const int left = planes - first[g] - count[g],mask = (1 << count[g]) - 1;
++				const UINT32 offs = baseoffs + gl->planeoffset[first[g]];
++				UINT8 *dp = dest;
++
++				for (y = 0;y < height;y++,dp += width)
++				{
++					const UINT32 offs2 = offs + yoffset[y];
++
++					if (g == 0)
++						for (x = 0;x < width;x++)
++						{
++							const UINT32 bit = offs2 + xoffset[x];
++							dp[x] = ((src[bit >> 3] >> (8 - count[g] - (bit & 7))) & mask) << left;
++						}
++					else
++						for (x = 0;x < width;x++)
++						{
++							const UINT32 bit = offs2 + xoffset[x];
++							dp[x] |= ((src[bit >> 3] >> (8 - count[g] - (bit & 7))) & mask) << left;
++						}
++				}
++			}
++			return 1;
++		}
++	}
++
++	if (!run) return 0;
++	if (!spread_ready) spread_init();
++
++	for (y = 0;y < height;y++,dest += width)
++	{
++		for (x = 0;x < width;x += run)
++		{
++			UINT64 pix8 = 0;
++			UINT32 pix4 = 0;
++
++			for (plane = 0;plane < planes;plane++)
++			{
++				const UINT32 bit = baseoffs + gl->planeoffset[plane] + yoffset[y] + xoffset[back ? x + run - 1 : x];
++				const int in = bit & 7;
++				int data = src[bit >> 3] << 8;
++
++				if (in + run > 8) data |= src[(bit >> 3) + 1];
++				if (run == 8) pix8 |= spread8[back][(data >> (8 - in)) & 0xff] << (planes-1-plane);
++				else          pix4 |= spread4[back][(data >> (12 - in)) & 0x0f] << (planes-1-plane);
++			}
++			if (run == 8) memcpy(dest + x,&pix8,8);
++			else          memcpy(dest + x,&pix4,4);
++		}
++	}
++	return 1;
++}
+diff --git a/src/lib/zlib/crc32.c b/src/lib/zlib/crc32.c
+index 95b52bf..77e1e45 100644
+--- a/src/lib/zlib/crc32.c
++++ b/src/lib/zlib/crc32.c
+@@ -65,9 +65,41 @@ extern "C" {
+ #define DO4_CRC32(buf) DO2_CRC32(buf); DO2_CRC32(buf);
+ #define DO8_CRC32(buf) DO4_CRC32(buf); DO4_CRC32(buf);
+ 
++   /* the ARMv8 CRC instructions use the same polynomial; ask the kernel first, the
++      extension is optional on the oldest cores */
++#if defined(__GNUC__) && defined(__aarch64__) && defined(__linux__) && !defined(__AARCH64EB__)
++#include <string.h>
++#include <sys/auxv.h>
++#define HAVE_CRC32_ARMV8
++
++#ifdef __clang__
++   __attribute__((target("crc")))
++#else
++   __attribute__((target("+crc")))
++#endif
++   static unsigned int crc32_armv8(unsigned int crc, const unsigned char *buf, unsigned int len)
++   {
++      while (len >= 8)
++      {
++         unsigned long long data;
++         memcpy(&data, buf, sizeof(data));
++         __asm__("crc32x %w0, %w0, %x1" : "+r"(crc) : "r"(data));
++         buf += 8;
++         len -= 8;
++      }
++      while (len--)
++         __asm__("crc32b %w0, %w0, %w1" : "+r"(crc) : "r"((unsigned int)*buf++));
++      return crc;
++   }
++#endif
++
+    unsigned long crc32(unsigned long crc, const unsigned char *buf, unsigned int len)
+    {
+       if (buf == 0) return 0L;
++#ifdef HAVE_CRC32_ARMV8
++      if (getauxval(AT_HWCAP) & (1 << 7)) /* HWCAP_CRC32 */
++         return crc32_armv8((unsigned int)crc ^ 0xffffffffU, buf, len) ^ 0xffffffffU;
++#endif
+       crc = crc ^ 0xffffffffL;
+       while (len >= 8)
+       {
+diff --git a/src/mame.c b/src/mame.c
+index 0e7bf94..49b3e2f 100644
+--- a/src/mame.c
++++ b/src/mame.c
+@@ -426,13 +426,6 @@ static int run_machine(void)
+ 				for (region = 0; region < MAX_MEMORY_REGIONS; region++)
+ 					if (Machine->memory_region[region].flags & ROMREGION_DISPOSE)
+ 					{
+-						int i;
+-
+-						/* invalidate contents to avoid subtle bugs; not with the
+-						   emulation's random numbers, which would then depend on
+-						   the size of the regions freed */
+-						for (i = 0; i < memory_region_length(region); i++)
+-							memory_region(region)[i] = mame_rand_video();
+ 						free(Machine->memory_region[region].base);
+ 						Machine->memory_region[region].base = 0;
+ 					}
+diff --git a/src/mame2003/mame2003.c b/src/mame2003/mame2003.c
+index 8459ad8..dad897c 100644
+--- a/src/mame2003/mame2003.c
++++ b/src/mame2003/mame2003.c
+@@ -293,6 +293,10 @@ bool retro_load_game(const struct retro_game_info *game)
+ 
+   set_content_flags();
+ 
++  /* a matching CRC is enough to know the file is the right one, SHA1 over
++     every ROM on top of it only makes the start slower */
++  options.crc_only = 1;
++
+   options.libretro_content_path = strdup(game->path);
+   path_basedir(options.libretro_content_path);
+ 

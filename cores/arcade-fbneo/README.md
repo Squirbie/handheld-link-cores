@@ -2,22 +2,22 @@
 
 # FBNeo — netplay that stays together, and faster on small handhelds
 
-> Two builds of the FBNeo libretro core: a newer one built from source with every patch in this folder, and the stock core of the device with 9 bytes changed.
+> The newer FBNeo core uses the `series-a559778` patch list. Two scripts change nine bytes of the stock core.
 
 [![Download the new build](https://img.shields.io/badge/new%20build-linux%20aarch64-2f81f7?style=for-the-badge&logo=github)](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/arcade-fbneo2026-linux-aarch64.zip) &nbsp; [![Download the old build](https://img.shields.io/badge/old%20build-linux%20aarch64-6e7781?style=for-the-badge&logo=github)](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/arcade-fbneo-linux-aarch64.zip) &nbsp; [← All cores](../../README.md)
 
 | | New build | Old build |
 |---|---|---|
-| Core file | `fbneo2026_libretro.so`, 87,804,168 bytes | `fbneo_libretro.so`, 77,036,704 bytes |
+| Core file | `fbneo2026_libretro.so`, 84,357,544 bytes | `fbneo_libretro.so`, 77,036,704 bytes |
 | Release zip | `arcade-fbneo2026-linux-aarch64.zip` (with `fbneo2026_libretro.info`) | `arcade-fbneo-linux-aarch64.zip` |
-| What it is | Built from source with the 41 patches listed in [`patches/series-a559778`](patches/series-a559778) | The stock core of the device with 9 bytes changed by two scripts ([`patches/series`](patches/series)) |
+| What it is | Built from source with the 62 patches listed in [`patches/series-a559778`](patches/series-a559778) | The stock core of the device with 9 bytes changed by two scripts ([`patches/series`](patches/series)) |
 | Version shown | `v1.0.0.03 261225 GITa559778-hlc1` | `v1.0.0.03 74a979724`, the same as the stock core |
-| md5 | `e200f17ef3b892dd79c1f46c40b730fb` | `c942499fc72a61400d4e6a486841fb37` |
-| sha256 | `fdcaf21c92aeacbc33b14e6b828fa6035bba6f5440c2092cedb172c2d14db386` | `49dba24f3742618a8849deffd1ced19f6f4706154dc7df3fce837b54eb1f4d0b` |
+| md5 | `501db324df05f6f95fedcd8c8eb470f3` | `c942499fc72a61400d4e6a486841fb37` |
+| sha256 | `37eaa8720fbf2e2b20f4a194aacfbe09495d0ecced93f20151597fbd82fd0b56` | `49dba24f3742618a8849deffd1ced19f6f4706154dc7df3fce837b54eb1f4d0b` |
 | Upstream | [libretro/FBNeo](https://github.com/libretro/FBNeo) at `a559778` (2026-12-25), full hash `a559778bdc4566fe6fa6c27947a320200faf7778` | libretro/FBNeo at `74a9797` (2025-03-01), full hash `74a979724da9a3c4c8986076123c3293861614c5`. The same commit exists in [finalburnneo/FBNeo](https://github.com/finalburnneo/FBNeo), where the drivers live |
-| Complete source | [`source-arcade-fbneo.tar.xz`](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/source-arcade-fbneo.tar.xz) in the same release, with the 41 patches applied | The commit above and the two scripts in [`patches/`](patches/) |
+| Complete source | [`source-arcade-fbneo.tar.xz`](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/source-arcade-fbneo.tar.xz) in the same release, with the 62 patches applied | The commit above and the two scripts in [`patches/`](patches/) |
 | Needs | aarch64 Linux, glibc 2.17 or newer | aarch64 Linux, glibc 2.17 or newer |
-| Tested on | Compared with our own build in a virtual machine (see [below](#how-the-new-build-was-checked)). Our own build runs on an Anbernic RG35XX Pro with KNULLI and RetroArch 1.22. This file ran there too: two of them played Gunbird 2 over netplay (2026-12-29) | Anbernic RG35XX Pro (H700, aarch64, 1 GB RAM) · KNULLI · RetroArch 1.22 |
+| Tested on | Final file tested in a Linux VM and over netplay on two RG35XX Pro devices with KNULLI on 2026-12-31 (Gunbird 2) | Anbernic RG35XX Pro (H700, aarch64, 1 GB RAM) · KNULLI · RetroArch 1.22 |
 
 Both are under the FBNeo non-commercial license. Free to use, but you may not sell them. See [License](#license).
 
@@ -29,7 +29,7 @@ Both are under the FBNeo non-commercial license. Free to use, but you may not se
 
 Stay with the old `fbneo_libretro.so` if
 
-- **you have save states you still need.** The new build is based on a source that is 22 months newer, and many games store their state differently now. We tried 249 games with the build on our own handhelds, which stores its states the same way as this one: the states of the old core did not open in the new one in **174**, opened and went on the same in 66, and opened with a different picture in 9 (`ddayjlc`, `battlex`, `sraider` and `tsamurai` among them). A state that does not fit is refused, so nothing breaks, but you cannot continue from it. Finish those games on the old core first.
+- **you have save states you still need.** The new build is based on a source that is 22 months newer, and many games store their state differently now. We tried 249 games with the build on our own handhelds in an earlier test. The states of the old core did not open in the new one in **174**, opened and went on the same in 66, and opened with a different picture in 9 (`ddayjlc`, `battlex`, `sraider` and `tsamurai` among them). A state that does not fit is refused, so nothing breaks, but you cannot continue from it. Finish those games on the old core first. Neo Geo games are the exception since `0024`: the states of the old core loaded in 138 of the 140 games we tried, all but `xenocrisisk` and `lhcdb`, and went on normally.
 - **a game does not start any more.** FBNeo changes its ROM lists from time to time, so the new build can ask for a newer version of a zip that the old one accepts.
 
 The two files have different names, so you can keep both and choose per game. Two things to know when you do:
@@ -235,9 +235,19 @@ Four more patches in [`patches/speed/`](patches/speed/), `0012` to `0015`. Apply
 
 One more, `0016`, goes on top of `0015`. It keeps the tilemap layers of Kaneko's Super Nova boards and redraws only what changed, copies the zoomed sprites of Seta 2 in runs, and keeps the registers of the ARM7 in locals. Average milliseconds per frame, before and after this patch alone: `crysking` 26.5 and 14.8 over the first 700 frames, `sengekis` 16.9 and 14.0, `mj4simai` 11.4 and 10.5.
 
+`0017` makes **large Neo Geo sets start faster**. Up to 64 MB of sprite data has to be turned into tiles when a game starts. That was done bit by bit on one core. It goes through a table now, and up to four cores share the work, the decryption of the later games included. On an RG35XX Pro, `kof2002` now shows its first frame 3.3 seconds after the core is opened, not 5.1, when the ROM is still in memory, and after 8.0 seconds, not 9.7, when it has to be read from the card. We ran the 144 Neo Geo games of ours that this core knows with and without the patch: the loaded data, the picture, the sound and the state are the same. `0017` touches files that the fixes below change too, so it comes after them.
+
+`0018` makes **games with a lot of graphics start faster**. The function that unpacks graphics for most boards went one bit at a time; it takes a whole group of pixels now and shares large sets between the cores. The decryption of the Seibu SPI boards and the loop of the SSV boards got the same treatment. On an RG35XX Pro, from choosing the game in the menu to its first picture, before and after in seconds: `rdft` 9.4 and 6.8, `viprp1k` 9.1 and 6.6, `senkyu` 8.8 and 6.4, `kaiserkn` 9.6 and 6.9, `bloodwar` 9.2 and 6.0, `outfxiesj` 9.0 and 6.4. We measured that with our own build, which has the same patch.
+
+`0019` is for **Konami games that scroll line by line**. When a layer has its own scroll value for every line, the chip emulation went through all tiles of the page once per line. It works out the visible part first now. A fight in `mtlchamp` ran at 29 fps on an RG35XX Pro on some stages and runs at 59 now. 14 games with this chip were compared over 5,000 frames each, and the picture and sound are the same.
+
+`0020` is another step for the **Hyperstone games**. Function calls and returns, 64 bit shifts and a few more instructions stay in the fast path now, and idle loops no longer leave it. `sb2003` takes 29% less time per frame, `dynabomb` 26%, `klondkp` 21%, `aoh`, `crazywar`, `gstream`, `legendoh` and `pasha2` about 15%. The other 31 of the 39 games did not get slower. Picture, sound and save states are the same as before.
+
+`0021` adds three loops of **Pasha Pasha 2** to the ones that run as a whole: waiting by counting, replacing a colour and copying bytes. While a new scene was prepared the game fell to 33 fps on an RG35XX Pro, now the lowest value is 43 and it is mostly 57 to 59. All 39 Hyperstone games were compared over 7,000 frames each, and nothing else changed.
+
 ## Source patches: fixes
 
-Twenty-two patches in [`patches/fixes/`](patches/fixes/). Apply them after the speed patches, in order, because they touch some of the same files.
+Thirty-eight patches in [`patches/fixes/`](patches/fixes/). They touch some of the same files as the speed patches, so use the order in [`patches/series-a559778`](patches/series-a559778).
 
 | Patch | What it fixes |
 |---|---|
@@ -263,6 +273,26 @@ Twenty-two patches in [`patches/fixes/`](patches/fixes/). Apply them after the s
 | `0020-ganbare-medal-hopper.patch` | `ganbare`: asking for your medals back stopped the game with "HOPPER JAM ERROR", because no medal ever passed the sensor. The hopper is emulated now and the game pays out. |
 | `0021-states-coin-counter-sizes-cps3-transfer-list.patch` | **Three smaller things about netplay states.** The counter for a held coin button (`0002`) was cleared at the first frame, even when the state of the host had already arrived, so a guest who joined while the coin button was held could count one coin more. The sizes that `0017` remembers are forgotten when a game is closed. And on CPS-3 the list of character transfers in the state (`0018`) could keep entries that later ones had replaced. That one is only a precaution: in 12 minutes each of `sfiii` and `redearth` at most 1,559 of the 16,384 entries were needed, with or without the change. If the list ever fills up, there is a line in the log now. |
 | `0022-makefile-links-with-lld.patch` | Not a fix for a game: the makefile spelled a linker option in a way that LLD, the linker of Clang and Zig, does not accept. |
+| `0023-wrally2-one-screen-per-player.patch` | **World Rally 2** (`wrally2`), a twin cabinet with two monitors, got the same option "Shown Screens" as the games of `0014`. Set "Monitors" to "Two" first. Then "Left" or "Right" shows that screen alone, full size and with the sound of its side. Set the host to "Left" and the guest to "Right" in netplay. When the others have left, "Right" shows the left screen. |
+| `0024-neogeo-load-states-of-2023-2025.patch` | **Neo Geo save states of an older FBNeo load again.** The YM2610 sound chip stores more values since then, so the new build refused every Neo Geo state of the old one. The missing values are now worked out from the registers of the chip. New states are still written the new way, so the old build cannot load those. It also takes off the 12 or 16 bytes that the coin-button wrapper on our own handhelds adds to a state, before it looks at the size. In ten quiz games and `cbombers`, a netplay state with those bytes has the length of a runahead state. Read as one, it crashed five of the six games we tried. You only meet this with a state from a device that has that wrapper. |
+| `0025-aim-of-players-2-and-3.patch` | **The guns and dials of players 2 and 3 move with their own stick and d-pad.** In Lord of Gun, Beast Busters, Mechanized Attack, Revolution X and Arkanoid the core took the axis of that player for a second one, so it ended up on the right stick and the d-pad did nothing. |
+| `0026-e-jan-high-school-older-states.patch` | **E-Jan High School loads states of older versions again.** `speed/0014` had added a value to them. |
+| `0027-draw-only-what-a-state-changed.patch` | **Loading a state redraws only what changed.** Games on Metro, Rabbit, Namco System 2, Taito F3, TC0100SCN, Sega System 16, 18 and 32 boards drew their whole background again after every load. In netplay that happens each time a button of the other player comes late, so those frames were slow. Between two RK3568 handhelds, Blazing Tornado went from about 40 to 60 fps and Metal Hawk from about 51 to 60. The states stay the same size. |
+| `0028-pad-2-where-players-take-turns.patch` | **Pad 2 works in games with one set of controls.** Many cabinets have one joystick and two players take turns on it, so pad 2 did nothing when it was the second player's turn. In 57 games pad 2 now counts as pad 1. In The Return of Ishtar, where two people play at one set of controls, it plays the right side. Start of pad 2 begins a game for two in Asteroids, and button 1 of the second player works in Dream Shopper. Both devices of a netplay game need the same version. |
+| `0029-seibu-spi-states-without-the-second-copy.patch` | **States of the Seibu SPI games are almost half as big.** Raiden Fighters 1 and 2, Raiden Fighters Jet, Viper Phase 1, Senkyu and E Jan High School wrote 2 MB of sound data twice into every state, and netplay makes a state for every frame. It is 2.7 MB now instead of 4.8. The guest also had one byte of that data different from the host until frames were run again. States from older versions still load. Both devices of a netplay game need the same version. |
+| `0030-three-more-games-go-on-the-same.patch` | 1945k III, Flagrall, The Pit and VS. Ice Climber go on exactly the same after a state was loaded. A sound chip bank and the place inside a sound sample were missing. |
+| `0031-forgotten-worlds-buttons-apart.patch` | In Forgotten Worlds, "Rotate (digital)" and "No Attack" shared their buttons with turning left and right. They are on Y and X now. Eco Fighters gets "Rotate (digital)" on Y, too. Both devices of a netplay game need the same version. |
+| `0032-filter-coefficients-same-bits.patch` | The sound filters gave slightly different numbers in two builds of the same source, because each compiler rounds in its own way. Those numbers are part of the state, so two devices with different builds sent whole states back and forth. It showed in `moomesa`, `metamrph`, `gijoe`, `xexex` and `xmen`. Now every build gets the same bits. |
+| `0033-cycles-left-over-from-the-arrays.patch` | `horekid`, `amazon`, `redbaron` and a few more counted the cycles left over from a frame with the addresses of two arrays instead of the numbers in them. The result depended on the compiler, so two builds drifted apart. |
+| `0034-invaders-no-pointers-in-states.patch` | States of `invaders`, `polaris` and other games on that driver held memory addresses. They are different every time a game starts, so two devices never had the same state, even with the same file. |
+| `0035-maniach-sound-roms-from-0x4000.patch` | `maniach` had no sound at all. Its sound program is three ROMs, and the third one was loaded outside the memory of the sound CPU. |
+| `0036-tetrisp2-black-screen-at-some-start-times.patch` | `tetrisp2` stayed on a black screen at about one start in sixteen. The protection bits are random and seeded with the clock, so at some start times the RAM test at power-on failed. All 72 start times we tried work now. |
+| `0037-cbombers-sound-cpu-waits-for-the-ram-test.patch` | `cbombers` could lose all sound. At power-on the main CPU tests the RAM it shares with the sound CPU, and the sound CPU took the test values for commands and lost its place in the queue. It now starts with the first real command. |
+| `0038-arcade-rewind-sound-and-boot-state.patch` | Restore missing audio history and boot state for `maniach`, `matmania`, `tetrisp2`, `cbombers` and `undrfire`. Normal saves also keep the data used for rollback. |
+
+**Save compatibility after `0038`.** Update both devices together and keep copies of older saves. We loaded ten states from the preceding 61-patch build, covering normal and netplay states for the five games above. Missing audio samples cannot be recovered. Older builds may refuse the longer states. In a Linux VM we checked 110 save and restore cases and 15 simulated joins with rollback.
+
+**Known limitation.** In separate `konamigt` tests on both the preceding and final Linux builds, two audio frames could differ immediately after a restore. The picture and final state matched.
 
 Six frames is a tested number. We ran about 2,200 games with it, each with a single coin at eight different moments. With 12 frames `btoads`, `lordgun`, `sbubsm` and `popper` still refuse the coin, with exactly 8 `hoccer` and `mirax` do, and in MAME 2003-Plus `mario` and `vssoccer` already do at 10.
 
@@ -304,21 +334,23 @@ On Taito F3 the size of the netplay state no longer changes when a game turns sp
 
 Except for the sound chips of those three games, and the CPS-3 and Taito F3 drivers, the values are only added to the state that netplay and run-ahead use. **Save states made with the same FBNeo source (`a559778`) before `0016` still load**, those of CPS-3 and Taito F3 too: the core knows the old layout. States of the old build are another matter, see [Which file do I use?](#which-file-do-i-use). Use `0016` together with `0017`, which keeps the two kinds of state apart. Both sides of a netplay session need this patch.
 
-All 41 patches are in the new build, `fbneo2026_libretro.so`. We sent some of them to FBNeo on 2026-12-27 and closed those pull requests again: they were too many at once and not checked well enough for a project that has to maintain them. Please report problems with these patches here, not to the FBNeo team. One known gap: `0006` stops the crash of the Neo Geo mahjong games, but their DIP switch list still does not match the hardware.
+All 62 patches are in the new build, `fbneo2026_libretro.so`. We sent some of them to FBNeo on 2026-12-27 and closed those pull requests again: they were too many at once and not checked well enough for a project that has to maintain them. Please report problems with these patches here, not to the FBNeo team. One known gap: `0006` stops the crash of the Neo Geo mahjong games, but their DIP switch list still does not match the hardware.
 
 ### How the new build was checked
 
-We compared it with the build we use on our own handhelds. That one has the same patches up to `0020`, plus a few ROM sets and a helper for the start button that are not in this repository. Everything in the table was done on 2026-12-29 in an aarch64 virtual machine. After that we put this file on two RG35XX Pro and played Gunbird 2 with two players over netplay: both screens showed the same game.
+The tests below describe earlier builds. On 2026-12-29 we compared the public build in an aarch64 VM with the version used on our handhelds. The latter shared the patches through `0020` and added a few ROM sets and a start button helper. We also ran Gunbird 2 over netplay on two RG35XX Pro devices with the public build of that date. Both screens matched. For the final build see `0038` above.
 
 - **Same picture, same sound.** 43 games from CPS-1, CPS-2, CPS-3, Neo Geo, Taito, Sega, Konami, Psikyo, Kaneko, PGM and other boards ran in both builds with the same buttons. We compared 2,100 frames of each, and the state at the end. 42 were identical. The other one, `f1gp2`, is a game that our start button helper changes. Without pressing START it was identical too.
 - **Joining a running game.** A second copy of the core took the state of the first one after 1,200 frames and went back up to six frames every eight, the way netplay does. The picture was the same for 600 frames in all 43 games. The sound was the same too, except for one frame in `altbeast` and `goldnaxe` and the last 97 frames of `hotgmck`. Our own build shows the same difference in `hotgmck` and `goldnaxe`.
 - **Joining while the host holds the coin button (`0021`).** Five games, with the state arriving before the first frame of the guest. Without the patch the picture differed in all five, with it in none.
-- **Not done:** running this file on a handheld, real netplay with it over Wi-Fi, and comparing its speed with our own build.
+- **Neo Geo on a handheld (`0017`, `0024`).** On an RG35XX Pro, our 144 Neo Geo games ran for 300 frames in the build at the time and in the one without these two patches. Picture and sound were the same in all of them. Getting the games ready took 95 seconds in total, not 205.
+- **After `0018`, `0025` and `0026` (2026-12-31).** 266 games on the boards these patches touch ran for 600 frames in that build and in the one before it. Picture and sound were the same in all of them, and each file loaded the states of the other.
+- **Not done:** comparing its speed with our own build.
 
 ## Core options
 
 - **Old build:** none added or changed. The per-game RetroArch settings we used with it are in step 4 of the install notes below.
-- **New build:** one is added, "Shown Screens", in the four System Multi 32 games (`orunners`, `scross`, `titlef`, `harddunk`). It is one of the DIP switches in the core options of the game. See `0014` above.
+- **New build:** one is added, "Shown Screens", in the four System Multi 32 games (`orunners`, `scross`, `titlef`, `harddunk`) and in `wrally2`. It is one of the DIP switches in the core options of the game. See `0014` and `0023` above.
 
 ## Install on KNULLI
 
@@ -371,7 +403,7 @@ The hook also helps with three two-monitor games in the new build (`orunners`, `
 
 ### Build the new core
 
-The order matters: `hyperstone`, then `speed`, then `fixes`. [`patches/series-a559778`](patches/series-a559778) lists all 41 files in that order. Save this as a script and run it in an empty folder. It stops at the first error.
+The order matters: `hyperstone`, then `speed` up to `0016`, then `fixes` up to `0024`, then `speed/0017` and `speed/0018`, `fixes/0025` and `fixes/0026`, `speed/0019` to `speed/0021`, and `fixes/0027` to `fixes/0038` last. [`patches/series-a559778`](patches/series-a559778) lists all 62 files in that order. Save this as a script and run it in an empty folder. It stops at the first error.
 
 ```sh
 #!/bin/sh
@@ -391,15 +423,18 @@ make platform=unix CC=aarch64-linux-gnu-gcc CXX=aarch64-linux-gnu-g++ -j4
 
 The result is called `fbneo_libretro.so`. Rename it to `fbneo2026_libretro.so` if you want to keep the old build too.
 
-Our file was made with Zig 0.15.2 (Clang 20.1.2) on a Mac. The last line was this one, followed by `llvm-strip --strip-unneeded`:
+Our file was made with Zig 0.15.2 (Clang 20.1.2) on a Mac. The last line was this one, followed by GNU `strip --strip-unneeded` on aarch64 Linux and setting the ELF flag `DF_1_NODELETE`.
 
 ```sh
-make platform=unix CC="zig cc -target aarch64-linux-gnu.2.17 -mcpu=cortex_a53" \
-     CXX="zig c++ -target aarch64-linux-gnu.2.17 -mcpu=cortex_a53" \
+xz -dk "$P/profile/fbneo.profdata.xz"
+PROF="-fprofile-instr-use=$P/profile/fbneo.profdata -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date"
+make platform=unix CC="zig cc -target aarch64-linux-gnu.2.17 -mcpu=cortex_a53 $PROF" \
+     CXX="zig c++ -target aarch64-linux-gnu.2.17 -mcpu=cortex_a53 $PROF" \
      LD="zig c++ -target aarch64-linux-gnu.2.17" \
      GIT_DATE=261225 GIT_VERSION=" a559778-hlc1" -j2
 ```
 
+- `fbneo.profdata` tells the compiler which functions and which branches games really go through. We recorded it by running 1,800 games with random button presses. It holds function names and counters and nothing from the games. On an RG35XX Pro it takes 8% off the time for one frame (median of 41 heavy games). An earlier comparison covered 322 games. With the final patches we compared 67 games with and without the profile and found matching video, audio and states. You need Clang 19 or newer for it. With GCC, leave the first two lines and `$PROF` out.
 - With Zig, the finished file also needs the `NODELETE` flag (`DF_1_NODELETE` in the dynamic section). Without it RetroArch can crash when a game is closed. We set it afterwards in the finished file; linking with `-Wl,-z,nodelete` is the usual way to get the same flag.
 - The special flags for `cpu/e132xs/e132xs.o` that are mentioned under the Hyperstone patch are optional. This file was built without them.
 
@@ -431,7 +466,7 @@ There is one list for each build, because they start from different things:
 
 | For | List | What is in it |
 |---|---|---|
-| New build, on the source at `a559778` | [`patches/series-a559778`](patches/series-a559778) | 41 source patches for `git apply`: `hyperstone/` (3), `speed/` (16), `fixes/` (22) |
+| New build, on the source at `a559778` | [`patches/series-a559778`](patches/series-a559778) | 62 source patches for `git apply`: `hyperstone/` (3), `speed/` (21), `fixes/` (38) |
 | Old build, on the stock core of the device | [`patches/series`](patches/series) | Two Python scripts |
 
 The source patches are described in the sections above. These are the two scripts. The header comments inside them are in Korean.
@@ -443,7 +478,7 @@ The source patches are described in the sections above. These are the two script
 
 ### What is verified, and what is not
 
-- **Verified (new build):** all 41 patches apply in the listed order to a fresh checkout of `a559778` (checked on 2026-12-29), and the released file was built from that tree.
+- **New build check** · All 62 patches reapplied in order on the cached `a559778` source.
 - **Verified (old build):** running the two scripts in order on the stock core gives a file that is byte-identical to the one on the devices. On 2026-10-29 all four issues were still present on upstream `master`; for the state today see [Upstream status](#upstream-status). The commit hash is the same in both repositories, libretro/FBNeo and finalburnneo/FBNeo (checked through their APIs on 2026-10-29). The evidence for the input-table fix is the service-menu test screen and the 40-frame input test.
 - **Not verified:** the new file on a real device; that a second build of the new core gives the same md5; where the stock core came from (build server, command line); whether one press of the `coin` fix gives exactly one credit; and F3 netplay with only `dram` or only `coin` installed (we did try `eeprom` alone, `eeprom` plus `dram`, and all three).
 
@@ -472,7 +507,7 @@ FBNeo is under the **FBNeo non-commercial license** (upstream `src/license.txt`)
 The patches, the scripts and both cores follow the same terms. In short:
 
 - You may not sell, lease or rent it, or use it to make money, in source or binary form. **Selling a device or memory card with this core on it is not allowed either.**
-- Changes to the source must be made public. All of ours are in this folder: the 41 patches for the new build, the two scripts for the old one. The complete source of the new build is [`source-arcade-fbneo.tar.xz`](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/source-arcade-fbneo.tar.xz) in the same release. If you pass the core on, pass the source on with it.
+- Changes to the source must be made public. All of ours are in this folder: the 62 patches for the new build, the two scripts for the old one. The complete source of the new build is [`source-arcade-fbneo.tar.xz`](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/source-arcade-fbneo.tar.xz) in the same release. If you pass the core on, pass the source on with it.
 - When you distribute it, you must include the full license text verbatim. Use the one that belongs to the build, as `license.txt` in its release zip.
 - You may not distribute it with ROM images unless you have the right to distribute them. You may not ask for donations to support work on a project that uses the FBNeo source.
 - The original Final Burn terms (non-commercial, keep the copyright notices, publish the source or link to it) and MAME's license (for the parts that use MAME code) apply as well.

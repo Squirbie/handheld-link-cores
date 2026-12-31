@@ -40,7 +40,7 @@ import time
 
 INTERVAL = 10
 OWN_SAVE_CORES = {'gpsp', 'melondsds', 'virtualjaguar', 'dosbox_pure', 'gambatte'}  # register the netpacket interface (gambatte: 10/8, GB 통신선)
-BOOST_CORES = {'pcsx_rearmed', 'melondsds'}  # netplay too heavy at 1.512GHz: PS1 3D fights, DS link (Gen 5 runs ~45%)
+BOOST_CORES = {'pcsx_rearmed', 'melondsds', 'mgba_dual'}  # netplay too heavy at 1.512GHz: PS1 3D fights, DS link (Gen 5 runs ~45%), two GBAs at once (12/30: Tekken Advance 50 -> 58 fps)
 CPU = '/sys/devices/system/cpu/cpufreq/policy0'
 CPU_SAVED = '/tmp/hb_np_cpu_saved'
 BOOST_OFF = '/userdata/system/claude/netplay_boost.off'

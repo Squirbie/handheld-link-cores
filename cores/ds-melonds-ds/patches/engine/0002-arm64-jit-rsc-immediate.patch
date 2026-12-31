@@ -1,0 +1,27 @@
+ARM64 JIT: RSC with an immediate gets a scratch register
+
+Without one, an immediate that doesn't fit into the 12 bits of an ARM64 ADD came out as another instruction, so the
+result was wrong. ADC and SBC next to it already passed the register.
+
+diff --git a/src/ARMJIT_A64/ARMJIT_ALU.cpp b/src/ARMJIT_A64/ARMJIT_ALU.cpp
+index 8c02887..6ca6ebc 100644
+--- a/src/ARMJIT_A64/ARMJIT_ALU.cpp
++++ b/src/ARMJIT_A64/ARMJIT_ALU.cpp
+@@ -404,7 +404,7 @@ void Compiler::Comp_Arithmetic(int op, bool S, ARM64Reg rd, ARM64Reg rn, Op2 op2
+             CSET(W2, CC_CS);
+             CSET(W3, CC_VS);
+             if (op2.IsImm)
+-                ADDSI2R(rd, W1, op2.Imm);
++                ADDSI2R(rd, W1, op2.Imm, W0);
+             else
+                 ADDS(rd, W1, op2.Reg.Rm, op2.ToArithOption());
+             CSINC(W2, W2, WZR, CC_CC);
+@@ -414,7 +414,7 @@ void Compiler::Comp_Arithmetic(int op, bool S, ARM64Reg rd, ARM64Reg rn, Op2 op2
+         {
+             ADD(W1, W2, W1);
+             if (op2.IsImm)
+-                ADDI2R(rd, W1, op2.Imm);
++                ADDI2R(rd, W1, op2.Imm, W0);
+             else
+                 ADD(rd, W1, op2.Reg.Rm, op2.ToArithOption());
+         }

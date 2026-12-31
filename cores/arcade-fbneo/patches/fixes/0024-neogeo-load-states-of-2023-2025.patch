@@ -1,0 +1,275 @@
+Neo Geo: load the save states of FBNeo 2023-2025
+
+Base: libretro/FBNeo a559778bdc4566fe6fa6c27947a320200faf7778, after 0023
+
+The state of the YM2610 has more values since then, so 0017 refused the older states. They load again: the missing values
+are worked out from the registers of the chip. New states are still written the new way. It also takes off the 12 or 16
+bytes that a coin wrapper around the core adds to the end of a state.
+
+diff --git a/src/burn/burn.cpp b/src/burn/burn.cpp
+index 2598eef..3b07201 100644
+--- a/src/burn/burn.cpp
++++ b/src/burn/burn.cpp
+@@ -2090,6 +2090,37 @@ INT32 BurnStateInit()
+ 	return 0;
+ }
+ 
++extern "C" INT32 FM_STATE_FROM_REGS; // fm.c
++
++// Values of the YM2610 that the states of older versions don't have, see ACB_OLD_LAYOUT_YM
++static bool BurnStateIsNewYM2610Value(const char* szName)
++{
++	static const char* const szSlot[] = { "dt_val", "KSR", "ar", "d1r", "d2r", "rr", "ksr", "mul", "Incr", "tl", "sl", "ammask" };
++	static const char* const szChannel[] = { "ALGO", "FB", "mem_value", "pms", "ams", "kcode", "block_fnum" };
++	static const char* const szChip[] = { "eg_cnt", "eg_timer", "lfo_cnt", "LFO_AM", "LFO_PM" };
++
++	const char* szValue = strchr(szName, ':');
++	if (szValue == NULL || strncmp(szName, "YM2610", 6)) return false;
++	szValue++;
++
++	const char* const* pList = szChip;
++	size_t nCount = sizeof(szChip) / sizeof(szChip[0]);
++	if (strstr(szName, ".SLOT")) {
++		pList = szSlot;
++		nCount = sizeof(szSlot) / sizeof(szSlot[0]);
++	} else if (strstr(szName, ".CH")) {
++		pList = szChannel;
++		nCount = sizeof(szChannel) / sizeof(szChannel[0]);
++	}
++
++	for (size_t i = 0; i < nCount; i++) {
++		size_t nLen = strlen(pList[i]);
++		if (strncmp(szValue, pList[i], nLen) == 0 && szValue[nLen] == ' ') return true;
++	}
++
++	return false;
++}
++
+ INT32 BurnStateMAMEScan(INT32 nAction, INT32* pnMin)
+ {
+ 	if (nAction & ACB_VOLATILE) {
+@@ -2103,6 +2134,10 @@ INT32 BurnStateMAMEScan(INT32 nAction, INT32* pnMin)
+ 			BurnStateEntry* pCurrentEntry = pStateEntryAnchor;
+ 
+ 			do {
++				if ((nAction & ACB_OLD_LAYOUT_YM) && BurnStateIsNewYM2610Value(pCurrentEntry->szName)) {
++					if (nAction & ACB_WRITE) memset(pCurrentEntry->pValue, 0, pCurrentEntry->nSize);
++					continue;
++				}
+ 			   	ba.Data		= pCurrentEntry->pValue;
+ 				ba.nLen		= pCurrentEntry->nSize;
+ 				ba.nAddress = 0;
+@@ -2127,11 +2162,13 @@ INT32 BurnStateMAMEScan(INT32 nAction, INT32* pnMin)
+ 				for (BurnStateEntry* p = pStateEntryAnchor; p; p = p->pNext) { memcpy(pDst, p->pValue, p->nSize); pDst += p->nSize; }
+ 			}
+ 
++			FM_STATE_FROM_REGS = (nAction & ACB_OLD_LAYOUT_YM) ? 1 : 0;
+ 			for (INT32 i = 0; i < 8; i++) {
+ 				if (BurnPostload[i]) {
+ 					BurnPostload[i]();
+ 				}
+ 			}
++			FM_STATE_FROM_REGS = 0;
+ 
+ 			if (pExact) {
+ 				UINT8* pSrc = pExact;
+diff --git a/src/burn/drv/neogeo/neo_run.cpp b/src/burn/drv/neogeo/neo_run.cpp
+index b4723ea..86c2846 100644
+--- a/src/burn/drv/neogeo/neo_run.cpp
++++ b/src/burn/drv/neogeo/neo_run.cpp
+@@ -1558,7 +1558,13 @@ INT32 NeoScan(INT32 nAction, INT32* pnMin)
+ 		SCAN_VAR(nInputSelect);
+ 
+ 		SCAN_OFF(NeoInputBank, NeoInput, nAction);
+-		clear_opposite.scan();
++		if (nAction & ACB_OLD_LAYOUT_YM) {
++			UINT64 nUnused = 0;								// kept in another way back then, and only for the next frame
++			SCAN_VAR(nUnused);
++			if (nAction & ACB_WRITE) clear_opposite.reset();
++		} else {
++			clear_opposite.scan();
++		}
+ 
+ 		SCAN_VAR(nAnalogAxis);
+ 
+diff --git a/src/burn/snd/burn_ym2610.cpp b/src/burn/snd/burn_ym2610.cpp
+index 4702449..afd2742 100644
+--- a/src/burn/snd/burn_ym2610.cpp
++++ b/src/burn/snd/burn_ym2610.cpp
+@@ -522,6 +522,14 @@ void BurnYM2610Scan(INT32 nAction, INT32* pnMin)
+ 		}
+ 
+ 		// needed for deterministic state loads (rollback, runahead)
++		if (nAction & ACB_OLD_LAYOUT_YM) {
++			// the states of older versions don't have it
++			if (nAction & ACB_WRITE) {
++				nFractionalPosition = 0;
++				if (pBuffer) memset(pBuffer, 0, 5 * 4096 * sizeof(INT16));
++			}
++			return;
++		}
+ 		SCAN_VAR(nFractionalPosition);
+ 		if (pBuffer) {
+ 			char szCarry[] = "YM2610 carry";
+diff --git a/src/burn/snd/fm.c b/src/burn/snd/fm.c
+index 33ebb9e..79abfe4 100644
+--- a/src/burn/snd/fm.c
++++ b/src/burn/snd/fm.c
+@@ -743,6 +743,7 @@ static UINT32	LFO_AM;			/* runtime LFO calculations helper */
+ static INT32	LFO_PM;			/* runtime LFO calculations helper */
+ 
+ INT32 FM_IS_POSTLOADING = 0;
++INT32 FM_STATE_FROM_REGS = 0;	/* the state has no values of the slots that follow from the registers (ACB_OLD_LAYOUT_YM) */
+ 
+ /* log output level */
+ #define LOG_ERR  3      /* ERROR       */
+@@ -3916,6 +3917,38 @@ void YM2610BUpdateOne(int num, INT16 **buffer, int length)
+ 
+ 
+ #ifdef _STATE_H
++/* Pitch, key scale and panning, for a state that only has them in the registers */
++static void YM2610_channels_from_regs(YM2610 *F2610)
++{
++	int c, s;
++	const UINT8 fn_h = F2610->OPN.ST.fn_h;
++
++	for (c = 0; c < 6; c++)
++	{
++		const int r = (c % 3) + (c < 3 ? 0 : 0x100);
++		FM_CH *CH = &F2610->CH[c];
++		const UINT32 fc = CH->fc;
++
++		/* the block goes first, the way games write them */
++		OPNWriteReg(&F2610->OPN, r + 0xa4, F2610->REGS[r + 0xa4]);
++		OPNWriteReg(&F2610->OPN, r + 0xa0, F2610->REGS[r + 0xa0]);
++		CH->fc = fc;
++
++		for (s = 0; s < 4; s++)
++		{
++			FM_SLOT *SLOT = &CH->SLOT[s];
++			SLOT->KSR = 3 - (F2610->REGS[r + 0x50 + (s << 2)] >> 6);
++			SLOT->ksr = CH->kcode >> SLOT->KSR;
++		}
++
++		/* those versions didn't note the reset values: a channel that no game has touched yet is heard on both sides */
++		if ((F2610->REGS[r + 0xa0] | F2610->REGS[r + 0xa4] | F2610->REGS[r + 0xb0] | F2610->REGS[r + 0xb4]) == 0)
++			F2610->REGS[r + 0xb4] = 0xc0;
++	}
++
++	F2610->OPN.ST.fn_h = fn_h;
++}
++
+ static void YM2610_postload(void)
+ {
+ 	int num , r;
+@@ -3933,6 +3966,7 @@ static void YM2610_postload(void)
+ 			keep_start[r] = F2610->adpcm[r].start; keep_end[r] = F2610->adpcm[r].end;
+ 			keep_IL[r] = F2610->adpcm[r].IL; keep_vol_mul[r] = F2610->adpcm[r].vol_mul; keep_vol_shift[r] = F2610->adpcm[r].vol_shift; keep_adpcm_out[r] = F2610->adpcm[r].adpcm_out;
+ 		}
++		if (FM_STATE_FROM_REGS) YM2610_channels_from_regs(F2610);
+ 		/* LFO speed */
+ 		OPNWriteMode(&F2610->OPN,0x22,F2610->REGS[0x22]);
+ 		/* SSG registers */
+@@ -3973,7 +4007,7 @@ static void YM2610_postload(void)
+ 		/* Delta-T ADPCM unit */
+ 		YM_DELTAT_postload(&F2610->deltaT , &F2610->REGS[0x010] );
+ 		for (r = 0; r < 6; r++) {
+-			int k; for (k = 0; k < 4; k++) { F2610->CH[r].SLOT[k].tl = keep_tl[r][k]; F2610->CH[r].SLOT[k].vol_out = keep_vol_out[r][k]; }
++			int k; for (k = 0; k < 4; k++) { if (!FM_STATE_FROM_REGS) F2610->CH[r].SLOT[k].tl = keep_tl[r][k]; F2610->CH[r].SLOT[k].vol_out = keep_vol_out[r][k]; }
+ 			F2610->adpcm[r].start = keep_start[r]; F2610->adpcm[r].end = keep_end[r];
+ 			F2610->adpcm[r].IL = keep_IL[r]; F2610->adpcm[r].vol_mul = keep_vol_mul[r]; F2610->adpcm[r].vol_shift = keep_vol_shift[r]; F2610->adpcm[r].adpcm_out = keep_adpcm_out[r];
+ 		}
+diff --git a/src/burn/state.h b/src/burn/state.h
+index 788d305..25ea618 100644
+--- a/src/burn/state.h
++++ b/src/burn/state.h
+@@ -45,6 +45,7 @@ void StateRunAheadLoad();
+ #define ACB_NET_OPT				(1<<9) // for netplay
+ #define ACB_OLD_LAYOUT			(1<<11) // reading a state from before the driver started to save more
+ #define ACB_OLD_LAYOUT_2		(1<<12) // the same, for drivers whose old states came in two sizes
++#define ACB_OLD_LAYOUT_YM		(1<<13) // reading a Neo Geo state of an older FBNeo, that saved less of the YM2610
+ #define ACB_FRAME_REPLAY		(ACB_RUNAHEAD | ACB_2RUNAHEAD | ACB_NET_OPT) // frames may be run again from this state
+ 
+ #define ACB_FULLSCAN	(ACB_NVRAM | ACB_MEMCARD | ACB_MEMORY_RAM | ACB_DRIVER_DATA)
+diff --git a/src/burner/libretro/retro_memory.cpp b/src/burner/libretro/retro_memory.cpp
+--- a/src/burner/libretro/retro_memory.cpp
++++ b/src/burner/libretro/retro_memory.cpp
+@@ -312,6 +312,8 @@
+ 	if (bLibretroSupportsSavestateContext)
+ 	{
+ 		environ_cb(RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT, &nSavestateContext);
++		if (nSavestateContext < 0 || nSavestateContext >= SS_CONTEXT_NUM)
++			nSavestateContext = RETRO_SAVESTATE_CONTEXT_NORMAL;
+ 		// With RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT, we can guess accurately
+ 		switch (nSavestateContext)
+ 		{
+@@ -370,16 +372,18 @@
+ // During netplay (and runahead) a state holds a few more values than a normal one. The player can save during netplay
+ // and load that file alone later, or the other way round, so look at the size to find out how the state was written.
+ // If it matches neither, it comes from another version: refuse it instead of filling the machine with shifted values.
+-static bool FindStateLayout(INT32 &nAction, size_t size)
++// The states of Neo Geo games from the FBNeo of 2023-2025 are still known, only a part of the YM2610 is missing in them.
++static bool FindStateLayout(INT32 &nAction, size_t size, bool warn)
+ {
+ 	const INT32 nContextFlags = ACB_RUNAHEAD | ACB_2RUNAHEAD | ACB_NET_OPT;
+-	const INT32 nLayouts[5] = { nAction & nContextFlags, 0, ACB_NET_OPT, ACB_OLD_LAYOUT, ACB_OLD_LAYOUT_2 };
++	const INT32 nLayouts[8] = { nAction & nContextFlags, 0, ACB_NET_OPT, ACB_RUNAHEAD, ACB_2RUNAHEAD, ACB_OLD_LAYOUT, ACB_OLD_LAYOUT_2, ACB_OLD_LAYOUT_YM };
++	const INT32 nLayoutCount = ((BurnDrvGetHardwareCode() & HARDWARE_PUBLIC_MASK) == HARDWARE_SNK_NEOGEO) ? 8 : 7;
+ 
+ 	// Almost always true, and it costs nothing (the frontend has just asked for the size)
+ 	if (size == nStateLen[nSavestateContext])
+ 		return true;
+ 
+-	for (INT32 i = 0; i < 5; i++)
++	for (INT32 i = 0; i < nLayoutCount; i++)
+ 	{
+ 		nStateLen[nSavestateContext] = 0;
+ 		BurnAcb = StateLenAcb;
+@@ -402,8 +406,22 @@
+ 			if (nToldSizes[i] == size)
+ 				return true;
+ 
+-	HandleMessage(RETRO_LOG_WARN, "[FBNeo] The size of this savestate doesn't match, it wasn't loaded\n");
++	if (warn) HandleMessage(RETRO_LOG_WARN, "[FBNeo] The size of this savestate doesn't match, it wasn't loaded\n");
+ 	return false;
++}
++
++// The coin wrappers that were put around the core add what they counted to the end of its states:
++// 12 bytes that start with "COIN", or 16 bytes that start with "HBCOIN"
++static size_t SizeWithoutCoinTail(const void *data, size_t size)
++{
++	const UINT8 *p = (const UINT8*)data;
++
++	if (size > 16 && memcmp(p + size - 16, "HBCOIN", 6) == 0)
++		return size - 16;
++	if (size > 12 && memcmp(p + size - 12, "COIN", 4) == 0)
++		return size - 12;
++
++	return size;
+ }
+ 
+ size_t retro_serialize_size()
+@@ -445,6 +463,7 @@
+ 	// Tweaking from context
+ 	TweakScanFlags(nAction);
+ 
++	if (!data || !size || size > 0xffffffffU) return false;
+ 	BurnAcb = StateWriteAcb;
+ 	pStateBuffer = (UINT8*)data;
+ 	nTempSize = size;
+@@ -470,7 +489,14 @@
+ 	// Tweaking from context
+ 	TweakScanFlags(nAction);
+ 
+-	if (!FindStateLayout(nAction, size))
++	if (!data || !size || size > 0xffffffffU) return false;
++	// If there is a tail and the size without it is known, it comes from a wrapper. Look at that first: in a dozen sets a
++	// netplay state with the 12 bytes is exactly as long as a runahead state, and reading it as one crashed them.
++	// A native state that contains the text at that offset by chance is still read whole, its shorter size is unknown.
++	const size_t bare = SizeWithoutCoinTail(data, size);
++	if (bare != size && FindStateLayout(nAction, bare, false))
++		size = bare;
++	else if (!FindStateLayout(nAction, size, true))
+ 		return false;
+ 
+ 	BurnAcb = StateReadAcb;

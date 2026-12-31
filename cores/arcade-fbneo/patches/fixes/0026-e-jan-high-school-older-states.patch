@@ -1,0 +1,18 @@
+E-Jan High School: load the states of older versions
+
+Base: libretro/FBNeo a559778bdc4566fe6fa6c27947a320200faf7778, after 0025
+
+speed/0014 added a value to the state of this game. It is left out while the core looks for the layout of an older state.
+
+diff --git a/src/burn/drv/pst90s/d_seibuspi.cpp b/src/burn/drv/pst90s/d_seibuspi.cpp
+--- a/src/burn/drv/pst90s/d_seibuspi.cpp
++++ b/src/burn/drv/pst90s/d_seibuspi.cpp
+@@ -2371,7 +2371,7 @@
+ 		SCAN_VAR(oki_bank);
+ 		SCAN_VAR(coin_latch);
+ 		SCAN_VAR(input_select);
+-		if (speedhack_compare) SCAN_VAR(speedhack_value);
++		if (speedhack_compare && !(nAction & (ACB_OLD_LAYOUT | ACB_OLD_LAYOUT_2))) SCAN_VAR(speedhack_value); // not in the states of older versions
+ 
+ 		SCAN_VAR(nExtraCycles);
+ 	}

@@ -208,9 +208,9 @@ pkg_meta() {
       M_HINT="none needed; install knulli-scripts too so a netplay guest's EEPROM saves are protected (see the package README)" ;;
     arcade-mahjong-pad)
       M_SYS="Arcade"; M_DESC="mahjong keys on a gamepad (wrapper cores; needs arcade-fbneo and arcade-mame2003-plus; non-commercial)"
-      M_LIBS="fbneo_mj_libretro.so=fbneo_mj_libretro.so mame2003_plus_mj_libretro.so=mame2003_plus_mj_libretro.so"
-      M_INFOS="fbneo_mj_libretro.info mame2003_plus_mj_libretro.info"
-      M_HINT='per mahjong game: arcade["<ROM file>"].core=fbneo_mj (or mame2003_plus_mj) and arcade["<ROM file>"].emulator=libretro; see the package README' ;;
+      M_LIBS="fbneo_mj_libretro.so=fbneo_mj_libretro.so fbneo2026_mj_libretro.so=fbneo2026_mj_libretro.so mame2003_plus_mj_libretro.so=mame2003_plus_mj_libretro.so"
+      M_INFOS="fbneo_mj_libretro.info fbneo2026_mj_libretro.info mame2003_plus_mj_libretro.info"
+      M_HINT='per mahjong game: arcade["<ROM file>"].core=fbneo_mj (fbneo2026_mj if arcade-fbneo2026 is installed, or mame2003_plus_mj) and arcade["<ROM file>"].emulator=libretro; see the package README' ;;
     knulli-scripts)
       M_SYS="KNULLI"; M_DESC="join/solo prompt, per-player saves, DS direct link, services, launcher patch, pixel fonts"
       M_HINT="optional services: add their names (hb_idlesave, hb_wifimem, hb_dsmac, hb_pspadhoc) to system.services in knulli.conf" ;;
@@ -414,8 +414,8 @@ place_file() { # src dest mode pkg
   mkdir -p "$(dirname "$pf_real")"
   if [ "$pf_exists" = 1 ]; then
     if [ -f "$pf_real" ] && [ ! -L "$pf_real" ] && cmp -s "$pf_src" "$pf_real"; then
-      chmod "$pf_mode" "$pf_real"
-      rec_add F "$pf_pkg" "$pf_dest"
+      # Do not claim an identical manual installation: uninstall must leave it there.
+      if rec_has F "$pf_pkg" "$pf_dest"; then chmod "$pf_mode" "$pf_real"; fi
       say "  up to date     $pf_dest"
       return 0
     fi
@@ -456,7 +456,9 @@ place_config() { # src dest mode pkg
   mkdir -p "$(dirname "$pc_real")"
   if [ -e "$pc_real" ]; then
     if cmp -s "$pc_src" "$pc_real"; then
-      rec_add C "$pc_pkg" "$pc_dest" "$(sha256_of "$pc_real")"
+      if rec_has C "$pc_pkg" "$pc_dest"; then
+        rec_add C "$pc_pkg" "$pc_dest" "$(sha256_of "$pc_real")"
+      fi
       say "  up to date     $pc_dest"
       return 0
     fi
@@ -493,10 +495,7 @@ place_link() { # target link pkg stock(0|1)
   touch_path "$pl_l"
   mkdir -p "$(dirname "$pl_real")"
   if [ -L "$pl_real" ] && [ "$(readlink "$pl_real")" = "$pl_t" ]; then
-    pl_kind=L
-    if [ -n "$pl_owned" ]; then pl_kind=$pl_owned; elif [ "$pl_stock" = 1 ]; then pl_kind=S; fi
-    rec_drop L "$pl_pkg" "$pl_l"; rec_drop S "$pl_pkg" "$pl_l"
-    rec_add "$pl_kind" "$pl_pkg" "$pl_l" "$pl_t"
+    # Keep the existing ownership record, if any. A matching manual link is not ours.
     say "  link is there  $pl_l"
     return 0
   fi
@@ -564,6 +563,18 @@ prepare_pkg() { # pkg -> PKGDIR, PKGSHA
 # ---------------------------------------------------------------- install procedures
 install_cores() { # pkg   (generic: libs + info files)
   ic_pkg=$1
+  if [ "$ic_pkg" = arcade-mahjong-pad ] && [ -d "$PKGDIR" ]; then
+    # Releases before the 2026 wrapper contain only the other two pairs.
+    if [ ! -f "$PKGDIR/fbneo2026_mj_libretro.so" ] && [ ! -f "$PKGDIR/fbneo2026_mj_libretro.info" ]; then
+      M_LIBS="fbneo_mj_libretro.so=fbneo_mj_libretro.so mame2003_plus_mj_libretro.so=mame2003_plus_mj_libretro.so"
+      M_INFOS="fbneo_mj_libretro.info mame2003_plus_mj_libretro.info"
+      M_HINT='This release has fbneo_mj and mame2003_plus_mj only.'
+    elif [ ! -s "$PKGDIR/fbneo2026_mj_libretro.so" ] || [ ! -s "$PKGDIR/fbneo2026_mj_libretro.info" ]; then
+      die "incomplete fbneo2026_mj pair in the mahjong package"
+    elif [ ! -s "$ROOT$HCL/fbneo2026_libretro.so" ] && ! in_list arcade-fbneo2026 "$PKGS"; then
+      warn "fbneo2026_mj needs the optional arcade-fbneo2026 package. Install it before selecting that wrapper."
+    fi
+  fi
   for ic_item in $M_LIBS; do
     ic_stock=0
     case "$ic_item" in *'!') ic_stock=1; ic_item=${ic_item%!} ;; esac
@@ -1125,6 +1136,9 @@ if [ "$MODE" = install ]; then
   for i_p in $ORDERED; do install_pkg "$i_p"; done
 else
   for u_p in $ORDERED; do
+    if [ "$u_p" = arcade-fbneo2026 ] && [ -f "$ROOT$HCL/fbneo2026_mj_libretro.so" ] && ! in_list arcade-mahjong-pad "$ORDERED"; then
+      warn "fbneo2026_mj will need arcade-fbneo2026 again before it can run."
+    fi
     if [ "$u_p" = arcade-fbneo ] || [ "$u_p" = arcade-mame2003-plus ]; then
       if is_installed arcade-mahjong-pad && ! in_list arcade-mahjong-pad "$ORDERED"; then
         say ""; say "== $u_p"

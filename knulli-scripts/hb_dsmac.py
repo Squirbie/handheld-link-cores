@@ -47,7 +47,7 @@ def fw_mac(path):
 def fw_valid(path):
     fw = open(path, 'rb').read()
     n = int.from_bytes(fw[0x2C:0x2E], 'little')
-    return len(fw) == 0x40000 and int.from_bytes(fw[0x2A:0x2C], 'little') == crc16(fw[0x2C:0x2C + n])
+    return len(fw) == 0x40000 and n >= 0x10 and int.from_bytes(fw[0x2A:0x2C], 'little') == crc16(fw[0x2C:0x2C + n])
 
 
 def set_fw_mac(path, mac):
@@ -71,7 +71,10 @@ def wifi_mac():
         return os.environ['HB_DSMAC_WIFI'].lower()
     for _ in range(60):  # the wifi driver can appear a little after boot
         for d in sorted(glob.glob('/sys/class/net/*/wireless')):
-            a = open(os.path.join(os.path.dirname(d), 'address')).read().strip().lower()
+            try:
+                a = open(os.path.join(os.path.dirname(d), 'address')).read().strip().lower()
+            except OSError:
+                continue
             if a and a != '00:00:00:00:00:00':
                 return a
         time.sleep(1)
@@ -79,13 +82,13 @@ def wifi_mac():
 
 
 def read_state():
-    return open(STATE).read().split() if os.path.isfile(STATE) else []
+    return open(STATE, encoding='utf-8', errors='replace').read().split() if os.path.isfile(STATE) else []
 
 
 def write_state(wmac, mac, note=''):
     if os.path.isfile(STATE):  # keep the line we are replacing, so --adopt can find the old body's DS number
         with open(HISTORY, 'a') as f:
-            f.write(open(STATE).read().rstrip('\n') + '\n')
+            f.write(open(STATE, encoding='utf-8', errors='replace').read().rstrip('\n') + '\n')
     tmp = STATE + '.hbtmp'
     with open(tmp, 'w') as f:
         f.write(f"{wmac} {':'.join(f'{b:02X}' for b in mac)} {time.strftime('%Y-%m-%d %H:%M:%S')}{' ' + note if note else ''}\n")
@@ -115,7 +118,8 @@ def adopt(wmac, fws, arg):
         cur = read_state()
         if cur:
             lines.append(cur)
-        old = [ln for ln in lines if len(ln) >= 2 and ln[0] != wmac]
+        old = [ln for ln in lines if len(ln) >= 2 and ln[0] != wmac
+               and re.fullmatch(r'00:16:56(:[0-9A-Fa-f]{2}){3}', ln[1])]
         if not old:
             print('refuse: no earlier body in the record — give the old number: --adopt 00:16:56:XX:XX:XX')
             return 2
@@ -125,9 +129,13 @@ def adopt(wmac, fws, arg):
         print('refuse: not a valid DS firmware — nothing changed: ' + ' '.join(bad))
         return 2
     log = [set_fw_mac(p, mac) for p in fws]
-    write_state(wmac, mac, 'adopted')
+    write_state(wmac, mac, 'adopted ' + note_of(fws))
     print('\n'.join(log))
     return 0
+
+
+def note_of(paths):
+    return ' '.join('fw=' + p for p in paths if ' ' not in p)
 
 
 def main():
@@ -138,17 +146,37 @@ def main():
         for p in fws:
             print(fw_mac(p), p)
         return 0
-    if not wmac or not fws:
+    if not wmac or not fws or not re.fullmatch(r'[0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){5}', wmac):
         return 0
     if '--adopt' in sys.argv:
         i = sys.argv.index('--adopt')
         return adopt(wmac, fws, sys.argv[i + 1] if len(sys.argv) > i + 1 else '')
     old = read_state()
     if old and old[0] == wmac:
-        return 0  # same device as last time: never change the DS MAC
+        # same device as last time: never change the DS MAC. (12/30) only a firmware file that was not there (or was broken)
+        # when the number was written gets the same number now
+        known = {x[3:] for x in old if x.startswith('fw=')}
+        late = [p for p in fws if known and p not in known and fw_valid(p)]
+        if late and len(old) > 1 and re.fullmatch(r'00:16:56(:[0-9A-Fa-f]{2}){3}', old[1]) and not ds_running():
+            mac = bytes(int(x, 16) for x in old[1].split(':'))
+            print('\n'.join(set_fw_mac(p, mac) for p in late))
+            written = {p for p in late if fw_valid(p) and fw_mac(p) == old[1].upper()}
+            if written:
+                write_state(wmac, mac, note_of(sorted(known | written)))
+            if len(written) != len(late):
+                return 1
+        return 0
     new = bytes([0x00, 0x16, 0x56] + [int(x, 16) for x in wmac.split(':')[3:6]])
-    log = [set_fw_mac(p, new) for p in fws]
-    write_state(wmac, new)
+    # A state without any valid firmware would suppress all retries on this device.
+    valid = [p for p in fws if fw_valid(p)]
+    if not valid or ds_running():
+        print('skip: no valid firmware or emulator busy, retry at next boot')
+        return 0
+    log = [set_fw_mac(p, new) for p in valid]
+    written = [p for p in valid if fw_valid(p) and fw_mac(p) == ':'.join(f'{b:02X}' for b in new)]
+    if not written:
+        return 1
+    write_state(wmac, new, note_of(written))
     print('\n'.join(log))
     return 0
 

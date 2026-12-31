@@ -4,3 +4,7 @@
 0004-lid-close-hotkey-off.patch
 0005-drastic-style-controls-and-pip.patch
 0006-ui-v2-auto-popup-badges-pip-quality-mp-stats.patch
+engine/0001-arm64-jit-msr-with-no-field.patch
+engine/0002-arm64-jit-rsc-immediate.patch
+engine/0003-jit-thumb-pc-relative-load.patch
+engine/0004-square-root-of-large-64-bit-values.patch

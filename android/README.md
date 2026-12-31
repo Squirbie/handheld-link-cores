@@ -24,8 +24,8 @@ No ROMs, BIOS files or firmware are included. Please don't ask the authors of th
 <!-- files -->
 | File | System | Name | Size | md5 | Patches |
 |---|---|---|---:|---|---|
-| `gambatte_libretro_android.so` | Game Boy / Color | replaces the stock core | 4.5 MB | `1cb97ce8a6f9a06bf83512bd0dddb482` | [`gb-gambatte-link`](../cores/gb-gambatte-link/README.md) |
-| `mgba_dual_libretro_android.so` | Game Boy Advance, link cable | new name | 1.0 MB | `26745a8af4a9d27ef771e6504967da91` | [`gba-mgba-dual`](../cores/gba-mgba-dual/README.md) |
+| `gambatte_libretro_android.so` | Game Boy / Color | replaces the stock core | 4.5 MB | `7762cd8899cbba9ea9ae98adc7337a5d` | [`gb-gambatte-link`](../cores/gb-gambatte-link/README.md) |
+| `mgba_dual_libretro_android.so` | Game Boy Advance, link cable | new name | 1.0 MB | `9b1419a1ddee2224cd98baf613aa7d44` | [`gba-mgba-dual`](../cores/gba-mgba-dual/README.md) |
 | `gpsp_libretro_android.so` | Game Boy Advance, Wireless Adapter | replaces the stock core | 777 KB | `990b02a536e46df8cb481f57410b9a8a` | [`gba-gpsp-rfu`](../cores/gba-gpsp-rfu/README.md) |
 | `mednafen_wswan_dual_libretro_android.so` | WonderSwan / Color | new name | 2.3 MB | `b5d2b11d64170dc8f5f4be331289aa9a` | [`wswan-mednafen-dual`](../cores/wswan-mednafen-dual/README.md) |
 | `mednafen_ngp_dual_libretro_android.so` | Neo Geo Pocket / Color | new name | 902 KB | `118bd606bb3fcd827907db766fb064fb` | [`ngp-mednafen-dual`](../cores/ngp-mednafen-dual/README.md) |
@@ -33,13 +33,13 @@ No ROMs, BIOS files or firmware are included. Please don't ask the authors of th
 | `genesis_plus_gx_libretro_android.so` | Mega Drive | replaces the stock core | 6.3 MB | `3e946f0c22acbaa41da4343b2fcdf019` | [`md-genesisplusgx`](../cores/md-genesisplusgx/README.md) |
 | `picodrive_libretro_android.so` | Sega 32X | replaces the stock core | 1.8 MB | `c28c60171f88d250cdc436cc02fc6f62` | [`md32x-picodrive`](../cores/md32x-picodrive/README.md) |
 | `pcsx_rearmed_libretro_android.so` | PlayStation | replaces the stock core | 1.6 MB | `6aa2312c78dce8f3e6446b50b3cc6ab6` | [`ps1-pcsx-rearmed/newer-base`](../cores/ps1-pcsx-rearmed/newer-base/README.md) |
-| `melondsds_libretro_android.so` | Nintendo DS | replaces the stock core | 6.3 MB | `a30068288113df8d0df4310e0c59cfbd` | [`ds-melonds-ds`](../cores/ds-melonds-ds/README.md) |
+| `melondsds_libretro_android.so` | Nintendo DS | replaces the stock core | 6.3 MB | `1b31b56349a0ec0f9bc783f522faaa9a` | [`ds-melonds-ds`](../cores/ds-melonds-ds/README.md) |
 | `bluemsx_libretro_android.so` | MSX | replaces the stock core | 1.9 MB | `8b22c1579684ae21b2bc6599e73b2045` | [`msx-bluemsx`](../cores/msx-bluemsx/README.md) |
-| `fceumm_libretro_android.so` | NES / Famicom | replaces the stock core | 4.0 MB | `d0d98e4faaaaa904078054496a2328c5` | [`nes-fceumm-mapper14`](../cores/nes-fceumm-mapper14/README.md) |
-| `dosbox_pure_libretro_android.so` | DOS | replaces the stock core | 3.4 MB | `adc76f438cc1b4a4eb7487b3de255bd0` | [`dos-dosbox-pure-ipx`](../cores/dos-dosbox-pure-ipx/README.md) |
-| `mame2003_plus_libretro_android.so` | Arcade | replaces the stock core | 44.4 MB | `53c2b98a6d99bc884d616003047887a6` | [`arcade-mame2003-plus/newer-base`](../cores/arcade-mame2003-plus/newer-base/README.md) |
+| `fceumm_libretro_android.so` | NES / Famicom | replaces the stock core | 4.0 MB | `d50f5d6b3e2fc98e7f89039255ef6c00` | [`nes-fceumm-mapper14`](../cores/nes-fceumm-mapper14/README.md) |
+| `dosbox_pure_libretro_android.so` | DOS | replaces the stock core | 3.4 MB | `5d9347dcb79d0f5b35bf921d7e6f4b89` | [`dos-dosbox-pure-ipx`](../cores/dos-dosbox-pure-ipx/README.md) |
+| `mame2003_plus_libretro_android.so` | Arcade | replaces the stock core | 44.6 MB | `203191ca7cca6858976fd6e370f2a7d3` | [`arcade-mame2003-plus/newer-base`](../cores/arcade-mame2003-plus/newer-base/README.md) |
 | `mame2010_libretro_android.so` | Arcade | replaces the stock core | 68.3 MB | `5982d8711677bd8cd7a756b06f585e4c` | [`arcade-mame2010`](../cores/arcade-mame2010/README.md) |
-| `fbneo_libretro_android.so` | Arcade | replaces the stock core | 82.0 MB | `073dfb00775b3e7e5886902de1403bff` | [`arcade-fbneo`](../cores/arcade-fbneo/README.md) |
+| `fbneo_libretro_android.so` | Arcade | replaces the stock core | 80.4 MB | `491c1ff4fda74461e59887b0017aaf21` | [`arcade-fbneo`](../cores/arcade-fbneo/README.md) |
 <!-- /files -->
 
 - **Replaces the stock core:** the file has the same name as RetroArch's own core and takes its place. If you update that core in RetroArch's updater, the stock file comes back. That is also the way to undo it.
@@ -76,22 +76,22 @@ A small test program loaded each core in the Android 16 emulator (arm64), presse
 
 | Core | Result |
 |---|---|
-| `gambatte` | 4 games, same picture and sound as the Linux file |
-| `mgba_dual` | 3 games, same |
+| `gambatte` | 4 games, same picture and sound as the Linux file. The new file was also compared with the one before it in 11 games, saving and loading included: same |
+| `mgba_dual` | 3 games, same. The current file was also compared with the one before it in 4 games, and nothing differed |
 | `gpsp` | 7 games, same |
 | `mednafen_wswan_dual` | 6 games, same |
 | `mednafen_ngp_dual` | 3 games, same |
 | `genesisplusgx_gg_dual` | 3 games, same |
 | `genesis_plus_gx` | 3 games, same |
-| `fceumm` | 3 games, same |
+| `fceumm` | hb11 matched video, audio and final state over a 70-frame replay with three games and five test ROMs. Earlier tests — 4 games, same. 50 games, each with a different mapper, were also compared with a Mac build of the same source, and they were the same. The build at that time was compared with the one before it in 18 games, saving and loading included: same |
 | `bluemsx` | 6 games, same picture. In one of them the sound differed at one of the 40 points |
 | `picodrive` | 4 games for the 32X and 1 for the Mega Drive, same |
-| `fbneo` | 16 games compared with the new Linux build `fbneo2026`. 15 were the same. Godzilla comes out differently each time you start it, on Linux as well |
-| `mame2003_plus` | 11 games, same. 8 games were also taken back 40 frames over and over, as netplay does, with no difference. Gamshara now and then goes a different way from one run to the next, on Android and on Linux |
+| `fbneo` | Android 16 arm64 emulator, 12 games in 17 cases. The final build matched the non-PGO build on the same source. Across Linux and Android, 930 frames of video and audio matched in all cases. `invaders` had different save bytes. `konamigt` could sound different after a restore on both platforms. |
+| `mame2003_plus` | hb22.1 matched video, audio and final state over a 70-frame replay with four games. Earlier tests — 49 games, same. That includes 300 frames after loading a state in a restarted core. With the file before that one, 8 games were also taken back 40 frames over and over, as netplay does, with no difference. Gamshara now and then goes a different way from one run to the next, on Android and on Linux. The build at that time was compared with the last release's in 13 games, saving and loading included: same |
 | `mame2010` | 11 games. The picture was the same as with the Linux file in 9 of them and the sound in 2. Going back a few frames and loading a state changed nothing. Don't mix it with the Linux file in netplay |
 | `pcsx_rearmed` | 2 games run. Even the same file does not give exactly the same frames every time, so we could not compare it with Linux. Taken back 40 frames 17 times, one game repeated them exactly. In Tekken 3, 6 of 680 pictures were different |
-| `melondsds` | 2 games ran for 1,200 frames. One of them goes a little differently each time you start it, even with the same file. Not compared with Linux |
-| `dosbox_pure` | 3 games started, ran for 900 frames and closed again. They can't be compared with Linux frame by frame: even the same file goes a little differently each time, on Linux as well |
+| `melondsds` | 4 games ran for 3,000 frames next to the file before this one. In 3 of them picture and sound were the same. The fourth, a Korean translation of Dragon Quest Monsters: Joker 2 Professional, used to stop on a black screen and now goes on. Not compared with Linux |
+| `dosbox_pure` | 5 games started, ran for 1,500 frames with a save and a load, and closed again. They can't be compared with Linux frame by frame: even the same file goes a little differently each time, on Linux as well |
 
 The link cable and netplay were not part of this. They were tested on Linux only.
 

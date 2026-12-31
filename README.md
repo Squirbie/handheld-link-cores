@@ -12,7 +12,7 @@
   <a href="https://github.com/Squirbie/handheld-link-cores/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/Squirbie/handheld-link-cores?sort=date&display_name=tag&style=flat-square&label=release&color=2f81f7"></a>
   <img alt="Platform: Linux aarch64 and Android arm64" src="https://img.shields.io/badge/platform-Linux%20aarch64%20%C2%B7%20Android%20arm64-475569?style=flat-square">
   <img alt="Tested on RG35XX Pro with KNULLI" src="https://img.shields.io/badge/tested%20on-RG35XX%20Pro%20%C2%B7%20KNULLI-475569?style=flat-square">
-  <img alt="19 cores plus DSperate" src="https://img.shields.io/badge/cores-19%20%2B%20DSperate-3fb950?style=flat-square">
+  <img alt="20 cores plus DSperate" src="https://img.shields.io/badge/cores-20%20%2B%20DSperate-3fb950?style=flat-square">
   <a href="#license"><img alt="License: per core" src="https://img.shields.io/badge/license-per%20core-f0883e?style=flat-square"></a>
 </p>
 
@@ -117,7 +117,7 @@ Real screens from two RG35XX Pro handhelds linked over Wi-Fi. Left is device 1 (
 | Nintendo DS | [`ds-dsperate`](cores/ds-dsperate/) | Two-device local wireless over Wi-Fi without dropouts. A host with no guest plays solo, saves are fsync'd, same-game groups match automatically, three players can join, download play is fixed, and an IPC FIFO timing fix ends the white screen when no firmware dump is present. | [DSperate](https://github.com/beebono/DSperate) v3.0.3 |
 | Nintendo DS | [`ds-melonds-lan`](cores/ds-melonds-lan/) | Source patches for melonDS's own LAN play on home Wi-Fi: lost or late packets no longer break the link, a late player can still join, and malformed packets are dropped. No built file. | [melonDS](https://github.com/melonDS-emu/melonDS) `906e9eb` |
 | Nintendo DS | [`ds-bananads-wireless`](cores/ds-bananads-wireless/) | Source patches for BananaDS, the DS emulator of BananaOS: two handhelds find each other without typing an address, meet over Nintendo WFC in the same house, and use a direct Wi-Fi link while they play. No built file. | [SuperDrastic](https://github.com/Bananalinux/SuperDrastic) `b735f96` |
-| Game Boy / Color | [`gb-gambatte-link`](cores/gb-gambatte-link/) | Uses a RetroArch netplay room as the link cable and as the GBC infrared port. Bytes are paced to fit each game's time limits, and two Gambatte bugs are fixed: a serial byte shift and a reset while the boot ROM is mapped. | [gambatte-libretro](https://github.com/libretro/gambatte-libretro) `4041d5a` |
+| Game Boy / Color | [`gb-gambatte-link`](cores/gb-gambatte-link/) | Uses a RetroArch netplay room as the link cable and as the GBC infrared port. Bytes are paced to fit each game's time limits, and two Gambatte bugs are fixed: a serial byte shift and a reset while the boot ROM is mapped. Since 2026-12-30 games that trade bytes in every frame, such as Tetris DX, keep their speed. | [gambatte-libretro](https://github.com/libretro/gambatte-libretro) `4041d5a` |
 | Game Boy Advance | [`gba-mgba-dual`](cores/gba-mgba-dual/) | Runs two GBAs on a lockstep link cable inside one core, so link-cable games work over netplay. Linking works in any order, each player keeps their own save, paired versions link, and Single-Pak games boot player 2 from the BIOS without a cartridge. | [mgba](https://github.com/libretro/mgba) `7a12d6d` + [tangobattle/mgba](https://github.com/tangobattle/mgba) |
 | Game Boy Advance | [`gba-gpsp-rfu`](cores/gba-gpsp-rfu/) | Keeps the GBA Wireless Adapter (RFU) alive through Wi-Fi lag and bursts: a 128-slot packet queue, 1.2-second disconnect detection, late replies kept, and fewer waits. Made for Pokémon FireRed, LeafGreen and Emerald trades and battles. Ruby and Sapphire trade over the link cable too. | [gpsp](https://github.com/libretro/gpsp) `6d362f6` |
 | WonderSwan | [`wswan-mednafen-dual`](cores/wswan-mednafen-dual/) | Two WonderSwans and a rewritten serial port in one core, with save states that stay identical on both devices. Adds per-player saves, portrait screens, per-game timing, Shanghai Pocket mode and paired versions. | [beetle-wswan-libretro](https://github.com/libretro/beetle-wswan-libretro) `4b01295` |
@@ -129,10 +129,10 @@ Real screens from two RG35XX Pro handhelds linked over Wi-Fi. Left is device 1 (
 | MSX | [`msx-bluemsx`](cores/msx-bluemsx/) | In-game saves (cartridge SRAM and flash) are written to files, disk swapping works, and save states are complete and repeatable, so two-device netplay no longer drifts apart. Pad buttons can press MSX keys, and there is an on-screen keyboard. | [blueMSX-libretro](https://github.com/libretro/blueMSX-libretro) `572c918` |
 | NES / Famicom | [`nes-fceumm-mapper14`](cores/nes-fceumm-mapper14/) | Gives mapper 14 (SL1632) 8 KB of work RAM and sends $6000–$7FFF writes to it, which fixes the black screen in a fan translation of Downtown Special. Mapper 176 submapper 2 (FS005) can read its $5000–$5FFF work RAM, so a fan translation of Chaos World no longer needs Mesen. A 512 KB program works on mappers 21 and 25 (VRC4), so fan translations of both Ganbare Goemon Gaiden games start. | [libretro-fceumm](https://github.com/libretro/libretro-fceumm) `63643ba` |
 | DOS | [`dos-dosbox-pure-ipx`](cores/dos-dosbox-pure-ipx/) | Restarts DOS once when netplay begins, so IPX and the modem start clean and RetroArch no longer crashes when you host Heretic or Hexen over IPX. Closing a game no longer hangs either. | [DOSBox Pure](https://codeberg.org/schelling/dosbox-pure) 0.9.9 |
-| Arcade | [`arcade-mame2003-plus`](cores/arcade-mame2003-plus/) | Save states now hold the scheduler, timers, IRQ queues, CPUs and per-board video memory, so netplay guests stop going blank or drifting. Games flagged "imperfect sound" or "wrong colors" can save state again, and large read-only ROM banks stay out of states. Since 2026-12-26 it is also faster on small CPUs. Since 2026-12-27 a coin button held a little too long still counts, and a state loaded from another scene brings back the right picture and sound. The folder also has patches for newer upstream source ([newer-base](cores/arcade-mame2003-plus/newer-base/)): faster PlayStation-based boards and the Android file. | [mame2003-plus-libretro](https://github.com/libretro/mame2003-plus-libretro) `61305d6` |
+| Arcade | [`arcade-mame2003-plus`](cores/arcade-mame2003-plus/) | Save states now hold the scheduler, timers, IRQ queues, CPUs and per-board video memory, so netplay guests stop going blank or drifting. Games flagged "imperfect sound" or "wrong colors" can save state again, and large read-only ROM banks stay out of states. Since 2026-12-26 it is also faster on small CPUs. Since 2026-12-27 a coin button held a little too long still counts, and a state loaded from another scene brings back the right picture and sound. Since 2026-12-30 `robocop` gets its background back, and 288 more sets go on correctly after a load. The folder also has patches for newer upstream source ([newer-base](cores/arcade-mame2003-plus/newer-base/)): faster PlayStation-based boards and the Android file. | [mame2003-plus-libretro](https://github.com/libretro/mame2003-plus-libretro) `61305d6` |
 | Arcade | [`arcade-mame2010`](cores/arcade-mame2010/) | MAME 2010 with complete save states, so saving, rewind and netplay work. The stock info file blocks all three. Also faster on small CPUs. | [MAME 2010](https://github.com/libretro/mame2010-libretro) `16a9093` |
-| Arcade | [`arcade-fbneo`](cores/arcade-fbneo/) | Two builds. The new one is built from a December 2026 source with 41 patches: netplay states that hold everything a game needs, coin and save state fixes, and faster Taito F3, Kaneko, Sega, Namco and Hyperstone games. The old one is the stock core with 9 bytes changed; keep it if you still need save states made with it. | [FBNeo](https://github.com/libretro/FBNeo) v1.0.0.03 |
-| Arcade | [`arcade-mahjong-pad`](cores/arcade-mahjong-pad/) | A wrapper core that answers the keyboard-only mahjong keys (A–N, Kan, Pon, Chi, Reach, Ron) from the gamepad and draws an A–N key row on screen. The selected key is part of the save state, so netplay and rewinds keep it. | wraps FBNeo and MAME 2003-Plus |
+| Arcade | [`arcade-fbneo`](cores/arcade-fbneo/) | Two builds. The new one is built from a December 2026 source with 62 patches covering netplay and rewind, coin and save state fixes, and faster Taito F3, Kaneko, Sega, Namco and Hyperstone games. The old one is the stock core with 9 bytes changed; keep it if you still need save states made with it. | [FBNeo](https://github.com/libretro/FBNeo) v1.0.0.03 |
+| Arcade | [`arcade-mahjong-pad`](cores/arcade-mahjong-pad/) | A wrapper core that answers the keyboard-only mahjong keys (A–N, Kan, Pon, Chi, Reach, Ron) from the gamepad and draws an A–N key row on screen. The selected key is part of the save state, so netplay and rewinds keep it. It also lets two players start a match in four two-screen Nintendo VS. games. | wraps FBNeo and MAME 2003-Plus |
 | RetroArch | [`retroarch-netplay`](frontend/retroarch-netplay/) | Four source patches for netplay itself: less memory with large save states (537 → 196 MiB on the host with a 4.25 MiB state), a guest no longer stays one frame behind, the guest stays connected when the host loads a save state, and joining from the menu keeps the core that is running. No built file. | [RetroArch](https://github.com/libretro/RetroArch) v1.22.2 |
 | Android | [`android`](android/) | 16 of these cores built for RetroArch on Android (arm64), with install steps, test results and the build script. | the folders above |
 
@@ -145,28 +145,28 @@ Releases are dated (`YYYY.MM.DD`). Each package is a zip with the prebuilt file(
 
 | Package | Contents | Size |
 |---|---|---|
-| [**Everything**](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/handheld-link-cores-all-linux-aarch64.zip) | All packages below in one zip | 87.9 MB |
+| [**Everything**](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/handheld-link-cores-all-linux-aarch64.zip) | All packages below in one zip | 87.5 MB |
 | [ds-melonds-ds](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/ds-melonds-ds-linux-aarch64.zip) | `melondsds_libretro.so` | 2.0 MB |
 | [ds-dsperate](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/ds-dsperate-linux-aarch64.zip) | `dsperate` + launch glue | 3.2 MB |
-| [gb-gambatte-link](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/gb-gambatte-link-linux-aarch64.zip) | `gambatte_libretro.so` | 474 KB |
-| [gba-mgba-dual](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/gba-mgba-dual-linux-aarch64.zip) | `mgba_dual_libretro.so` + `.info` | 387 KB |
-| [gba-gpsp-rfu](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/gba-gpsp-rfu-linux-aarch64.zip) | `gpsp_libretro.so` | 262 KB |
-| [wswan-mednafen-dual](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/wswan-mednafen-dual-linux-aarch64.zip) | `mednafen_wswan_dual_libretro.so` + `.info` | 215 KB |
-| [ngp-mednafen-dual](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/ngp-mednafen-dual-linux-aarch64.zip) | `mednafen_ngp_dual_libretro.so` + `.info` | 216 KB |
+| [gb-gambatte-link](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/gb-gambatte-link-linux-aarch64.zip) | `gambatte_libretro.so` | 478 KB |
+| [gba-mgba-dual](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/gba-mgba-dual-linux-aarch64.zip) | `mgba_dual_libretro.so` + `.info` | 392 KB |
+| [gba-gpsp-rfu](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/gba-gpsp-rfu-linux-aarch64.zip) | `gpsp_libretro.so` | 266 KB |
+| [wswan-mednafen-dual](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/wswan-mednafen-dual-linux-aarch64.zip) | `mednafen_wswan_dual_libretro.so` + `.info` | 218 KB |
+| [ngp-mednafen-dual](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/ngp-mednafen-dual-linux-aarch64.zip) | `mednafen_ngp_dual_libretro.so` + `.info` | 219 KB |
 | [gg-genesisplusgx-dual](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/gg-genesisplusgx-dual-linux-aarch64.zip) | `genesisplusgx_gg_dual_libretro.so` + `.info` | 1.7 MB |
-| [md-genesisplusgx](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/md-genesisplusgx-linux-aarch64.zip) | `genesisplusgx_libretro.so` | 859 KB |
-| [md32x-picodrive](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/md32x-picodrive-linux-aarch64.zip) | `picodrive_libretro.so` | 929 KB |
-| [ps1-pcsx-rearmed](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/ps1-pcsx-rearmed-linux-aarch64.zip) | `pcsx_rearmed_libretro.so` | 550 KB |
-| [msx-bluemsx](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/msx-bluemsx-linux-aarch64.zip) | `bluemsx_libretro.so` | 759 KB |
-| [nes-fceumm-mapper14](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/nes-fceumm-mapper14-linux-aarch64.zip) | `fceumm_libretro.so` | 521 KB |
+| [md-genesisplusgx](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/md-genesisplusgx-linux-aarch64.zip) | `genesisplusgx_libretro.so` | 860 KB |
+| [md32x-picodrive](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/md32x-picodrive-linux-aarch64.zip) | `picodrive_libretro.so` | 930 KB |
+| [ps1-pcsx-rearmed](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/ps1-pcsx-rearmed-linux-aarch64.zip) | `pcsx_rearmed_libretro.so` | 552 KB |
+| [msx-bluemsx](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/msx-bluemsx-linux-aarch64.zip) | `bluemsx_libretro.so` | 761 KB |
+| [nes-fceumm-mapper14](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/nes-fceumm-mapper14-linux-aarch64.zip) | `fceumm_libretro.so` | 525 KB |
 | [dos-dosbox-pure-ipx](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/dos-dosbox-pure-ipx-linux-aarch64.zip) | `dosbox_pure_hb_ipx_libretro.so` | 1.2 MB |
-| [arcade-mame2003-plus](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/arcade-mame2003-plus-linux-aarch64.zip) | `mame2003_plus_libretro.so` | 11.0 MB |
+| [arcade-mame2003-plus](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/arcade-mame2003-plus-linux-aarch64.zip) | `mame2003_plus_libretro.so` | 11.1 MB |
 | [arcade-mame2010](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/arcade-mame2010-linux-aarch64.zip) | `mame2010_libretro.so` + `.info` | 19.7 MB |
-| [arcade-fbneo2026](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/arcade-fbneo2026-linux-aarch64.zip) | `fbneo2026_libretro.so` + `.info` | 20.7 MB |
+| [arcade-fbneo2026](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/arcade-fbneo2026-linux-aarch64.zip) | `fbneo2026_libretro.so` + `.info` | 20.1 MB |
 | [arcade-fbneo](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/arcade-fbneo-linux-aarch64.zip) | `fbneo_libretro.so` | 21.0 MB |
-| [arcade-mahjong-pad](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/arcade-mahjong-pad-linux-aarch64.zip) | `fbneo_mj_libretro.so` + `mame2003_plus_mj_libretro.so` + `.info` | 21 KB |
+| [arcade-mahjong-pad](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/arcade-mahjong-pad-linux-aarch64.zip) | `fbneo_mj_libretro.so` + `fbneo2026_mj_libretro.so` + `mame2003_plus_mj_libretro.so` + `.info` | 41 KB |
 | [knulli-scripts](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/knulli-scripts.zip) | Glue scripts, launcher patch, Galmuri pixel fonts | 2.2 MB |
-| [**Android (arm64)**](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/handheld-link-cores-android-arm64.zip) | 16 cores for RetroArch on Android, see [`android/`](android/) | 56.3 MB |
+| [**Android (arm64)**](https://github.com/Squirbie/handheld-link-cores/releases/latest/download/handheld-link-cores-android-arm64.zip) | 16 cores for RetroArch on Android, see [`android/`](android/) | 56.6 MB |
 
 The Android files have only been tried in an emulator, not on a real device. Install steps and test results are in [`android/`](android/).
 
@@ -207,7 +207,7 @@ sh install.sh --list     # package names and what is installed
 | Big DS ROMs and steadier DS netplay in RetroArch | `ds-melonds-ds` |
 | Arcade netplay that stays in sync (non-commercial license) | `arcade-mame2003-plus`, `arcade-fbneo2026` or `arcade-fbneo` |
 | Arcade games of MAME 0.139: save states and netplay (non-commercial license) | `arcade-mame2010` |
-| Mahjong keys on the gamepad for arcade mahjong games (non-commercial license) | `arcade-mahjong-pad` (adds the two arcade packages it needs) |
+| Mahjong keys on the gamepad for arcade mahjong games (non-commercial license) | `arcade-mahjong-pad` (installs the original FBNeo and MAME 2003-Plus packages too. Add `arcade-fbneo2026` for `fbneo2026_mj`) |
 | MSX saves that stick and MSX netplay that stays in sync | `msx-bluemsx` |
 | NES mappers 14, 176, 21 and 25 (four fan translations that stopped at a black screen) | `nes-fceumm-mapper14` |
 | DOS IPX netplay without crashes | `dos-dosbox-pure-ipx` |
@@ -246,7 +246,7 @@ knulli-save-overlay                                    # older KNULLI builds: ba
 ```
 
 3. Pick the core for a game in `/userdata/system/knulli.conf` (`batocera.conf` on older builds) — for example `gba["My Game.gba"].core=mgba_dual` — or in the game's advanced settings in EmulationStation.
-4. Do the same on the second device. **Both devices need the same core build and the same game file.**
+4. Repeat on the second device. **Use matching core builds and game files for predictable results.** For paired games, follow the instructions for that core.
 5. Host a netplay room on one device and join it from the other — or install [`knulli-scripts/`](knulli-scripts/) to get the one-button **Join / Solo** prompt.
 
 > [!NOTE]
@@ -337,7 +337,7 @@ No. This repository and its releases contain only patches, documentation, script
 <details>
 <summary><b>Do both devices need exactly the same files?</b></summary>
 
-Yes. Netplay needs the same core build and the same game file on both sides (it compares CRCs). Some dual cores also refuse save states from a different build or ROM, so a mismatch shows up as a "load failed" notice instead of a silent desync.
+Use matching builds and ROMs where possible. Some combinations can connect despite a version difference and then drift out of sync. mGBA Dual also supports different ROMs in paired mode. See its [compatibility notes](cores/gba-mgba-dual/README.md).
 </details>
 
 <details>

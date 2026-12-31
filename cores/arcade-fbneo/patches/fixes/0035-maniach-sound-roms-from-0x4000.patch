@@ -1,0 +1,23 @@
+Mania Challenge (maniach) had no sound
+
+The sound program of maniach is three 16 KB ROMs that run from 0x4000 to 0xffff. They were
+loaded from 0x8000, so the third one ended up outside and the program ran into nonsense: no sound at all. matmania has two ROMs,
+from 0x8000. The place now follows from the size. Measured: 0 before, up to 13626 after in a match; matmania is unchanged.
+
+--- a/src/burn/drv/pre90s/d_matmania.cpp
++++ b/src/burn/drv/pre90s/d_matmania.cpp
+@@ -466,6 +466,14 @@
+ 	struct BurnRomInfo ri;
+ 	UINT8 *pLoad[3] = { DrvMainROM + 0x4000, DrvSndROM + 0x8000, DrvMCUROM };
+ 	UINT8 *gLoad[4] = { DrvGfxROM0, DrvGfxROM1, DrvGfxROM2, DrvColPROM };
++
++	// the sound program ends at 0xffff: two ROMs from 0x8000 (matmania), three from 0x4000 (maniach)
++	INT32 nSndLen = 0;
++	for (INT32 i = 0; !BurnDrvGetRomName(&pRomName, i, 0); i++) {
++		BurnDrvGetRomInfo(&ri, i);
++		if ((ri.nType & BRF_PRG) && (ri.nType & 7) == 2) nSndLen += ri.nLen;
++	}
++	pLoad[1] = DrvSndROM + 0x10000 - nSndLen;
+ 
+ 	for (INT32 i = 0; !BurnDrvGetRomName(&pRomName, i, 0); i++)
+ 	{

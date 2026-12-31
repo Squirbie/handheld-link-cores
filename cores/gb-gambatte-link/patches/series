@@ -5,3 +5,4 @@
 0004-hold-second-byte-to-next-frame-v5irh2.patch
 0005-infrared-meet-before-led-and-pulse-tail-v5irh3.patch
 0006-noise-channel-fixes-from-upstream-v5irh4.patch
+0007-audio-buffer-while-linked-v5irh5.patch

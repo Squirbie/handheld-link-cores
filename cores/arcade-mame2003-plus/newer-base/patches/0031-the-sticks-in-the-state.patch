@@ -1,0 +1,117 @@
+The state holds where the sticks were in the last frame
+
+A stick that has just been let go puts the wheel, paddle or sight back to its centre, and the core knows that from where
+the stick was one frame earlier. That was not in the state: after a load the same buttons could give another picture,
+depending on what was held just before it. Peek-a-Boo! went another way in 9 of 24 loads. With netplay that is a desync.
+
+Only games with analog controls get the new items, "x:++++stick": the axes, and whether a port is read from a pointer or a
+light gun (its scale). A state without them still loads. An axis nothing is assigned to is put to 0 every frame, so that a
+value that came with a state doesn't stay.
+(The item has a kind of its own, because the older "x:+++" items are already in the states of earlier builds.)
+
+diff --git a/src/inptport.c b/src/inptport.c
+index 792103a..6a4335d 100644
+--- a/src/inptport.c
++++ b/src/inptport.c
+@@ -1158,6 +1158,25 @@ void update_analog_port(int port)
+ 	input_analog_current_value[port] = current;
+ }
+ 
++/* Where the sticks were in the last frame: a stick that has just been let go puts the control back to its centre, so
++   what comes after a load depends on it. Only games with analog controls have this in their state. */
++void input_stick_state_register(void)
++{
++	const struct InputPort *in;
++
++	for (in = Machine->input_ports; in && in->type != IPT_END; in++)
++	{
++		UINT32 type = in->type & ~IPF_MASK;
++
++		if (type > IPT_ANALOG_START && type < IPT_ANALOG_END)
++		{
++			state_save_register_INT32("x:++++stick", 0, "axes", (INT32 *)analog_current_axis, MAX_PLAYER_COUNT*MAX_ANALOG_AXES);
++			state_save_register_INT32("x:++++stick", 0, "scale", (INT32 *)input_analog_scale, MAX_INPUT_PORTS);
++			return;
++		}
++	}
++}
++
+ static void scale_analog_port(int port)
+ {
+ 	struct InputPort *in;
+diff --git a/src/mame2003/mame2003.c b/src/mame2003/mame2003.c
+index ccff91b..ad1223c 100644
+--- a/src/mame2003/mame2003.c
++++ b/src/mame2003/mame2003.c
+@@ -1481,6 +1481,8 @@ void osd_analogjoy_read(int player, int analog_axis[MAX_ANALOG_AXES], InputCode
+ 
+       analog_axis[axis]=value;
+     }
++    else
++      analog_axis[axis] = 0; /* nothing is assigned here: a value that came with a state must not stay */
+   }
+ }
+ 
+diff --git a/src/state.c b/src/state.c
+index 9e98c5b..fa8aa74 100644
+--- a/src/state.c
++++ b/src/state.c
+@@ -464,11 +464,13 @@ void state_save_track_stop(void)
+ 
+ /* Items that were added after states had already been in use: a state without them still loads,
+  * they just keep their current values. SS_LATE is what 0009 added to every game, SS_NEWEST
+- * (the modules "x:+...") came after that, then SS_ADDED ("x:+++...", see state_extra_register_added).
++ * (the modules "x:+...") came after that, then SS_ADDED ("x:+++...", see state_extra_register_added),
++ * then SS_STICK ("x:++++...", see input_stick_state_register).
+  * A state lacks nothing, or everything from one of these kinds on. */
+-#define SS_ADDED  1
+-#define SS_NEWEST 2
+-#define SS_LATE   3
++#define SS_STICK  1
++#define SS_ADDED  2
++#define SS_NEWEST 3
++#define SS_LATE   4
+ 
+ static int ss_module_late(const ss_module *m)
+ {
+@@ -476,7 +478,9 @@ static int ss_module_late(const ss_module *m)
+ 		return 0;
+ 	if (m->name[2] != '+')
+ 		return SS_LATE;
+-	return m->name[3] == '+' ? SS_ADDED : SS_NEWEST;
++	if (m->name[3] != '+')
++		return SS_NEWEST;
++	return strncmp(m->name, "x:++++", 6) ? SS_ADDED : SS_STICK;
+ }
+ 
+ static int ss_is_late(const ss_module *m, const ss_entry *e, int skip)
+@@ -1132,6 +1136,7 @@ void state_extra_register(void)
+ 	state_extra_register_added();
+ 	sound_state_register_added();
+ 	video_generic_state_register_added();
++	input_stick_state_register();
+ 	extra_added = 0;
+ 	state_save_register_func_presave(extra_presave);
+ 	state_save_register_func_postload(extra_postload);
+@@ -1395,7 +1400,9 @@ int state_save_load_begin(void *array, size_t size)
+ 		| (ss_dump_array[0x16] << 16)
+ 		| (ss_dump_array[0x17] << 24);
+ 
+-	if(file_sig != signature && file_sig == ss_get_signature(SS_ADDED))
++	if(file_sig != signature && file_sig == ss_get_signature(SS_STICK))
++		ss_skip_late = SS_STICK;
++	else if(file_sig != signature && file_sig == ss_get_signature(SS_ADDED))
+ 		ss_skip_late = SS_ADDED;
+ 	else if(file_sig != signature && file_sig == ss_get_signature(SS_NEWEST))
+ 		ss_skip_late = SS_NEWEST;
+diff --git a/src/state_extra.h b/src/state_extra.h
+index 410a23a..8e5a3f9 100644
+--- a/src/state_extra.h
++++ b/src/state_extra.h
+@@ -55,5 +55,6 @@ void soundlatch_state_register(void);
+ void sound_state_register(void);
+ void sound_state_register_added(void);
+ void mixer_state_register(void);
++void input_stick_state_register(void);	/* inptport.c */
+ 
+ #endif

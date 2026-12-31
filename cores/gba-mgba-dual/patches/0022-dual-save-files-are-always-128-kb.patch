@@ -1,0 +1,117 @@
+Subject: Libretro dual: the save memory is always 128 KB
+Series-Step: 22/22 (mgba_dual 1.6-os6)
+Origin: hanbang (this project)
+요약: 세이브 칸 크기를 늘 128KB 로 알려 줌. 전에는 게임이 세이브 종류를 드러내는 순간 칸이 줄어서, 처음에 작게 알아본 게임(플래시 64→128KB, EEPROM 512바이트→8KB)은 .srm 뒷부분이 잘릴 수 있었음. 앞 판의 작은 .srm 도 그대로 열림. 판 글자 1.6-os6.
+
+retro_get_memory_size used to follow the detected save type, so it changed while the game was running. If the type was
+first recognised too small (Flash 64 KB before 128 KB, EEPROM 512 bytes before 8 KB), the file written at that moment
+was cut short. It is 128 KB now for every game with a save, the same as gpSP writes. Smaller .srm files from older
+builds still load: the rest stays 0xFF, as in an erased chip. States of 1.6-os5 load in 1.6-os6.
+No save device means zero bytes. Never overwrite an unreadable or oversized 2P file, or replace a save
+with an empty one. Check state pointers and both players' FIFO indices before applying either state.
+
+---
+diff --git a/src/platform/libretro/dual/libretro_dual.c b/src/platform/libretro/dual/libretro_dual.c
+--- a/src/platform/libretro/dual/libretro_dual.c
++++ b/src/platform/libretro/dual/libretro_dual.c
+@@ -68,7 +68,7 @@
+  * 바이오스를 못 쓰면(파일 없음 · use_bios 꺼짐) 2P 를 팩으로 켜고 기록만 남김. 그때만 상태 판 칸에
+  * DUAL_STATE_NOCART16 — 1.5 이하 · 팩 있는 2P 와는 서로 거절(몰래 어긋나지 않게). 2P 에 팩이 없으니
+  * 손님 세이브는 넣지 않고(받음 확인만) · 2P 칸(.p2.srm) · 손님 되쓰기도 없음. 옵션이 꺼져 있으면(기본) 1.5 와 바이트까지 같음. */
+-#define DUAL_VERSION "1.6-os5"
++#define DUAL_VERSION "1.6-os6"
+ #define DUAL_WIDTH GBA_VIDEO_HORIZONTAL_PIXELS
+ #define DUAL_HEIGHT GBA_VIDEO_VERTICAL_PIXELS
+ #define DUAL_AUDIO_CHUNK 1024
+@@ -511,12 +511,14 @@
+ 
+ /* --- player 2 save file (.p2.srm) --- */
+ 
++/* Always 128 KB, whatever type was detected: a type that is recognised late (Flash 64 -> 128 KB,
++ * EEPROM 512 -> 8 KB) then cuts nothing, and gpSP writes the same size. */
+ static size_t _saveSize(int i) {
+ 	struct GBA* gba = players[i].core->board;
+-	if (gba->memory.savedata.type == GBA_SAVEDATA_AUTODETECT) {
+-		return DUAL_SAVE_SIZE;
+-	}
+-	return GBASavedataSize(&gba->memory.savedata);
++	if (gba->memory.savedata.type == GBA_SAVEDATA_FORCE_NONE) {
++		return 0;
++	}
++	return DUAL_SAVE_SIZE;
+ }
+ 
+ static void _loadP2Save(void) {
+@@ -526,11 +528,22 @@
+ 	}
+ 	FILE* f = fopen(p2SavePath, "rb");
+ 	if (!f) {
++		if (errno != ENOENT) {
++			_log(RETRO_LOG_ERROR, "2P save unreadable, writes disabled: %s", p2SavePath);
++			p2SavePath[0] = '\0';
++			return;
++		}
+ 		_log(RETRO_LOG_INFO, "no 2P save yet: %s", p2SavePath);
+ 		return;
+ 	}
+ 	size_t got = fread(players[1].save, 1, DUAL_SAVE_SIZE, f);
+-	fclose(f);
++	bool invalid = fgetc(f) != EOF || ferror(f);
++	if (fclose(f) || invalid) {
++		_log(RETRO_LOG_ERROR, "2P save too large or read failed, writes disabled: %s", p2SavePath);
++		p2SavePath[0] = '\0';
++		memset(players[1].save, 0xFF, DUAL_SAVE_SIZE);
++		return;
++	}
+ 	_log(RETRO_LOG_INFO, "2P save loaded (%u bytes): %s", (unsigned) got, p2SavePath);
+ 	p2SaveWrittenSize = got;
+ 	memcpy(p2SaveWritten, players[1].save, DUAL_SAVE_SIZE);
+@@ -554,6 +567,9 @@
+ 		return;
+ 	}
+ 	size_t size = _saveSize(1);
++	if (!size) {
++		return; // A game without save hardware must not replace an existing file with an empty one.
++	}
+ 	if (!force && size == p2SaveWrittenSize && !memcmp(p2SaveWritten, players[1].save, size)) {
+ 		return;
+ 	}
+@@ -1443,7 +1459,7 @@
+ 
+ bool retro_serialize(void* data, size_t size) {
+ 	size_t total = retro_serialize_size();
+-	if (!total || size < total) {
++	if (!data || !total || size < total) {
+ 		return false;
+ 	}
+ 	/* Zero first: mGBA leaves reserved and unused fields untouched, and
+@@ -1509,7 +1525,7 @@
+ 
+ bool retro_unserialize(const void* data, size_t size) {
+ 	size_t total = retro_serialize_size();
+-	if (!total || size < total) {
++	if (!data || !total || size < total) {
+ 		return false;
+ 	}
+ 	if (traceFile) {
+@@ -1587,6 +1603,20 @@
+ 	const uint8_t* base = (const uint8_t*) data + sizeof(*header);
+ 	size_t stride = _playerStateSize();
+ 	int i;
++	/* Validate both players before changing either machine. _loadExtra restores
++	 * these indices verbatim after the base state's FIFO has been loaded. */
++	for (i = 0; i < _activePlayers(); ++i) {
++		const struct DualExtra* extra = (const struct DualExtra*) (base + (i + 1) * stride - sizeof(struct DualExtra));
++		int j;
++		for (j = 0; j < 2; ++j) {
++			LOAD_32LE(value, 0, &extra->fifo[j].write);
++			if (value >= GBA_AUDIO_FIFO_SIZE) return false;
++			LOAD_32LE(value, 0, &extra->fifo[j].read);
++			if (value >= GBA_AUDIO_FIFO_SIZE) return false;
++			LOAD_32LE(value, 0, &extra->fifo[j].internalRemaining);
++			if (value > 4) return false;
++		}
++	}
+ 	/* 1) cores: a core load rebuilds its timing list */
+ 	for (i = 0; i < _activePlayers(); ++i) {
+ 		const uint8_t* cursor = base + i * stride;

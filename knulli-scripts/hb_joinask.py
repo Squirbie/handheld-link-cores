@@ -4,7 +4,8 @@
 
 English summary: when a RetroArch game starts, this asks the local network (RetroArch LAN discovery,
 UDP 55435) whether a netplay room for the same game is already open. If one is, it draws a small window on
-/dev/fb0 - [A] Join / [B] Solo, solo after 10 s - and hands the choice to emulatorlauncher. It also handles
+/dev/fb0 - [A] Join / [B] Solo, solo after 10 s - and hands the choice to emulatorlauncher. The window is
+drawn at 640x480; hb_fb.py centres it on larger screens and rotates it on portrait ones. It also handles
 DSperate rooms (--ds), paired versions (two different games that link) and per-player saves (hb_ownsave).
 UI language: HB_LANG, else system.language in knulli.conf (Korean when it starts with "ko", otherwise English).
 Room search: up to 0.8 s for an answer (it ends at once when a room for the same game answers);
@@ -20,12 +21,12 @@ The notes below are the original Korean design log.
   '같은 게임' 방이 없으면 바로 끝남 → 평소처럼 혼자 켜짐(늘어나는 시간 0.8초 이하, 와이파이가 없으면 0초).
   같은 게임 = 답의 content(방장 롬 이름, 확장자 뺌)가 이 롬 이름과 같음. 이름이 달라도 content_crc 가 같으면 같은 게임
   (zip 은 안의 첫 파일 CRC, 32MB 이하 낱개 파일만 직접 계산 — 큰 CD 이미지는 이름으로만).
-- 방이 있으면 화면(/dev/fb0, 640x480 BGRA 두 장)에 창: '같은 게임 방이 열려 있어요 · 방장 OO' + [A 같이하기] [B 혼자 하기],
+- 방이 있으면 화면(/dev/fb0, 화면 크기에 맞춰 hb_fb.py 가 놓음)에 창: '같은 게임 방이 열려 있어요 · 방장 OO' + [A 같이하기] [B 혼자 하기],
   10초 안에 안 고르면 혼자. 창이 뜨기 전부터 눌려 있던 키(게임 켤 때 누른 A)는 무시하고, 창이 뜬 뒤 새로 누른 키만 셈.
   '같이'면 /tmp/hb_joinask.json 에 {rom, ip, port, nick, t} → emulatorlauncher.py(오버레이에 넣은 몇 줄)가 손님(--connect)으로 켬.
 - 켜는 동안 로딩 그림(hb_gamesplash.py)은 SIGSTOP 으로 잠깐 멈추고, 창을 닫을 때 화면 두 장을 창 뜨기 전 그대로 되돌린 뒤 SIGCONT.
 - 끄기: knulli.conf 에 global.hb_joinask=0 (기기 메뉴 → 게임 설정 → '같이하기 방 물어보기') 또는 /userdata/system/claude/hb_joinask.off
-- 기록: /tmp/hb_joinask.log (램). 시험: --fake-fb 파일(화면 대신 파일) · --fake-keys 파일(hb_keys FakeKeys 형식) · --bcast 주소 · --png 저장 경로.
+- 기록: /tmp/hb_joinask.log (램). 시험: --fake-fb 파일(화면 대신 파일 · 크기는 HB_FBGEOM=너비,높이,줄바이트) · --fake-keys 파일(hb_keys FakeKeys 형식) · --bcast 주소 · --png 저장 경로.
 - DS 같이하기(--ds, hb_dsperate_run.sh 가 부름): DSperate 방장은 1초마다 UDP 7063 으로 방 알림(80바이트, 이름 '<이름>'s game [<그룹>]')을 보냄.
   1.1초 듣고 같은 그룹(groups.txt 그룹 > 롬 게임 코드 4글자 > 파일 이름 — DSperate hbfam2 와 같은 규칙) 방이 있으면 같은 창.
   '같이'면 방장 주소를 화면에 안 쓰고 stdout 한 줄로 → 스크립트가 --lan-join 주소로 켬. '혼자'면 넷 없이 켬.
@@ -131,6 +132,10 @@ IGNORE_SEC = 0.25             # 창이 뜬 뒤 이 시간 동안은 키를 안 �
 A_KEY, B_KEY = 304, 305       # 기기 패드 A · B (es_input.cfg)
 W, H, STRIDE = 640, 480, 2560
 HALF = STRIDE * H
+try:                          # (11/13) 다른 H700 기기 화면에 놓기(가운데 · 회전)는 hb_fb.py 가 함. 없으면 예전 길(640×480) 그대로
+    import hb_fb as _hbfb
+except ImportError:
+    _hbfb = None
 FAMILY = {}   # optional nickname -> label map (empty: the RetroArch nickname is shown as is)
 # ad_packet(RetroArch 1.20 netplay_frontend.c): header crc port has_password nick[32] frontend core core_version ra_version[32 씩] content subsystem[256 씩]
 AD = struct.Struct('!IiiI32s32s32s32s32s256s256s')
@@ -528,16 +533,32 @@ def find_ds_rooms(group, port=DS_PORT, wait=DS_WAIT):
 
 
 class Screen(object):
-    """화면 두 장(fb0)을 통째로 기억했다가 창을 그리고, 끝나면 되돌림"""
+    """화면 버퍼(fb0)을 통째로 기억했다가 창을 그리고, 끝나면 되돌림"""
 
     def __init__(self, path):
         self.path = path
+        # (11/13) 화면이 640×480 이 아니면(다른 H700 기기 · HDMI) 창은 640×480 으로 그리고, hb_fb 가 가운데에 놓거나(큰 화면) 돌려서(RG28XX) 넣음
+        self.g = None
+        self.n = 2
+        if _hbfb is not None and (path == '/dev/fb0' or os.environ.get('HB_FBGEOM')):
+            g = _hbfb.geom()
+            k = _hbfb.kind(g)
+            if k in ('same', 'center', 'rot'):
+                self.g = g
+                self.n = _hbfb.pages(g)
+                if not 1 <= self.n <= 3:
+                    raise OSError('unsupported framebuffer page count')
+            elif k == 'none':           # 그릴 수 없는 화면 꼴(다른 칩 기기 등): 깨진 창 대신 창 없이 혼자 켜기(부르는 쪽이 받아 넘김)
+                raise OSError('unknown screen %r' % (g,))
+        self.half = _hbfb.page_bytes(self.g) if self.g else HALF
         with open(path, 'rb') as f:
-            self.saved = f.read(HALF * 2)
-        if len(self.saved) < HALF * 2:
-            self.saved = self.saved + bytes(HALF * 2 - len(self.saved))
+            self.saved = f.read(self.half * self.n)
+        if len(self.saved) < self.half * self.n:
+            raise OSError('incomplete framebuffer read')
 
     def shown(self):
+        if self.g:
+            return _hbfb.grab(_hbfb.shown_page(self.saved, self.g), self.g)
         y = 0
         try:
             with open('/sys/class/graphics/fb0/pan') as f:
@@ -548,6 +569,11 @@ class Screen(object):
         return self.saved[off:off + HALF]
 
     def put(self, frame):
+        if self.g:
+            frame = _hbfb.place(frame, self.g)
+            with open(self.path, 'r+b') as f:
+                f.write(frame * self.n)
+            return
         with open(self.path, 'r+b') as f:
             f.write(frame)
             f.write(frame)
