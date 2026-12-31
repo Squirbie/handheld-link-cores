@@ -35,7 +35,7 @@ DRASTIC_LAUNCH=/userdata/system/configs/advanced_drastic/launch.sh
 FORK_BEGIN='# >>> handheld-link-cores: DSperate hand-over (added by install.sh) >>>'
 FORK_END='# <<< handheld-link-cores: DSperate hand-over <<<'
 
-ALL_PKGS="ds-melonds-ds ds-dsperate gb-gambatte-link gba-mgba-dual gba-gpsp-rfu wswan-mednafen-dual ngp-mednafen-dual gg-genesisplusgx-dual msx-bluemsx nes-fceumm-mapper14 dos-dosbox-pure-ipx arcade-mame2003-plus arcade-fbneo arcade-mahjong-pad knulli-scripts"
+ALL_PKGS="ds-melonds-ds ds-dsperate gb-gambatte-link gba-mgba-dual gba-gpsp-rfu wswan-mednafen-dual ngp-mednafen-dual gg-genesisplusgx-dual msx-bluemsx nes-fceumm-mapper14 dos-dosbox-pure-ipx arcade-mame2003-plus arcade-fbneo arcade-mahjong-pad ps1-pcsx-rearmed-link dreamcast-flycast-link n64-mupen64plus-link knulli-scripts"
 
 ROOT=""          # --root: prefix for every absolute path (testing)
 FROM=""          # --from: use zips from this folder instead of downloading
@@ -190,6 +190,18 @@ pkg_meta() {
       M_LIBS="fbneo_mj_libretro.so=fbneo_mj_libretro.so mame2003_plus_mj_libretro.so=mame2003_plus_mj_libretro.so"
       M_INFOS="fbneo_mj_libretro.info mame2003_plus_mj_libretro.info"
       M_HINT='per mahjong game: arcade["<ROM file>"].core=fbneo_mj (or mame2003_plus_mj) and arcade["<ROM file>"].emulator=libretro; see the package README' ;;
+    ps1-pcsx-rearmed-link)
+      M_SYS="Sony PlayStation"; M_DESC="PS1 link-cable play — planned placeholder; no prebuilt core yet"
+      M_LIBS="pcsx_rearmed_link_libretro.so=pcsx_rearmed_link_libretro.so"
+      M_HINT='not yet built: install only after a release ships pcsx_rearmed_link_libretro.so' ;;
+    dreamcast-flycast-link)
+      M_SYS="Sega Dreamcast"; M_DESC="Dreamcast modem/broadband link play — planned placeholder; no prebuilt core yet"
+      M_LIBS="flycast_link_libretro.so=flycast_link_libretro.so"
+      M_HINT='not yet built: install only after a release ships flycast_link_libretro.so' ;;
+    n64-mupen64plus-link)
+      M_SYS="Nintendo 64"; M_DESC="N64 Controller Pak / Transfer Pak link play — planned placeholder; no prebuilt core yet"
+      M_LIBS="mupen64plus_link_libretro.so=mupen64plus_link_libretro.so"
+      M_HINT='not yet built: install only after a release ships mupen64plus_link_libretro.so' ;;
     knulli-scripts)
       M_SYS="KNULLI"; M_DESC="join/solo prompt, per-player saves, DS direct link, services, launcher patch, pixel fonts"
       M_HINT="optional services: add their names (hb_idlesave, hb_wifimem, hb_dsmac, hb_pspadhoc) to system.services in knulli.conf" ;;
